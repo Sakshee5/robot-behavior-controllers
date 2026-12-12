@@ -1,0 +1,32 @@
+"""Allow explicitly listed robot skills to run alongside composed behaviors."""
+from .schema.contract import Behavior, Check, Handler
+
+
+class Capability(Handler):
+    def __init__(self, context, spec):
+        super().__init__(context, spec)
+        self.name = spec.name
+
+    def prepare(self, arguments):
+        self.arguments = arguments
+
+    def start(self):
+        self.operation = self.ctx.start(self.name, self.arguments)
+
+    def poll(self):
+        state = self.operation.poll()
+        if state["status"] == "completed":
+            return state["result"]
+        if state["status"] != "running":
+            raise RuntimeError(state["status"])
+
+
+def with_capabilities(catalog, providers):
+    result = dict(catalog)
+    for provider in providers:
+        for name, op in provider.describe()["operations"].items():
+            if "parameters" not in op or name in result:
+                continue
+            check = Check("operations", name, op["output"], op["input"], "write")
+            result[name] = Behavior(name, Capability, (check,), "finite", arguments=op["parameters"])
+    return result

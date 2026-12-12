@@ -1,6 +1,6 @@
 # Robot adapter v1
 
-An adapter tells the controller which streams it can read and which operations it can start. Version 1 defines the Python methods and JSON description for that exchange. The hardware adapter can fetch samples from a separate process on the same computer. The controller still sees a Python session and operation handles. The SDKs have no dependency on this repo.
+An adapter tells the controller which streams it can read and which operations it can start. Version 1 defines the Python methods and JSON description for that exchange. One robot service provides the body, camera and audio on the same computer. The controller still sees a Python session and operation handles. The SDKs have no dependency on this repo.
 
 See [Python protocols](../src/behavior_controllers/runtime/provider.py), [validation and resolution](../src/behavior_controllers/runtime/resolve.py) and [compatibility tests](../tests/test_runtime.py).
 
@@ -36,13 +36,19 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 - Resources identify contention. Stream names identify data. Operation names identify calls. Reads share across behaviors. A write excludes readers and other writers. Multiple interfaces can refer to the same resource. Merge claims for one invocation and take the stronger access. A run must acquire all its claims before starting an operation.
 - Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
 
-## Hardware namespaces
+## Robot namespaces
 
 The SDK's `adapter/resources.py` lists selectable resources. Each device in `adapter/profiles/desk.yaml` declares a `resources` list. The service exposes only the named resources. For example, a RealSense entry with `resources: [camera.rgb]` starts only color capture. Omit a device to leave it closed.
 
-The service takes its robot ID from `--robot`. The controller uses `--hardware-port` to select the loopback service and sends the robot ID from the behavior profile folder with every request. For example, `lamp_noodle/camera.rgb` is represented as robot ID `lamp_noodle` and local stream `camera.rgb`. The same-machine processes share the monotonic clock. The service rejects other robot IDs. This check does not authenticate local clients.
+The service takes its robot ID from `--robot`. The controller uses `--robot-port` to select the loopback service and sends the robot ID from the behavior profile folder with every request. For example, `lamp_noodle/camera.rgb` is represented as robot ID `lamp_noodle` and local stream `camera.rgb`. The same-machine processes share the monotonic clock. The service rejects other robot IDs. This check does not authenticate local clients.
 
 The controller opens a connection per required provider. The service owns the capture workers. Multiple clients may read samples, while a speaker accepts one playback at a time. Disconnecting cancels that client's active playback. The client encodes `capture_frame` using the exact frame it received.
+
+## Robot capabilities
+
+The robot profile lists allowed body capabilities. The SDK derives write claims from each capability's motion and lighting tracks. An operation with a public `parameters` schema can be listed by name in a controller profile, for example `nod` or `set_light`. A direct behavior forwards its arguments and polls the resulting handle. Composed behaviors such as `acknowledge` can invoke published operations without exposing each operation separately as a behavior.
+
+A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 
 ## Session and operation lifecycle
 
@@ -57,6 +63,8 @@ The controller opens a connection per required provider. The service owns the ca
 |---|---|
 | `empty.v1` | Empty argument object |
 | `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. Only advertise this operation when calibrated. The simulator uses a fixed plane in the lamp base frame. |
+| `joint-targets.v1` | Joint names and target angles in degrees in a joints object, with optional duration_s |
+| `greeting-target.v1` | A target object with base-frame x, y and z in metres |
 | `light.v1` | At least one of brightness from 0 to 1 and color as #RRGGBB |
 | `playback.v1` | SDK action name, duration_s and optional phase information. Poll for actual completion. |
 | `lamp-state.v1` | Joint angles in degrees, motion, LED color and brightness, light effect, neutral flag and optional aim target |

@@ -1,4 +1,5 @@
-"""Optional browser check with installed Chrome and the synthetic camera."""
+"""Optional browser check with installed Chrome and a running demo robot."""
+import argparse
 from pathlib import Path
 from threading import Thread
 
@@ -10,8 +11,12 @@ from behavior_controllers.runtime.controller import Runtime
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--robot-port", type=int, default=8764)
+    args = parser.parse_args()
     profile = Path(__file__).resolve().parents[1] / "profiles/lamp_noodle/tracking.yaml"
-    with Runtime(*build(profile)) as rt, Server(rt, 0) as server, sync_playwright() as pw:
+    plan, factory = build(profile, robot_port=args.robot_port)
+    with Runtime(plan, factory) as rt, Server(rt, 0) as server, sync_playwright() as pw:
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
         thread.start()
         try:

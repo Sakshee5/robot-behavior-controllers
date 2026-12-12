@@ -6,23 +6,29 @@ from threading import Thread
 from urllib.request import Request, urlopen
 from unittest.mock import Mock, patch
 
-from hardware_sdk import Microphone, RealSense, Speaker
-from hardware_sdk.adapter import AudioAdapter, CameraAdapter
-from hardware_sdk.adapter.service import server
+from robot_lamp_sdk.audio import Microphone, Speaker
+from robot_lamp_sdk.camera import RealSense
+from robot_lamp_sdk.adapter import AudioAdapter, CameraAdapter
+from robot_lamp_sdk.adapter.service import server
 from robot_lamp_sdk.adapter import LampAdapter
 
-from behavior_controllers.__main__ import build
+from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
 from behavior_controllers.behaviors.schema.contract import Check
 from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.runtime.resolve import resolve
+from behavior_controllers.runtime.resolve import profile, resolve
 
 
 PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 TRACKING = PROFILES / "lamp_noodle/tracking.yaml"
 GESTURES = PROFILES / "lamp_noodle/gestures.yaml"
+
+
+def local_plan(path):
+    robot, names = profile(path)
+    return plan_for(robot, names, [LampAdapter(robot), CameraAdapter.demo(robot)])
 
 
 class ProfileTests(unittest.TestCase):
@@ -46,18 +52,33 @@ class ProfileTests(unittest.TestCase):
         for check in checks:
             self.assertEqual(entry.claims[check.name], check.access)
 
-    def test_shared_hardware_service(self):
-        with server("lamp_noodle", [CameraAdapter.demo("lamp_noodle")], 0) as host:
+    def test_unified_robot_service(self):
+        with server("lamp_noodle", [LampAdapter("lamp_noodle"), CameraAdapter.demo("lamp_noodle")], 0) as host:
             worker = Thread(target=host.serve_forever, args=(.01,))
             worker.start()
             port = host.server_address[1]
             try:
                 with self.assertRaisesRegex(RuntimeError, "namespace mismatch"):
-                    build(PROFILES / "lamp_pepper/tracking.yaml", hardware_port=port)
-                with Runtime(*build(TRACKING, hardware_port=port)) as rt:
+                    build(PROFILES / "lamp_pepper/tracking.yaml", robot_port=port)
+                with Runtime(*build(TRACKING, robot_port=port)) as rt:
                     self.assertTrue(rt.ready)
                     self.assertEqual(rt.start("capture_frame")["result"]["mime_type"], "image/png")
                     self.assertIn("camera.rgb", rt.board.snapshot())
+                    run = rt.start("follow_object", {"object": "mug"})
+                    self.assertEqual(run["status"], "RUNNING")
+                    self.assertEqual(rt.start("acknowledge")["status"], "RUNNING")
+                    state = rt.sessions["lamp"].latest("lamp.state")[1]
+                    self.assertEqual(state["motion"], "nod")
+                with patch.object(Path, "read_text", return_value="- nod\n- blink\n- dance_gangnam\n- set_light"):
+                    plan, factory = build(TRACKING, robot_port=port)
+                with Runtime(plan, factory) as rt:
+                    light = rt.start("set_light", {"brightness": .2})
+                    self.assertEqual(light["status"], "SUCCESS")
+                    self.assertEqual(rt.start("blink")["status"], "RUNNING")
+                    self.assertEqual(rt.start("nod")["status"], "RUNNING")
+                    self.assertEqual(rt.start("dance_gangnam")["reason"], "resource_busy")
+                    with self.assertRaises(ValueError):
+                        rt.start("spin")
             finally:
                 host.shutdown()
                 worker.join()
@@ -110,31 +131,31 @@ class ProfileTests(unittest.TestCase):
             opened.assert_not_called()
 
     def test_gestures_never_opens_camera_or_moves(self):
-        with patch.object(CameraAdapter, "open") as camera, patch("robot_lamp_sdk.lamp.Lamp.execute") as op:
-            with Runtime(*build(GESTURES)) as rt:
+        with patch.object(CameraAdapter, "open") as camera, patch("robot_lamp_sdk.body.lamp.Lamp.execute") as op:
+            with Runtime(*local_plan(GESTURES)) as rt:
                 self.assertTrue(rt.ready)
                 camera.assert_not_called()
                 op.assert_not_called()
 
     def test_lock_is_per_robot(self):
-        with Runtime(*build(TRACKING)):
+        with Runtime(*local_plan(TRACKING)):
             with self.assertRaisesRegex(RuntimeError, "profile_already_active"):
-                with Runtime(*build(GESTURES)):
+                with Runtime(*local_plan(GESTURES)):
                     self.fail()
-            with Runtime(*build(PROFILES / "lamp_pepper/tracking.yaml")) as other:
+            with Runtime(*local_plan(PROFILES / "lamp_pepper/tracking.yaml")) as other:
                 self.assertTrue(other.ready)
-        with Runtime(*build(GESTURES)):
+        with Runtime(*local_plan(GESTURES)):
             pass
 
     def test_empty_scene_is_ready(self):
-        plan, _ = build(TRACKING)
+        plan, _ = local_plan(TRACKING)
         with Runtime(plan, lambda: Mock(detect=lambda frame: [])) as rt:
             self.assertTrue(rt.ready)
             failed = rt.start("follow_object", {"object": "mug"})
             self.assertEqual(failed["reason"], "target_unavailable")
 
     def test_startup_failure_closes_sessions_and_releases_lock(self):
-        plan, factory = build(TRACKING)
+        plan, factory = local_plan(TRACKING)
         with self.assertRaisesRegex(RuntimeError, "bad model"):
             with Runtime(plan, Mock(side_effect=ValueError("bad model"))):
                 self.fail()
@@ -151,21 +172,21 @@ class ProfileTests(unittest.TestCase):
             self.plan(["acknowledge"], catalog={"acknowledge": bad})
 
     def test_timeout(self):
-        plan, factory = build(TRACKING)
+        plan, factory = local_plan(TRACKING)
         with patch.object(CATALOG["detect_objects"].handler, "_sample", lambda self: self.stop.wait(2)):
             entry = plan.entries["detect_objects"]
             entry.spec = replace(entry.spec, ready_timeout_s=.03)
             with self.assertRaisesRegex(RuntimeError, "timeout"):
                 with Runtime(plan, factory):
                     self.fail()
-        with Runtime(*build(TRACKING)):
+        with Runtime(*local_plan(TRACKING)):
             pass
 
 
 class RunTests(unittest.TestCase):
     def setUp(self):
         self.now = 100.
-        plan, model = build(TRACKING)
+        plan, model = local_plan(TRACKING)
         plan.providers["lamp"].lamp.clock = lambda: self.now
         plan.providers["camera"].camera.clock = lambda: self.now
         self.rt = Runtime(plan, model, clock=lambda: self.now)
@@ -252,7 +273,7 @@ class RunTests(unittest.TestCase):
 
 class HttpTests(unittest.TestCase):
     def test_browser_routes(self):
-        with Runtime(*build(TRACKING)) as rt, Server(rt, 0) as server:
+        with Runtime(*local_plan(TRACKING)) as rt, Server(rt, 0) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
             thread.start()
             try:

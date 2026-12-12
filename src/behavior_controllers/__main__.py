@@ -3,31 +3,31 @@ import argparse
 import json
 from pathlib import Path
 
-from hardware_sdk.adapter import CameraAdapter, connect
-from robot_lamp_sdk.adapter import LampAdapter
+from robot_lamp_sdk.adapter import connect
 
 from .behaviors import CATALOG
+from .behaviors.capability import with_capabilities
 from .behaviors.detect_objects.behavior import MarkerModel
 from .behaviors.detect_objects.model import Yolo26n
 from .runtime.controller import Runtime
 from .runtime.resolve import profile, resolve
 
 
-def build(path, *, model=None, hardware_port=None):
+def build(path, *, model=None, robot_port=8764):
     robot, names = profile(path)
-    if robot not in {"lamp_noodle", "lamp_pepper"}:
-        raise ValueError(f"No configured deployment for {robot}")
-    hardware = [CameraAdapter.demo(robot)] if hardware_port is None else connect(robot, hardware_port)
+    providers = connect(robot, robot_port)
+    return plan_for(robot, names, providers, model)
+
+
+def plan_for(robot, names, providers, model=None):
     if "detect_objects" in names:
-        for provider in hardware:
+        for provider in providers:
             manifest = provider.describe()
             if "camera.rgb" in manifest["streams"] and not manifest.get("synthetic") and model is None:
                 raise ValueError("Specify --model for detection with a physical camera")
-    if model is not None and hardware_port is None:
-        raise ValueError("Specify --hardware-port with --model")
     factory = MarkerModel if model is None else lambda: Yolo26n(model)
-    providers = [LampAdapter(robot), *hardware]
-    plan = resolve(robot, names, CATALOG, providers,
+    catalog = with_capabilities(CATALOG, providers)
+    plan = resolve(robot, names, catalog, providers,
                    {"model": lambda check: model is None or Path(model).is_file()})
     return plan, factory
 
@@ -36,12 +36,12 @@ def main():
     parser = argparse.ArgumentParser(description="Run a robot behavior profile")
     parser.add_argument("command", choices=("check", "ready", "serve"))
     parser.add_argument("profile", type=Path)
-    parser.add_argument("--hardware-port", type=int, help="Connect to this robot's local hardware service")
+    parser.add_argument("--robot-port", type=int, default=8764, help="Local robot service port")
     parser.add_argument("--model", type=Path, help="Local YOLO26n ONNX model")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     try:
-        plan, factory = build(args.profile, model=args.model, hardware_port=args.hardware_port)
+        plan, factory = build(args.profile, model=args.model, robot_port=args.robot_port)
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))
             return

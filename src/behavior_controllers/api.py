@@ -6,10 +6,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from robot_lamp_sdk.adapter import viewer_model
-from robot_lamp_sdk.lamp_model import LAMP_URDF
+from robot_lamp_sdk.body.lamp_model import LAMP_URDF
 
 UI = Path(__file__).parent / "ui"
-SIM = LAMP_URDF.parents[4] / "sim"
+SIM = LAMP_URDF.parents[3] / "sim"
 MOUNTS = {"/sim/": SIM / "viewer", "/robot/": LAMP_URDF.parent,
           "/vendor/three/": SIM / "node_modules/three",
           "/vendor/urdf-loader/": SIM / "node_modules/urdf-loader/src"}
@@ -56,7 +56,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(rt.board.snapshot())
         if path == "/api/v1/state":
             rt.tick()
-            state = rt.sessions["lamp"].latest("lamp.state")[1] if "lamp" in rt.sessions else None
+            state = None
+            if "lamp" in rt.sessions and "lamp.state" in rt.plan.manifests["lamp"]["streams"]:
+                state = rt.sessions["lamp"].latest("lamp.state")[1]
             return self.send_data(dict(robot_id=rt.plan.robot, ready=rt.ready, fault=rt.fault,
                                        state=state, resources=rt.board.snapshot(),
                                        active=[r.receipt() for r in rt.active.values()]))
