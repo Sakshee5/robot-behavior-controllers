@@ -76,13 +76,18 @@ source = { editable = "../hardware_sdk" }
 dependencies = [
     { name = "numpy" },
     { name = "opencv-python-headless" },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=1.26.4,<2" },
     { name = "opencv-python-headless", specifier = "==4.11.0.86" },
+    { name = "pyrealsense2", marker = "extra == 'realsense'", specifier = ">=2.55,<3" },
+    { name = "pyyaml", specifier = ">=6.0,<7" },
+    { name = "sounddevice", marker = "extra == 'audio'", specifier = ">=0.5,<1" },
 ]
+provides-extras = ["audio", "realsense"]
 
 [[package]]
 name = "humanfriendly"

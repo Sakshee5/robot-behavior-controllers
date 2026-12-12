@@ -6,7 +6,9 @@ from threading import Thread
 from urllib.request import Request, urlopen
 from unittest.mock import Mock, patch
 
-from hardware_sdk.adapter import CameraAdapter
+from hardware_sdk import Microphone, RealSense, Speaker
+from hardware_sdk.adapter import AudioAdapter, CameraAdapter
+from hardware_sdk.adapter.service import server
 from robot_lamp_sdk.adapter import LampAdapter
 
 from behavior_controllers.__main__ import build
@@ -24,6 +26,41 @@ GESTURES = PROFILES / "lamp_noodle/gestures.yaml"
 
 
 class ProfileTests(unittest.TestCase):
+    def test_hardware_streams_and_playback_resolve_without_opening_devices(self):
+        providers = [
+            CameraAdapter("lamp_test", source=RealSense()),
+            AudioAdapter("lamp_test", "audio.input", Microphone()),
+            AudioAdapter("lamp_test", "audio.output", Speaker()),
+        ]
+        checks = (
+            Check("streams", "camera.rgb", "bgr8.v1", access="read"),
+            Check("streams", "camera.rgbd", "aligned-rgbd.v1", access="read"),
+            Check("streams", "camera.pointcloud", "xyz-metres.v1", access="read"),
+            Check("streams", "audio.input", "mono-f32.v1", access="read"),
+            Check("operations", "audio.output", "empty.v1", "mono-f32.v1", "write"),
+        )
+        spec = replace(CATALOG["acknowledge"], name="desk", startup_dependency_checks=checks)
+        entry = self.plan(["desk"], providers, {"desk": spec}).entries["desk"]
+        self.assertEqual(entry.ports["camera.rgbd"], "camera")
+        for check in checks:
+            self.assertEqual(entry.claims[check.name], check.access)
+
+    def test_shared_hardware_service(self):
+        with server("lamp_noodle", [CameraAdapter("lamp_noodle")], 0) as host:
+            worker = Thread(target=host.serve_forever, args=(.01,))
+            worker.start()
+            port = host.server_address[1]
+            try:
+                with self.assertRaisesRegex(RuntimeError, "namespace mismatch"):
+                    build(PROFILES / "lamp_pepper/tracking.yaml", hardware_port=port)
+                with Runtime(*build(TRACKING, hardware_port=port)) as rt:
+                    self.assertTrue(rt.ready)
+                    self.assertEqual(rt.start("capture_frame")["result"]["mime_type"], "image/png")
+                    self.assertIn("camera.rgb", rt.board.snapshot())
+            finally:
+                host.shutdown()
+                worker.join()
+
     def plan(self, names, adapters=None, catalog=CATALOG):
         return resolve("lamp_test", names, catalog,
                        adapters or [LampAdapter("lamp_test"), CameraAdapter("lamp_test")],

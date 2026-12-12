@@ -1,6 +1,6 @@
 # Behavior controllers
 
-Start with a synthetic moving mug and a simulated lamp. The demo uses no camera, microphone, network service or API key. The only server binds to the local computer. Keep the hardware_sdk and robot_lamp_sdk checkouts beside this repo. uv installs both as editable local dependencies.
+Start with a synthetic moving mug and a simulated lamp. The demo uses no camera, microphone, external service or API key. Both the dashboard and the optional hardware service bind to the local computer. Keep the hardware_sdk and robot_lamp_sdk checkouts beside this repo. uv installs both as editable local dependencies.
 
 ## Try it in PowerShell
 
@@ -29,6 +29,25 @@ uv run behaviors serve profiles/lamp_pepper/tracking.yaml --port 8766
 ```
 
 These are two simulated deployments. The launcher accepts explicit physical camera selection. Assign different devices to physical instances. Robot IDs isolate the controllers, but cannot partition a single USB camera.
+
+## Connect to a separate hardware service
+
+The hardware adapter selects devices and resources. Behavior profiles select behaviors. Match the adapter's `--robot` argument to the behavior profile's parent folder. From the sibling hardware_sdk checkout, inspect the bundled desk profile and then start the RealSense camera, microphone and speaker.
+
+```powershell
+uv run --locked hardware check desk --robot lamp_noodle
+uv run --locked --all-extras hardware serve desk --robot lamp_noodle
+```
+
+From this directory in another terminal, start the controller with the path to your local detector model.
+
+```powershell
+uv run --locked --extra vision behaviors serve profiles/lamp_noodle/tracking.yaml --hardware-port 8764 --model ../../robot-lamp-noodle/assets/models/yolo26n.onnx
+```
+
+The controller requests resources under `lamp_noodle`. A missing service, a different namespace or a missing required stream fails startup. The service keeps its devices open when the controller stops. Stop the hardware process separately with Ctrl+C. Use a different port for each service on this machine.
+
+The SDK's `adapter/profiles/desk.yaml` exposes all five resources. To serve a different robot, reuse the desk profile with its robot ID. Audio, depth and point cloud interfaces appear in the inventory when configured. The sample behaviors consume color images only.
 
 ## Optional local webcam
 
@@ -65,7 +84,7 @@ Tracked requests return HTTP 200. Inspect status and terminal reason. A new targ
 3. Register it in the [catalog](src/behavior_controllers/behaviors/__init__.py) and list it in an instance's YAML. The [resolver](src/behavior_controllers/runtime/resolve.py) validates enabled dependencies and derives physical claims. A ready dependency must be a listed launch service with the expected output. A declared dependency only requires inclusion. Pass a named check evaluator to resolve for additional checks.
 4. Test startup failure and cleanup as well as success. Use the HTTP API for new behaviors. The starter dashboard has controls tailored to the four examples.
 
-This first version supports explicit requests, launch workers, single-resource loans and shared reads. Event and schedule triggers, complex replacement policies, voice, audio, remote SDK transports and the full offline explorer remain future work.
+This version supports explicit requests, launch workers, single-resource loans, shared reads and a same-machine hardware service. Event and schedule triggers, complex replacement policies, voice behaviors, cross-machine transports and the full offline explorer remain future work.
 
 ## Verification
 

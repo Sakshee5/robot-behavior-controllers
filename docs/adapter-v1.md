@@ -1,6 +1,6 @@
 # Robot adapter v1
 
-This version defines the local Python interface between a robot's controller and any number of providers. The manifest is plain JSON. Frames and operation handles stay local. The SDKs implement the interface structurally and have no dependency on this repo.
+An adapter tells the controller which streams it can read and which operations it can start. Version 1 defines the Python methods and JSON description for that exchange. The hardware adapter can fetch samples from a separate process on the same computer. The controller still sees a Python session and operation handles. The SDKs have no dependency on this repo.
 
 See [Python protocols](../src/behavior_controllers/runtime/provider.py), [validation and resolution](../src/behavior_controllers/runtime/resolve.py) and [compatibility tests](../tests/test_runtime.py).
 
@@ -13,18 +13,19 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
   "version": 1,
   "robot_id": "lamp_noodle",
   "provider": "camera",
-  "resources": ["camera.session"],
+  "synthetic": true,
+  "resources": ["camera.session", "camera.rgb"],
   "streams": {
     "camera.rgb": {
       "output": "bgr8.v1",
-      "claims": {"camera.session": "read"}
+      "claims": {"camera.session": "read", "camera.rgb": "read"}
     }
   },
   "operations": {
     "capture_frame": {
       "input": "checked-frame.v1",
       "output": "png.v1",
-      "claims": {"camera.session": "read"}
+      "claims": {"camera.session": "read", "camera.rgb": "read"}
     }
   }
 }
@@ -34,6 +35,14 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 - All names are local to a robot. A client can display `lamp_noodle/camera.rgb`. A profile chooses its robot from its parent folder. The YAML contains behavior names only.
 - Resources identify contention. Stream names identify data. Operation names identify calls. Reads share across behaviors. A write excludes readers and other writers. Multiple interfaces can refer to the same resource. Merge claims for one invocation and take the stronger access. A run must acquire all its claims before starting an operation.
 - Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
+
+## Hardware namespaces
+
+The SDK's `adapter/resources.py` lists selectable resources. Its `adapter/profiles/desk.yaml` exposes everything supported by the configured devices. A subset can select specific stream and output names. The hardware service opens only devices needed by the selection.
+
+The service takes its robot ID from `--robot`. The controller uses `--hardware-port` to select the loopback service and sends the robot ID from the behavior profile folder with every request. For example, `lamp_noodle/camera.rgb` is represented as robot ID `lamp_noodle` and local stream `camera.rgb`. The same-machine processes share the monotonic clock. The service rejects other robot IDs. This check does not authenticate local clients.
+
+The controller opens a connection per required provider. The service owns the capture workers. Multiple clients may read samples, while a speaker accepts one playback at a time. Disconnecting cancels that client's active playback. The client encodes `capture_frame` using the exact frame it received.
 
 ## Session and operation lifecycle
 
@@ -52,6 +61,9 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 | `playback.v1` | SDK action name, duration_s and optional phase information. Poll for actual completion. |
 | `lamp-state.v1` | Joint angles in degrees, motion, LED color and brightness, light effect, neutral flag and optional aim target |
 | `bgr8.v1` | Read-only H × W × 3 uint8 NumPy image in OpenCV BGR order |
+| `aligned-rgbd.v1` | `camera.rgbd` returns a BGR image and aligned H × W float32 depth in metres from one synchronized frameset |
+| `xyz-metres.v1` | `camera.pointcloud` returns H × W × 3 float32 XYZ in metres in the aligned camera frame |
+| `mono-f32.v1` | `audio.input` returns the latest mono float32 block. `audio.output` accepts a samples field containing a mono array in [−1, 1] and returns `empty.v1` on completion. Both descriptors include sample_rate in Hz. |
 | `checked-frame.v1` | A single field called frame containing the exact BGR sample that passed the caller's freshness check |
 | `png.v1` | PNG bytes encoded as data_base64, mime_type and source aspect |
 
