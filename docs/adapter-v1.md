@@ -1,0 +1,62 @@
+# Robot adapter v1
+
+This version defines the local Python interface between a robot's controller and any number of providers. The manifest is plain JSON. Frames and operation handles stay local. The SDKs implement the interface structurally and have no dependency on this repo.
+
+See [Python protocols](../src/behavior_controllers/runtime/provider.py), [validation and resolution](../src/behavior_controllers/runtime/resolve.py) and [compatibility tests](../tests/test_runtime.py).
+
+## Identity and discovery
+
+A deployment supplies one robot ID. A provider implements `describe()` without opening devices or starting operations. Example from the camera adapter:
+
+```json
+{
+  "version": 1,
+  "robot_id": "lamp_noodle",
+  "provider": "camera",
+  "resources": ["camera.session"],
+  "streams": {
+    "camera.rgb": {
+      "output": "bgr8.v1",
+      "claims": {"camera.session": "read"}
+    }
+  },
+  "operations": {
+    "capture_frame": {
+      "input": "checked-frame.v1",
+      "output": "png.v1",
+      "claims": {"camera.session": "read"}
+    }
+  }
+}
+```
+
+- Reject an unknown version, mismatched robot ID, duplicate provider ID, ambiguous stream or operation name, or a claim outside the provider's resource inventory. Descriptions stay stable while the profile runs.
+- All names are local to a robot. A client can display `lamp_noodle/camera.rgb`. A profile chooses its robot from its parent folder. The YAML contains behavior names only.
+- Resources identify contention. Stream names identify data. Operation names identify calls. Reads share across behaviors. A write excludes readers and other writers. Multiple interfaces can refer to the same resource. Merge claims for one invocation and take the stronger access. A run must acquire all its claims before starting an operation.
+- Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
+
+## Session and operation lifecycle
+
+1. `provider.open()` is a context manager. Enter once per required provider after static validation. Return only when the device is usable, or raise an exception with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
+2. `session.latest(stream)` returns `(observed_at, payload)`. Use monotonic seconds in the controller clock domain. Callers treat samples as read-only. Never silently replace a missing sample with an empty success. Multiple readers use the same session.
+3. `session.start(name, arguments)` validates inputs and returns a handle. `handle.poll()` reports a dictionary with `status` and `result`. Status is `running`, `completed` or `cancelled`. Successful completion makes the result available. Immediate operations are complete on first poll. Report device errors by raising an exception. `cancel()` is idempotent and affects only that handle.
+4. The controller serializes operation starts, polls and cancellations. Background readers can call `latest` concurrently. A provider must reject incompatible direct starts. No provider is allowed to move the body merely to validate an interface.
+
+## Schema registry for the prototype
+
+| Schema ID | Meaning |
+|---|---|
+| `empty.v1` | Empty argument object |
+| `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. Only advertise this operation when calibrated. The simulator uses a fixed plane in the lamp base frame. |
+| `light.v1` | At least one of brightness from 0 to 1 and color as #RRGGBB |
+| `playback.v1` | SDK action name, duration_s and optional phase information. Poll for actual completion. |
+| `lamp-state.v1` | Joint angles in degrees, motion, LED color and brightness, light effect, neutral flag and optional aim target |
+| `bgr8.v1` | Read-only H × W × 3 uint8 NumPy image in OpenCV BGR order |
+| `checked-frame.v1` | A single field called frame containing the exact BGR sample that passed the caller's freshness check |
+| `png.v1` | PNG bytes encoded as data_base64, mime_type and source aspect |
+
+The detector's `object-tracks.v1` is a behavior output. Its immutable scene carries timestamp, image aspect and tracks with IDs, normalized boxes and last seen times. It is checked as a producer dependency. SDKs do not need to implement detection.
+
+## Adding another provider
+
+Implement the three protocols, declare only supported operations and expose explicit claims. Register the provider in the deployment launcher and pass it to the generic resolver. Test missing calibration, incorrect IDs, simultaneous claims, cancellation on shutdown and wrong schema IDs. The SDK can keep its native API. New behavior declarations depend only on the public provider interfaces.

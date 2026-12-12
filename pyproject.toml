@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "behavior-controllers"
+version = "0.1.0"
+requires-python = ">=3.10,<3.13"
+dependencies = ["pyyaml>=6.0,<7", "filelock>=3.15,<4", "hardware-sdk", "robot-lamp-sdk"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project.optional-dependencies]
+vision = ["onnxruntime==1.23.2"]
+
+[project.scripts]
+behaviors = "behavior_controllers.__main__:main"
+
+[tool.uv.sources]
+hardware-sdk = { path = "../hardware_sdk", editable = true }
+robot-lamp-sdk = { path = "../robot_lamp_sdk", editable = true }
+
+[tool.setuptools.package-data]
+behavior_controllers = ["ui/*"]

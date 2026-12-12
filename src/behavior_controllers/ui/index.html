@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lamp studio</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#11191e;color:#f0f4f6;font:15px/1.5 system-ui}
+header,section,.pair{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:70px;padding:0 4vw;border-bottom:1px solid #354148}
+strong{font-size:18px}code,.tag,small{font:13px ui-monospace,Consolas,monospace;color:#aec0cb}
+.tag{color:#96ebc7}main{display:grid;grid-template-columns:1fr 360px;min-height:calc(100vh - 70px)}
+article{position:relative;background:#222c32;min-height:440px}canvas{position:absolute;inset:0;width:100%;height:100%}
+aside{padding:24px}h2{font-size:11px;color:#a0b4bf;letter-spacing:2px;margin:0 0 14px;text-transform:uppercase}
+section{margin:12px 0;overflow-wrap:anywhere}
+button,input{font:inherit;border:1px solid #445359;border-radius:8px;padding:10px 14px;color:inherit;background:#233039}
+button{cursor:pointer}button:hover{border-color:#f4cf80}input{min-width:0;width:100%}
+#actions{display:grid;gap:10px}.primary{background:#ffda8d;color:#252018;font-weight:650;flex-shrink:0}
+section button{padding:4px 10px;font-size:13px}
+hr{margin:26px 0;border:0;border-top:1px solid #354148}
+footer{position:absolute;left:22px;bottom:18px;font-size:14px;color:#d4e4ed}
+#snapshot{width:100%;margin-top:14px;border-radius:10px}
+#message{color:#ffda8d;overflow-wrap:anywhere}
+@media(max-width:800px){main{display:block}article{min-height:48vh}header{height:auto;padding:14px;flex-wrap:wrap}}
+</style>
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/":"/vendor/three/"}}</script>
+<header><strong>Lamp studio</strong><code id="robot"></code><span class="tag" id="health">Connecting</span></header>
+<main>
+  <article><canvas aria-label="Simulated lamp"></canvas><footer id="pose"></footer></article>
+  <aside>
+    <h2>Behaviors</h2><div id="actions"></div>
+    <p id="message" role="status"></p><img id="snapshot" hidden alt="Latest captured frame">
+    <hr><h2>Active runs</h2><div id="runs"></div>
+    <hr><h2>Resource owners</h2><div id="resources"></div>
+  </aside>
+</main>
+<script type="module">
+const el = id => document.getElementById(id);
+async function api(endpoint, data) {
+  const response = await fetch('/api/v1/'+endpoint, data ? {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+  } : {});
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+function item(tag, text, parent) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+let recent;
+function report(receipt) {
+  el('message').textContent = receipt.name+' · '+(receipt.reason ?? receipt.status.toLowerCase());
+  if (receipt.result?.mime_type === 'image/png') {
+    el('snapshot').src='data:image/png;base64,'+receipt.result.data_base64;
+    el('snapshot').hidden=false;
+  }
+}
+async function command(action, data) {
+  try {
+    const receipt = await api('actions/'+action, data);
+    recent = receipt.status==='RUNNING' ? receipt.run_id : null;
+    report(receipt);
+  } catch (e) { el('message').textContent=e.message; }
+}
+const catalog = await api('actions');
+el('robot').textContent=catalog.robot_id;
+for (const [name, spec] of Object.entries(catalog.behaviors)) {
+  if (spec.start!=='explicit') continue;
+  const target = name==='follow_object';
+  const row = target ? item('div','',el('actions')) : el('actions');
+  let input;
+  if (target) {
+    row.className='pair';
+    input=item('input','',row);
+    input.value='mug';
+    input.setAttribute('aria-label','Target object');
+  }
+  const button=item('button',target?'Follow object':name==='acknowledge'?'Acknowledge':'Capture frame',row);
+  if (target) button.className='primary';
+  button.onclick=()=>command('run_behavior',{name,arguments:target?{object:input.value}:{}});
+}
+let draw, last;
+async function refresh() {
+  try {
+    const {ready,fault,active,resources,state}=await api('state');
+    el('health').textContent=ready?'● Ready':fault;
+    if (draw && state) {
+      draw(state);
+      el('pose').textContent=state.motion ?? 'Holding pose';
+    }
+    const signature = JSON.stringify([active,resources]);
+    if (last!==signature) {
+      last=signature;
+      el('runs').replaceChildren();
+      el('resources').replaceChildren();
+      if (!active.length) item('small','Idle',el('runs'));
+      for (const run of active) {
+        const row=item('section','',el('runs'));
+        item('span',run.name,row);
+        if (catalog.behaviors[run.name].start==='explicit') {
+          item('button','Stop',row).onclick=()=>command('cancel_run',{run_id:run.run_id});
+        } else item('small','service',row);
+      }
+      for (const [key,owners] of Object.entries(resources)) {
+        const row=item('section','',el('resources'));
+        item('code',key,row);
+        item('small',active.filter(r=>r.run_id in owners).map(r=>r.name).join(', ')||'free',row);
+      }
+      if (recent && !active.some(r=>r.run_id===recent)) {
+        const id=recent; recent=null;
+        report(await api('runs/'+id));
+      }
+    }
+  } catch(e) { el('health').textContent=e.message; }
+  setTimeout(refresh, 60);
+}
+refresh();
+try {
+  const {createScene} = await import('/sim/scene.js');
+  draw = await createScene(document.querySelector('canvas'), await api('model'));
+} catch(e) { el('pose').textContent='Viewer unavailable · '+e.message; }
+</script>
+</html>
