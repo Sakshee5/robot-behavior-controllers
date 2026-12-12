@@ -1,18 +1,10 @@
 """Loopback control API. A single event loop serializes commands and ticks."""
 import json
-import mimetypes
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
-
-from robot_lamp_sdk.adapter import viewer_model
-from robot_lamp_sdk.body.lamp_model import LAMP_URDF
+from urllib.parse import parse_qs, urlsplit
 
 UI = Path(__file__).parent / "ui"
-SIM = LAMP_URDF.parents[3] / "sim"
-MOUNTS = {"/sim/": SIM / "viewer", "/robot/": LAMP_URDF.parent,
-          "/vendor/three/": SIM / "node_modules/three",
-          "/vendor/urdf-loader/": SIM / "node_modules/urdf-loader/src"}
 
 
 class Server(HTTPServer):
@@ -44,34 +36,33 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         rt = self.server.runtime
         if path == "/":
             return self.send_data((UI / "index.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/api/v1/actions":
-            return self.send_data(rt.plan.describe())
-        if path == "/api/v1/model":
-            return self.send_data(viewer_model())
+            provider = next(iter(rt.plan.providers.values()), None)
+            return self.send_data(dict(rt.plan.describe(), viewer_url=getattr(provider, "viewer_url", None)))
         if path == "/api/v1/resources":
             return self.send_data(rt.board.snapshot())
         if path == "/api/v1/state":
             rt.tick()
             state = None
-            if "lamp" in rt.sessions and "lamp.state" in rt.plan.manifests["lamp"]["streams"]:
+            include_pose = parse_qs(url.query).get("pose") != ["0"]
+            if include_pose and "lamp" in rt.sessions and "lamp.state" in rt.plan.manifests["lamp"]["streams"]:
                 state = rt.sessions["lamp"].latest("lamp.state")[1]
             return self.send_data(dict(robot_id=rt.plan.robot, ready=rt.ready, fault=rt.fault,
                                        state=state, resources=rt.board.snapshot(),
-                                       active=[r.receipt() for r in rt.active.values()]))
+                                       active=[r.receipt() for r in rt.active.values()],
+                                       history=[{k: r[k] for k in ("name", "reason", "detail", "cleanup_error",
+                                                                  "return_error") if k in r}
+                                                for r in reversed(rt.history.values())][:12]))
         if path.startswith("/api/v1/runs/"):
             try:
                 return self.send_data(rt.get(path.split("/")[-1]))
             except KeyError:
                 pass
-        for prefix, root in MOUNTS.items():
-            if path.startswith(prefix):
-                file = (root / path[len(prefix):]).resolve()
-                if file.is_relative_to(root.resolve()) and file.is_file():
-                    return self.send_data(file.read_bytes(), mimetypes.guess_type(file)[0] or "application/octet-stream")
         self.send_data({"error": "Not found"}, status=404)
 
     def do_POST(self):

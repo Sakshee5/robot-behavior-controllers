@@ -1,50 +1,120 @@
-"""Optional browser check with installed Chrome and a running demo robot."""
-import argparse
+"""Check the SDK viewer and attached controller in Chrome without accessing hardware."""
+import re
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Thread
+from time import monotonic
+from unittest.mock import MagicMock, patch
 
+import numpy as np
 from playwright.sync_api import sync_playwright, expect
+
+from robot_lamp_sdk.audio import Microphone, Speaker
+from robot_lamp_sdk.camera import Camera
+from robot_lamp_sdk.adapter import load_profile
+from robot_lamp_sdk.adapter.service import server
+from robot_lamp_sdk.sim.dashboard import viewer
 
 from behavior_controllers.__main__ import build
 from behavior_controllers.api import Server
+from behavior_controllers.behaviors.detect_objects.tracks import Box
 from behavior_controllers.runtime.controller import Runtime
 
 
+@contextmanager
+def running(host):
+    worker = Thread(target=host.serve_forever, args=(.02,))
+    worker.start()
+    try:
+        yield
+    finally:
+        host.shutdown()
+        worker.join()
+
+
+def check_viewer(page):
+    expect(page.locator("#preview")).to_be_visible()
+    expect(page.locator("button, input, select, meter, aside, ol")).to_have_count(0)
+    expect(page.locator("canvas")).to_be_visible()
+    expect(page.locator("#error")).to_be_hidden()
+
+
+def check_aim(viewer, x, y):
+    expect(viewer.locator("#aim-marker")).to_be_visible()
+    expect(viewer.locator("#aim-state")).to_have_text("At target", timeout=10000)
+    frame = viewer.locator("#preview").bounding_box()
+    for selector in ("#beam-spot", "#aim-marker"):
+        marker = viewer.locator(selector)
+        expect(marker).to_be_visible()
+        box = marker.bounding_box()
+        for axis, size, fraction in (("x", "width", x), ("y", "height", y)):
+            center = box[axis] + box[size] / 2
+            assert abs(center - frame[axis] - fraction * frame[size]) < 1, (selector, box, frame)
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--robot-port", type=int, default=8764)
-    args = parser.parse_args()
-    profile = Path(__file__).resolve().parents[1] / "profiles/lamp_noodle/tracking.yaml"
-    plan, factory = build(profile, robot_port=args.robot_port)
-    with Runtime(plan, factory) as rt, Server(rt, 0) as server, sync_playwright() as pw:
-        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
-        thread.start()
-        try:
-            browser = pw.chromium.launch(channel="chrome", headless=True,
-                                         args=["--enable-unsafe-swiftshader"])
-            page = browser.new_page()
-            errors = []
-            page.on("pageerror", lambda e: errors.append(str(e)))
-            page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
-            page.goto(f"http://127.0.0.1:{server.server_port}/")
-            expect(page.locator("#health")).to_contain_text("Ready")
-            expect(page.locator("#pose")).to_have_text("Holding pose", timeout=15000)
-            page.get_by_role("button", name="Follow object").click()
-            expect(page.locator("#runs")).to_contain_text("follow_object")
-            page.get_by_role("button", name="Acknowledge").click()
-            expect(page.locator("#runs")).to_contain_text("acknowledge")
-            expect(page.locator("#message")).to_contain_text("completed", timeout=12000)
-            expect(page.locator("#resources")).to_contain_text("follow_object")
-            page.get_by_role("button", name="Capture frame").click()
-            expect(page.locator("#snapshot")).to_be_visible()
-            page.get_by_role("button", name="Stop").click()
-            expect(page.locator("#runs")).not_to_contain_text("follow_object")
-            assert not errors, errors
-            print("3D viewer and controls passed")
-            browser.close()
-        finally:
-            server.shutdown()
-            thread.join()
+    height = 48
+
+    def frame():
+        return monotonic(), np.zeros((height, 64, 3), np.uint8)
+
+    model = MagicMock()
+    model.detect.return_value = [Box("bottle", .25, .4, .3, .3)]
+    with sync_playwright() as pw, patch.object(Camera, "open"), patch.object(Microphone, "open"), \
+            patch.object(Speaker, "open"), patch.object(Camera, "latest_frame", side_effect=frame):
+        robot, providers = load_profile("lamp_noodle/laptop")
+        sdk = providers[0].robot
+        browser = pw.chromium.launch(channel="chrome", headless=True, args=["--enable-unsafe-swiftshader"])
+        page = browser.new_page(viewport={"width": 1440, "height": 950})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
+        with sdk, viewer(sdk) as url:
+            with page.expect_response(url + "state", timeout=15000):
+                page.goto(url)
+            check_viewer(page)
+            sdk.execute("set_light", {"brightness": .42})
+            with page.expect_response(url + "state") as response:
+                page.wait_for_timeout(100)
+            assert response.value.json()["led"]["brightness"] == .42
+            with patch.object(sdk.body, "clock", return_value=monotonic()) as clock:
+                receipt = sdk.execute("aim_light_at", dict(x=.5, y=.5, aspect=4/3))
+                expect(page.locator("#aim-state")).to_have_text("Aiming…")
+                spot = page.locator("#beam-spot").bounding_box()
+                marker = page.locator("#aim-marker").bounding_box()
+                assert spot["y"] + spot["height"]/2 > marker["y"] + marker["height"]/2 + 10
+                clock.return_value += receipt["duration_s"]
+                check_aim(page, .5, .5)
+            sdk.execute("set_light", {"brightness": 0})
+            expect(page.locator("#beam-spot")).to_be_hidden()
+            expect(page.locator("#aim-marker")).to_be_visible()
+            sdk.execute("set_light", {"brightness": .7})
+            page.goto("about:blank")
+
+        height = 36  # Exercise a 16:9 stream in the embedded controller view.
+        with server(robot, providers, 0, config="laptop") as host, viewer(sdk, streams=host.streams) as url:
+            host.viewer_url = url
+            with running(host):
+                plan, _ = build("lamp_noodle/laptop", robot_port=host.server_address[1], model=Path(__file__))
+                with Runtime(plan, lambda: model) as rt, Server(rt, 0) as http, running(http):
+                    with page.expect_response(url + "state", timeout=15000):
+                        page.goto(f"http://127.0.0.1:{http.server_port}/")
+                    expect(page.locator("#health")).to_contain_text("Ready")
+                    check_viewer(page.frame_locator("#sim"))
+                    page.get_by_role("button", name="Acknowledge").click()
+                    expect(page.locator("#runs")).to_contain_text("acknowledge")
+                    expect(page.locator("#recent")).to_contain_text("completed", timeout=12000)
+                    page.get_by_role("button", name="Capture frame").click()
+                    expect(page.locator("#snapshot")).to_be_visible()
+                    page.get_by_role("button", name="Follow object").click()
+                    sim = page.frame_locator("#sim")
+                    check_aim(sim, .25, .4)
+                    model.detect.return_value = [Box("bottle", .35, .45, .3, .3)]
+                    expect(sim.locator("#aim-marker")).to_have_attribute("style", re.compile(r"left: 35%"))
+                    check_aim(sim, .35, .45)
+                    assert not errors, errors
+                    browser.close()
+        print("Read-only simulator, camera preview, service and controller passed")
 
 
 if __name__ == "__main__":

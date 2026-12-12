@@ -1,91 +1,48 @@
 # Behavior controllers
 
-Run behaviors against one [robot lamp service](https://github.com/Sakshee5/robot-lamp-sdk). The service owns the body, camera and audio. The controller resolves a list of behaviors under the same robot ID and manages claims, cancellation and interruptions.
+Run `uv run noodle` in [robot_lamp_sdk](https://github.com/Sakshee5/robot-lamp-sdk) for the 3D lamp, live webcam preview and interactive Python prompt. The controller is optional.
 
-## Try it in PowerShell
+## Run coordinated behaviors
 
-Keep the `robot_lamp_sdk` and `behavior_controllers` checkouts beside each other. Both use `uv`. The 3D viewer also needs Node.js. The demo uses a simulated lamp and a synthetic moving mug.
+Keep the two checkouts beside each other. Install the viewer once with `npm.cmd --prefix sim ci --ignore-scripts` in the SDK. Exit any interactive Noodle prompt before serving the same devices.
 
-### Terminal 1 in robot_lamp_sdk
+| Terminal | Command |
+|---|---|
+| robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
+| behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-```powershell
-npm.cmd --prefix sim ci --ignore-scripts
-uv run --locked robot serve demo --robot lamp_noodle
-```
+The SDK owns the devices and opens the read-only simulator. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all four built-in behaviors. Its detector uses the YOLO26n ONNX export at `assets/models/yolo26n.onnx` or the path supplied with `--model PATH`. The model is local and ignored by Git. Only the controller needs this file.
 
-### Terminal 2 in behavior_controllers
+Open [Behavior controls](http://127.0.0.1:8765/) to follow a visible object, capture a frame or run **Acknowledge**. Stop each process with Ctrl+C in its own terminal.
 
-```powershell
-uv sync --locked
-uv run --locked behaviors check profiles/lamp_noodle/tracking.yaml
-uv run --locked behaviors ready profiles/lamp_noodle/tracking.yaml
-uv run --locked behaviors serve profiles/lamp_noodle/tracking.yaml
-```
+## Profiles
 
-Open [Lamp studio](http://127.0.0.1:8765/). Select **Follow object** with mug as the target. Click **Acknowledge** to borrow motion for three nods. Check that follow regains motion. Click **Capture frame** to see the current synthetic marker. Click **Stop** on the follower to end that run. Ctrl+C shuts down the controller and releases the robot lock.
+Use the same `<robot>/<config>` in both commands. The SDK reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for the list of behaviors. A different robot or filename fails discovery. Explicit YAML paths work too.
 
-- `check` validates names, dependencies and SDK descriptions without opening sessions. It prints the resolved behavior catalog.
-- `ready` opens required providers, waits for declared launch services to become ready and shuts them down. It issues zero on-demand commands.
-- `serve` performs the same checks and then accepts local HTTP commands. A startup failure exits with an error. If a required worker fails later, the runtime becomes unready and rejects new work. Restart the profile after resolving the cause.
+- `uv run behaviors check lamp_noodle/laptop` validates the profile against the running service without opening sessions.
+- `uv run behaviors ready lamp_noodle/laptop` opens required providers, waits for workers and shuts down.
+- `uv run behaviors serve lamp_noodle/laptop` also accepts HTTP commands. If a required worker fails, the runtime rejects new work until restarted.
 
-## Profiles and direct capabilities
-
-The [tracking profile](profiles/lamp_noodle/tracking.yaml) lists behaviors. The parent folder supplies the robot ID. [Gestures](profiles/lamp_noodle/gestures.yaml) uses the same robot. Stop the active controller before switching profiles. The robot service can stay running.
-
-A profile can also list a published capability directly. For example, save this list as `profiles/lamp_noodle/skills.yaml`.
-
-```yaml
-- nod
-- blink
-- set_light
-- dance_gangnam
-- acknowledge
-```
-
-`nod` and `blink` can overlap. The dance claims both motion and lighting. The composed behavior `acknowledge` runs three nods. Direct capabilities must appear in both the robot's published inventory and your behavior profile. Use the HTTP API for skills without a dashboard button.
-
-```powershell
-uv run --locked behaviors serve profiles/lamp_noodle/skills.yaml
-```
-
-From a separate terminal, call a direct capability with arguments.
+To call a published capability through the controller, add its name to the matching behavior list and restart the controller. For example, after adding `- set_light` to the laptop profile, use PowerShell.
 
 ```powershell
 $body = '{"name":"set_light","arguments":{"brightness":0.5}}'
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_behavior -ContentType application/json -Body $body
 ```
 
-## Physical camera and audio
-
-In the SDK terminal, replace the demo with the bundled desk service. This opens a RealSense camera and default microphone and checks speaker settings. The body is simulated.
-
-```powershell
-uv run --locked --all-extras robot serve desk --robot lamp_noodle
-```
-
-For tracking, supply your local YOLO26n ONNX export in the controller terminal.
-
-```powershell
-uv run --locked --extra vision behaviors serve profiles/lamp_noodle/tracking.yaml --model ../../robot-lamp-noodle/assets/models/yolo26n.onnx
-```
-
-Use a custom robot profile for a webcam or a subset of resources. The SDK README includes an example. Stop the controller and robot service separately with Ctrl+C. A mismatched namespace, missing service or missing dependency fails startup.
-
-For a second simulated instance, run `uv run --locked robot serve demo --robot lamp_pepper --port 8767` in the SDK checkout. Then run `uv run --locked behaviors serve profiles/lamp_pepper/tracking.yaml --robot-port 8767 --port 8766` in this checkout.
-
 ## API
 
 | Request | Result |
 |---|---|
 | GET /api/v1/actions | Robot ID, provider manifests, resolved behavior declarations and launch order |
-| GET /api/v1/state | Readiness, active runs, claims and simulated pose |
+| GET /api/v1/state | Readiness, active runs, claims and simulated pose. Add `?pose=0` to skip reading the pose. |
 | GET /api/v1/resources | Owners per local resource |
 | POST /api/v1/actions/run_behavior | Start an explicit behavior by name with optional arguments |
 | GET /api/v1/runs/{run_id} | Live or retained receipt |
 | POST /api/v1/actions/cancel_run | End a run by run_id |
 
 ```powershell
-$body = '{"name":"follow_object","arguments":{"object":"mug"}}'
+$body = '{"name":"follow_object","arguments":{"object":"bottle"}}'
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_behavior -ContentType application/json -Body $body
 ```
 
@@ -103,8 +60,8 @@ This version supports explicit requests, launch workers, single-resource loans, 
 ## Verification
 
 ```powershell
-uv run --locked python -m unittest discover -s tests -v
-uv run --locked --with playwright python scripts/browser_smoke.py
+uv run python -m unittest discover -s tests -v
+uv run --with playwright python scripts/browser_smoke.py
 ```
 
-The browser smoke test needs Chrome and a running demo robot. Stop other lamp_noodle controllers first. It creates its own HTTP server on an ephemeral loopback port. The unit tests run without an external service.
+The browser test uses installed Chrome, temporary loopback servers and mock devices. Stop any other lamp_noodle controller first. Neither suite needs physical hardware.

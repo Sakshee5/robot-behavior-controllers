@@ -3,17 +3,17 @@ from .schema.contract import Behavior, Check, Failure, Handler
 
 class Capture(Handler):
     def start(self):
-        stamp, frame = self.ctx.latest("camera.rgb")
-        if not 0 <= self.ctx.clock() - stamp <= self.rules["max_frame_age_s"]:
-            raise Failure("stale_frame")
-        self.operation = self.ctx.start("capture_frame", {"frame": frame})
+        self.operation = self.ctx.start("capture_frame", {})
 
     def poll(self):
-        if self.ctx.finished(self.operation):
-            return self.operation.poll()["result"]
+        if not self.ctx.finished(self.operation):
+            return None
+        result = self.operation.poll()["result"].copy()
+        if not 0 <= self.ctx.clock() - result.pop("timestamp") <= self.rules["max_frame_age_s"]:
+            raise Failure("stale_frame")
+        return result
 
 
 SPEC = Behavior("capture_frame", Capture, (
-    Check("streams", "camera.rgb", "bgr8.v1", access="read"),
-    Check("operations", "capture_frame", "png.v1", "checked-frame.v1", "read"),
+    Check("operations", "capture_frame", "timestamped-png.v1", "empty.v1", "read"),
 ), "immediate", rules={"max_frame_age_s": .2})

@@ -1,21 +1,8 @@
 """Timestamped scene producer. A scene with no matches is healthy."""
 from threading import Event, Thread
 
-import cv2
-
 from ..schema.contract import Behavior, Check, Failure, Handler
-from .tracks import Box, ObjectTracks
-
-
-class MarkerModel:
-    """Recognize the synthetic orange marker only."""
-    def detect(self, frame):
-        mask = cv2.inRange(frame, (25, 120, 240), (35, 130, 255))
-        x, y, w, h = cv2.boundingRect(mask)
-        height, width = frame.shape[:2]
-        if not w:
-            return []
-        return [Box("mug", (x + w/2)/width, (y + h/2)/height, w/width, h/height)]
+from .tracks import ObjectTracks
 
 
 class Detect(Handler):

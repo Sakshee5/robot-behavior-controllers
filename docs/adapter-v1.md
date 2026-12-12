@@ -13,19 +13,18 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
   "version": 1,
   "robot_id": "lamp_noodle",
   "provider": "camera",
-  "synthetic": true,
-  "resources": ["camera.session", "camera.rgb"],
+  "resources": ["camera.rgb"],
   "streams": {
     "camera.rgb": {
       "output": "bgr8.v1",
-      "claims": {"camera.session": "read", "camera.rgb": "read"}
+      "claims": {"camera.rgb": "read"}
     }
   },
   "operations": {
     "capture_frame": {
-      "input": "checked-frame.v1",
-      "output": "png.v1",
-      "claims": {"camera.session": "read", "camera.rgb": "read"}
+      "input": "empty.v1",
+      "output": "timestamped-png.v1",
+      "claims": {"camera.rgb": "read"}
     }
   }
 }
@@ -38,15 +37,17 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 
 ## Robot namespaces
 
-The SDK's `adapter/resources.py` lists selectable resources. Each device in `adapter/profiles/desk.yaml` declares a `resources` list. The service exposes only the named resources. For example, a RealSense entry with `resources: [camera.rgb]` starts only color capture. Omit a device to leave it closed.
+The SDK's `adapter/resources.py` lists selectable resources. Each device in `adapter/profiles/lamp_noodle/laptop.yaml` declares a `resources` list. The service exposes only the named resources. For example, a RealSense entry with `resources: [camera.rgb]` starts only color capture. Omit a device to leave it closed.
 
-The service takes its robot ID from `--robot`. The controller uses `--robot-port` to select the loopback service and sends the robot ID from the behavior profile folder with every request. For example, `lamp_noodle/camera.rgb` is represented as robot ID `lamp_noodle` and local stream `camera.rgb`. The same-machine processes share the monotonic clock. The service rejects other robot IDs. This check does not authenticate local clients.
+Both processes take the robot ID from the parent folder and the config from the YAML filename stem. Use the same short name in both terminals, for example `lamp_noodle/laptop`. The controller sends the robot ID and config on every request. The service rejects mismatches. Discovery includes the simulator URL. The processes share the monotonic clock on one computer. This identity check does not authenticate local clients.
 
-The controller opens a connection per required provider. The service owns the capture workers. Multiple clients may read samples, while a speaker accepts one playback at a time. Disconnecting cancels that client's active playback. The client encodes `capture_frame` using the exact frame it received.
+The controller opens a connection per required provider. All providers in a profile share one SDK `Robot`. Multiple clients may read samples. For snapshots, `session.start("capture_frame", {})` returns a handle to a PNG and its original capture timestamp. The controller checks the image age upon receipt, including encoding and transfer time. It rejects future timestamps and frames older than 200 ms. Only consumers that need raw pixels, such as the detector, read `camera.rgb` directly.
+
+Starting new audio replaces any previous playback. Disconnecting cancels only outputs still playing from that client. The service releases finished operations and retains up to 128 uncollected final states per connection. Older uncollected handles expire. Once the client has read a final state, the handle caches it locally.
 
 ## Robot capabilities
 
-The robot profile lists allowed body capabilities. The SDK derives write claims from each capability's motion and lighting tracks. An operation with a public `parameters` schema can be listed by name in a controller profile, for example `nod` or `set_light`. A direct behavior forwards its arguments and polls the resulting handle. Composed behaviors such as `acknowledge` can invoke published operations without exposing each operation separately as a behavior.
+The laptop robot profile uses `capabilities: all` to publish the native lamp catalog. Profiles can also list allowed capabilities individually. The SDK derives write claims from each capability's motion and lighting tracks. An operation with a public `parameters` schema can be listed by name in a controller profile, for example `nod` or `set_light`. A direct behavior forwards its arguments and polls the resulting handle. Composed behaviors such as `acknowledge` can invoke published operations without exposing each operation separately as a behavior.
 
 A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 
@@ -55,7 +56,7 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 1. `provider.open()` is a context manager. Enter once per required provider after static validation. Return only when the device is usable, or raise an exception with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
 2. `session.latest(stream)` returns `(observed_at, payload)`. Use monotonic seconds in the controller clock domain. Callers treat samples as read-only. Never silently replace a missing sample with an empty success. Multiple readers use the same session.
 3. `session.start(name, arguments)` validates inputs and returns a handle. `handle.poll()` reports a dictionary with `status` and `result`. Status is `running`, `completed` or `cancelled`. Successful completion makes the result available. Immediate operations are complete on first poll. Report device errors by raising an exception. `cancel()` is idempotent and affects only that handle.
-4. The controller serializes operation starts, polls and cancellations. Background readers can call `latest` concurrently. A provider must reject incompatible direct starts. No provider is allowed to move the body merely to validate an interface.
+4. The controller arbitrates resource claims among its behaviors. A direct SDK command bypasses the controller and replaces the affected outputs, even across clients. A partially interrupted action remains running while its other outputs play, then reports `cancelled`. Background readers can call `latest` concurrently. No provider is allowed to move the body merely to validate an interface.
 
 ## Schema registry for the prototype
 
@@ -72,8 +73,7 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 | `aligned-rgbd.v1` | `camera.rgbd` returns a BGR image and aligned H × W float32 depth in metres from one synchronized frameset |
 | `xyz-metres.v1` | `camera.pointcloud` returns H × W × 3 float32 XYZ in metres in the aligned camera frame |
 | `mono-f32.v1` | `audio.input` returns the latest mono float32 block. `audio.output` accepts a samples field containing a mono array in [−1, 1] and returns `empty.v1` on completion. Both descriptors include sample_rate in Hz. |
-| `checked-frame.v1` | A single field called frame containing the exact BGR sample that passed the caller's freshness check |
-| `png.v1` | PNG bytes encoded as data_base64, mime_type and source aspect |
+| `timestamped-png.v1` | PNG with `data_base64`, `mime_type`, source `aspect` and the camera's monotonic capture `timestamp` in seconds |
 
 The detector's `object-tracks.v1` is a behavior output. Its immutable scene carries timestamp, image aspect and tracks with IDs, normalized boxes and last seen times. It is checked as a producer dependency. SDKs do not need to implement detection.
 

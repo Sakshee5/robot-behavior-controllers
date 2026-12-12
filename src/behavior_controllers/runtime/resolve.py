@@ -13,6 +13,8 @@ from .provider import Provider
 
 def profile(path):
     path = Path(path)
+    if len(path.parts) == 2 and path.suffix in ("", ".yaml") and not path.is_file():
+        path = Path("profiles") / path.with_suffix(".yaml")
     robot = path.parent.name
     if not re.fullmatch("[a-z][a-z0-9_]*", robot) or path.suffix != ".yaml":
         raise ValueError("Expected <robot_id>/<name>.yaml")
