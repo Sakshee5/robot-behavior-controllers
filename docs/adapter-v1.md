@@ -38,7 +38,7 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 
 ## Hardware namespaces
 
-The SDK's `adapter/resources.py` lists selectable resources. Its `adapter/profiles/desk.yaml` exposes everything supported by the configured devices. A subset can select specific stream and output names. The hardware service opens only devices needed by the selection.
+The SDK's `adapter/resources.py` lists selectable resources. Each device in `adapter/profiles/desk.yaml` declares a `resources` list. The service exposes only the named resources. For example, a RealSense entry with `resources: [camera.rgb]` starts only color capture. Omit a device to leave it closed.
 
 The service takes its robot ID from `--robot`. The controller uses `--hardware-port` to select the loopback service and sends the robot ID from the behavior profile folder with every request. For example, `lamp_noodle/camera.rgb` is represented as robot ID `lamp_noodle` and local stream `camera.rgb`. The same-machine processes share the monotonic clock. The service rejects other robot IDs. This check does not authenticate local clients.
 

@@ -28,7 +28,7 @@ The [tracking profile](profiles/lamp_noodle/tracking.yaml) is a YAML list. Order
 uv run behaviors serve profiles/lamp_pepper/tracking.yaml --port 8766
 ```
 
-These are two simulated deployments. The launcher accepts explicit physical camera selection. Assign different devices to physical instances. Robot IDs isolate the controllers, but cannot partition a single USB camera.
+These are two simulated deployments. For physical deployments select devices in the hardware adapter profile. Assign different devices to each instance. Robot IDs isolate the controllers, but cannot partition a single USB camera.
 
 ## Connect to a separate hardware service
 
@@ -49,12 +49,13 @@ The controller requests resources under `lamp_noodle`. A missing service, a diff
 
 The SDK's `adapter/profiles/desk.yaml` exposes all five resources. To serve a different robot, reuse the desk profile with its robot ID. Audio, depth and point cloud interfaces appear in the inventory when configured. The sample behaviors consume color images only.
 
-## Optional local webcam
+For a webcam, save the following as `webcam.yaml` in the hardware SDK checkout. Run `uv run --locked hardware serve webcam.yaml --robot lamp_noodle` there in place of the desk service. Use the same controller command above. The optional vision extra loads the YOLO26n ONNX export. Keep the weights outside Git.
 
-The optional vision extra loads the same YOLO26n ONNX export as the original Noodle project. The weights stay outside Git. Replace the path below with the model file on this machine. On Windows the D435 RGB selector is `--camera realsense-d435` with ffmpeg installed. The example below uses camera 0. Only use this when you intend to open that camera.
-
-```powershell
-uv run --extra vision behaviors serve profiles/lamp_noodle/tracking.yaml --camera 0 --model ../../robot-lamp-noodle/assets/models/yolo26n.onnx
+```yaml
+camera:
+  type: webcam
+  device: 0
+  resources: [camera.rgb]
 ```
 
 The lamp body remains simulated. Its fixed projection is an approximation for a desktop camera. The detector must successfully process a fresh frame before the profile becomes ready. Zero detections are a valid result.

@@ -28,7 +28,8 @@ GESTURES = PROFILES / "lamp_noodle/gestures.yaml"
 class ProfileTests(unittest.TestCase):
     def test_hardware_streams_and_playback_resolve_without_opening_devices(self):
         providers = [
-            CameraAdapter("lamp_test", source=RealSense()),
+            CameraAdapter("lamp_test", source=RealSense(rgbd=True, pointcloud=True),
+                          resources=["camera.rgb", "camera.rgbd", "camera.pointcloud"]),
             AudioAdapter("lamp_test", "audio.input", Microphone()),
             AudioAdapter("lamp_test", "audio.output", Speaker()),
         ]
@@ -46,7 +47,7 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(entry.claims[check.name], check.access)
 
     def test_shared_hardware_service(self):
-        with server("lamp_noodle", [CameraAdapter("lamp_noodle")], 0) as host:
+        with server("lamp_noodle", [CameraAdapter.demo("lamp_noodle")], 0) as host:
             worker = Thread(target=host.serve_forever, args=(.01,))
             worker.start()
             port = host.server_address[1]
@@ -63,7 +64,7 @@ class ProfileTests(unittest.TestCase):
 
     def plan(self, names, adapters=None, catalog=CATALOG):
         return resolve("lamp_test", names, catalog,
-                       adapters or [LampAdapter("lamp_test"), CameraAdapter("lamp_test")],
+                       adapters or [LampAdapter("lamp_test"), CameraAdapter.demo("lamp_test")],
                        {"model": lambda c: True})
 
     def test_missing_dependencies(self):
@@ -73,7 +74,7 @@ class ProfileTests(unittest.TestCase):
             self.plan(["detect_objects"], [LampAdapter("lamp_test")])
         with self.assertRaisesRegex(ValueError, "aim_light_at"):
             self.plan(["follow_object", "detect_objects"], [
-                CameraAdapter("lamp_test"), LampAdapter("lamp_test", calibration=None)])
+                CameraAdapter.demo("lamp_test"), LampAdapter("lamp_test", calibration=None)])
 
     def test_inventory(self):
         lamp = LampAdapter("lamp_test")
