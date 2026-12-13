@@ -1,9 +1,9 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const {robot, config, entries} = JSON.parse($("catalog").textContent);
+const {robot, config, entries, defaults} = JSON.parse($("catalog").textContent);
 const specs = Object.values(entries);
-const initial = specs.find(s => s.body || s.setup) || specs[0];
+const initial = specs.find(s => s.steps || s.setup) || specs[0];
 const title = s => s.presentation.title || capitalize(s.name.replaceAll("_", " "));
 const capitalize = text => text[0].toUpperCase() + text.slice(1);
 const keys = Object.keys;
@@ -11,11 +11,10 @@ const joined = items => items.join(" · ");
 const seconds = n => n + " s";
 const privateChild = s => s.triggers.every(t => t.kind === "child");
 const onDemand = s => s.triggers.some(t => ["explicit", "scheduled"].includes(t.kind));
-const loans = s => s.resources.lends_to.filter(name => Object.hasOwn(entries, name) &&
-  !privateChild(entries[name]) && entries[name].resources.borrows_from.includes(s.name) &&
-  keys(s.claims).some(k => s.claims[k] === "write" && entries[name].claims[k] === "write"));
+const duplicatePolicy = (s, child) =>
+  child && ["reuse", "replace"].includes(s.concurrency_policy) ? "reject" : s.concurrency_policy;
 const startPhase = s => s.setup || s.preconditions.length ? "preparing" : "running";
-const stepPhase = {setup:"preparing", body:"running", cleanup:"finalizing", recovery:"recovering"};
+const stepPhase = {setup:"preparing", execution:"running", cleanup:"finalizing", recovery:"recovering"};
 const href = path => "#flow/" + path.map(encodeURIComponent).join("/");
 const route = (s, phase = startPhase(s)) => href([s.name, phase]);
 
@@ -71,7 +70,7 @@ function icon(key) {
 }
 
 const symbol = s => s.presentation.icon || ({detect_objects:"detect", neutral:"home"})[s.name] || "step";
-const fold = (label, body) => el("details", "", el("summary", "", label), body);
+const fold = (label, content) => el("details", "", el("summary", "", label), content);
 const json = (label, obj) => fold(label, el("pre", "", JSON.stringify(obj, null, 2)));
 
 function library() {
@@ -147,17 +146,16 @@ function phases(s, child) {
     const n = claims.filter(m => m === mode).length;
     return n ? n + " " + mode + (n > 1 ? "s" : "") : "";
   }).filter(Boolean);
-  const capacity = child && ["reuse", "replace"].includes(s.concurrency_policy) ? "reject" : s.concurrency_policy;
+  const capacity = duplicatePolicy(s, child);
   const stages = [
-    ["validating", joined([args.length ? "Input · " + args.join(", ") : "Validate input",
-      ...s.hooks.includes("prepare") ? ["prepare()"] : []])],
+    ["validating", args.length ? "Input · " + args.join(", ") : "Validate input"],
     ["acquiring", joined([child ? "Parent grant" : "Reserve", modes.join(", ") || "No claims", "Duplicates · " + capacity])],
     ["preparing", s.setup ? "Setup" : s.preconditions.length ? "Check preconditions" : "No setup or preconditions", s.setup],
-    ["running", s.body ? "Execute child steps" : s.handler + " · " + s.execution, s.body],
+    ["running", "Execution type · " + s.execution, s.steps],
   ];
-  if (!child && loans(s).length)
-    stages.push(["suspended", "Lend to " + loans(s).join(", ") + " → Running on return"]);
-  stages.push(["finalizing", "Close handler" + (s.cleanup ? " · cleanup" : "") + " · all acquired exits", s.cleanup]);
+  if (!child && s.resources.lends_to.length)
+    stages.push(["suspended", "Lend to " + s.resources.lends_to.join(", ") + " → Running on return"]);
+  stages.push(["finalizing", "Wrap up after success, failure or cancellation", s.cleanup]);
   if (s.recovery) stages.push(["recovering", "If a postcondition fails · recheck once", s.recovery]);
   stages.push(["terminated", "Release if acquired · record receipt"]);
   return stages;
@@ -169,28 +167,29 @@ function startText(s, child) {
   if (!triggers.length) return "Called by a parent";
   const labels = triggers.map(t => ({
     explicit: "on request", scheduled: "on a timer", launch: "at startup",
-    periodic: "every " + seconds(t.interval_s), event: "on “" + t.event + "”",
+    event: "on “" + t.event + "”",
   })[t.kind]);
   return capitalize(labels.join(" or "));
 }
 
-// Short descriptions of handler work that isn't expressed by the lifecycle schema.
+// Describe the lamp's actions in the flow preview.
 function actionText(s) {
   const config = s.configuration;
-  if (s.handler === "Acknowledge" && config.cycles)
+  if (s.steps) return [symbol(s), "Run steps", "", s.execution === "ongoing" ? "When stopped" : "Return the result"];
+  if (s.name === "acknowledge" && config.cycles)
     return ["nod", "Nod the shade", config.cycles === 1 ? "One nod" : config.cycles + " nods, one at a time", "Report the nod count"];
-  if (s.handler === "Capture" && config.max_frame_age_s)
+  if (s.name === "capture_frame" && config.max_frame_age_s)
     return ["camera", "Take a snapshot", "Check that the frame is fresh", "Return a PNG image"];
-  if (s.handler === "Follow" && config.lost_s)
+  if (s.name === "follow_object" && config.lost_s)
     return ["target", "Aim the light", "Track the selected object", "On request or after losing the target for " + seconds(config.lost_s)];
-  if (s.handler === "Detect" && config.interval_s)
+  if (s.name === "detect_objects" && config.interval_s)
     return ["detect", "Scan frames", "Update object tracks as frames arrive", "At shutdown or on error"];
-  if (s.handler === "SDKCapabilityHandler" && s.name === "neutral")
+  if (s.name === "neutral")
     return ["home", "Return to neutral", "Move to the resting pose", "Hold the pose"];
-  if (s.handler === "SDKCapabilityHandler" && s.name.startsWith("dance_"))
+  if (s.name.startsWith("dance_"))
     return ["music", "Play the dance", "Move in time with the music", "When playback ends"];
   const duration = {ongoing:"Continue until stopped", immediate:"Run once", finite:"Run to completion"};
-  return [symbol(s), s.body ? "Run steps" : title(s), s.body ? "" : duration[s.execution],
+  return [symbol(s), title(s), duration[s.execution],
     s.execution === "ongoing" ? "When stopped" : "Return the result"];
 }
 
@@ -204,17 +203,16 @@ function related(s, child) {
     links.append(item);
   }
   for (const d of s.dependencies)
-    if (d.kind === "ready") connect(d.name, "Must be ready before this can start");
+    if (d.kind === "ready") connect(d.name, "Must stay ready while this runs");
   for (const other of specs)
     if (other.dependencies.some(d => d.kind === "ready" && d.name === s.name))
       connect(other.name, "Needs this behavior to be ready");
   if (!child) {
     const control = s.claims["lamp.motion"] === "write" ? "motion control" : "control";
-    for (const name of loans(s))
+    for (const name of s.resources.lends_to)
       connect(name, "Can borrow " + control + ", then return it", "running");
     for (const name of s.resources.borrows_from)
-      if (Object.hasOwn(entries, name) && loans(entries[name]).includes(s.name))
-        connect(name, "Can lend " + control + " while this runs", "suspended");
+      connect(name, "Can lend " + control + " while this runs", "suspended");
   }
   for (const [name, field] of s.callers) connect(name, "Calls this during " + field, stepPhase[field]);
   for (const [event, names] of Object.entries(s.listeners))
@@ -248,7 +246,7 @@ function preview(s, path, child) {
   if (s.setup || s.preconditions.length)
     add("preparing", "branch", "Get ready", s.setup ? "" : "Check starting conditions", s.setup);
   const [image, action, caption, result] = actionText(s);
-  add("running", image, action, caption, s.body);
+  add("running", image, action, caption, s.steps);
   if (s.cleanup || s.postconditions.length)
     add("finalizing", "check", "Wrap up", s.postconditions.length ? "Check the final state" : "", s.cleanup);
   add("terminated", "finish", s.execution === "ongoing" ? "Stop" : "Finish", result);
@@ -289,13 +287,13 @@ function inspectPhase(s, path, child, stages) {
   const add = (...items) => panel.append(...items);
   if (step) add(tree(step, path));
   if (phase === "validating") {
-    add(note("Apply defaults, validate arguments and call prepare() before reserving resources. Failure goes directly to Terminated."));
+    add(note("Apply defaults and validate inputs before reserving resources. Failure goes directly to Terminated."));
     if (s.concurrency_policy === "reuse" && !child)
       add(note("A matching key can return an active root without starting a new run."));
     add(heading("Declared triggers"));
     for (const t of s.triggers) {
-      const detail = {explicit: "API request", scheduled: "Timer set by caller", launch: "Profile startup",
-        periodic: t.interval_s + " s · " + JSON.stringify(t.arguments), event: (t.source || "Any source") + " → " + t.event,
+      const detail = {explicit: "Direct API request from Studio or another client", scheduled: "Timer set by caller", launch: "Profile startup",
+        event: (t.source || "Any source") + " → " + t.event,
         child: s.callers.length ? "Called by a parent" : "Allowed, no callers"};
       add(row(t.kind, detail[t.kind]));
     }
@@ -313,7 +311,7 @@ function inspectPhase(s, path, child, stages) {
     add(heading(child ? "Grant" : "Reservations"));
     if (!keys(s.claims).length) add(note("No resources claimed."));
     for (const [name, mode] of Object.entries(s.claims)) add(row(name, mode));
-    add(heading("Admission"), row("Max instances", String(s.max_instances)), row("Duplicate policy", s.concurrency_policy),
+    add(heading("Admission"), row("Max instances", String(s.max_instances)), row("Duplicate policy", duplicatePolicy(s, child)),
       row("Deadline", seconds(s.acquisition_timeout_s)));
     if (child) add(note("Children cannot reuse or replace peers."));
     else add(row("Busy resource", s.resources.wait ? "Wait" : "Reject unless a handoff succeeds"));
@@ -327,8 +325,7 @@ function inspectPhase(s, path, child, stages) {
   if (phase === "running") {
     const execution = {immediate: "The first poll must return a result.", finite: "Work is expected to finish.",
       ongoing: "Work usually continues until stopped."};
-    add(note(s.body ? "Drive the declared tree and validate its result." : "Call start() once, then poll() until a result or failure. " + execution[s.execution]));
-    add(row("Work deadline", s.timeout_s ? seconds(s.timeout_s) + " from creation" : "None"));
+    add(note(execution[s.execution]));
     if (s.invariants.length) add(row("Invariants", reasons(s.invariants)), note("Checked on entry, on active ticks and before accepting the result."));
     if (s.provides) add(row("Provides", code(s.provides)));
     if (s.ready_timeout_s) add(row("Ready within", seconds(s.ready_timeout_s)));
@@ -340,7 +337,7 @@ function inspectPhase(s, path, child, stages) {
   }
   if (phase === "suspended") add(note("A lender continues ticking and monitoring inputs. It must stop using lent outputs. The last return resumes Running if the lender is still suspended."));
   if (phase === "finalizing") {
-    add(note("Drain children, close the handler, then run any cleanup and check postconditions. Claims remain held even on cancellation."),
+    add(note("Stop outstanding children, run cleanup and check postconditions. Claims remain held even on cancellation."),
       row("Exit budget", seconds(s.cleanup_timeout_s)));
     if (s.postconditions.length) add(row("Postconditions", reasons(s.postconditions)),
       note(s.recovery ? "A failed check enters Recovering." : "A failed check requires assistance."));
@@ -353,15 +350,13 @@ function inspectPhase(s, path, child, stages) {
       row("Cancelled", s.ready_timeout_s ? "Profile shutdown" : child ? "Stopped by parent or sibling" : "A stop with a clean exit"));
     if (s.ready_timeout_s) add(note("Termination of a launch worker faults the controller."));
   }
-  add(heading("Implementation"), row("Behavior", code(s.name + " · v" + s.version)), row("Body", s.handler || "Composition"));
-  if (s.hooks.length) add(row("Custom hooks", s.hooks.map(h => h + "()").join(", ")));
+  add(heading("Behavior"), row("Name", code(s.name + " · v" + s.version)));
   for (const [key, value] of Object.entries(s.configuration)) add(row(key, code(JSON.stringify(value))));
-  if (s.source) add(fold("View handler source", el("div", "", code(s.source.location), el("pre", "", s.source.code))));
   if (s.predicates.length) add(fold("View predicates", el("div", "", ...s.predicates.map(p =>
     el("div", "", code(p.reason), smallLabel(p.location), el("pre", "", p.code))))));
   if (s.dependencies.length) add(heading("Dependencies"));
   for (const d of s.dependencies) {
-    const target = ["ready", "declared"].includes(d.kind) ? peer(d.name) : code(d.name);
+    const target = d.kind === "ready" ? peer(d.name) : code(d.name);
     add(row(d.kind, el("div", "", target, el("small", "", joined([d.access, d.input, d.output].filter(Boolean))))));
   }
   if (s.callers.length) add(heading("Called by"));
@@ -371,20 +366,115 @@ function inspectPhase(s, path, child, stages) {
       for (const name of s.resources[key]) add(row(key.replaceAll("_", " "), peer(name)));
     }
   }
-  const {features, listeners, callers, source, predicates, hooks, ...declaration} = s;
-  add(json("Resolved declaration", declaration));
+  const {features, listeners, callers, steps, predicates, ...declaration} = s;
+  add(json("Behavior details", declaration));
 }
 
 const groups = {
-  "Start permissions": ["explicit", "scheduled", "launch", "child", "periodic", "event"],
-  "Execution": ["immediate", "finite", "ongoing", "handler", "body", "timeout_s"],
-  "Lifecycle": ["setup", "preconditions", "invariants", "cleanup", "postconditions", "recovery"],
-  "Child steps": ["call", "when", "sequence", "parallel", "race", "fallback", "retry", "loop", "optional", "forward_arguments"],
-  "Inputs and outputs": ["custom arguments", "configuration", "result constraints", "emits", "provides"],
-  "Dependencies": [...new Set(["operations", "streams", "ready", "declared", ...specs.flatMap(s => s.dependencies.map(d => d.kind))])],
-  "Concurrency": ["reject", "reuse", "replace", "queue", "multiple instances"],
-  "Resource policy": ["lends_to", "borrows_from", "wait", "interrupts", "interruptible_by", "priority"],
+  "Start permissions": {
+    explicit: "You can start this behavior directly from Studio or through an API request. For example, press Acknowledge to make the lamp nod.",
+    scheduled: "A timer can start this behavior once or repeatedly. For example, you could schedule a photo every minute.",
+    launch: "The controller starts this behavior automatically when the profile loads. For example, detect_objects starts with the laptop profile.",
+    child: "A parent behavior can start this behavior and wait for it to finish. For example, a dance can call neutral before the music starts.",
+    event: "A named event can start a new run. The behavior receives the event data as its arguments.",
+  },
+  "Execution type": {
+    immediate: "The behavior must return a result the first time the controller checks. For example, capture_frame returns the current image or fails.",
+    finite: "The behavior has a natural stopping point. For example, acknowledge finishes after three nods.",
+    ongoing: "The behavior normally keeps working until stopped. For example, follow_object keeps aiming the lamp as the target moves.",
+  },
+  "Lifecycle": {
+    setup: "Steps that prepare the robot before the main work starts. A dance can move the lamp to neutral first.",
+    preconditions: "Checks that must pass after setup for the main work to start. A dance checks that the lamp reached neutral.",
+    invariants: "Conditions that must stay true while the behavior runs. If a check fails, the controller stops the main work.",
+    cleanup: "Steps the controller runs before releasing resources, even if the main work failed or was cancelled.",
+    postconditions: "Checks that run after cleanup to verify the final state. For example, did the lamp return to neutral?",
+    recovery: "If a postcondition fails, the controller tries these corrective steps once and checks again. The run still counts as failed.",
+  },
+  "Child steps": {
+    call: "Start a child behavior and wait for its result. For example, a dance calls neutral during setup.",
+    when: "Check a condition once. Run the step if true or skip it successfully if false.",
+    sequence: "Run steps in order. A required failure stops the sequence. The last step supplies the result.",
+    parallel: "Run steps together and wait for all of them. If a required step fails, cancel the remaining steps.",
+    race: "Run steps together. The first success wins and cancels the rest. Other steps can keep trying if one fails.",
+    fallback: "Try alternatives in order until one succeeds. For example, try a backup camera if the main camera fails.",
+    retry: "Repeat a failed step until it succeeds or reaches the limit. With attempts set to 3, you get the first try and up to two retries.",
+    loop: "Repeat a step while its condition holds, up to a limit. Check before each pass, including the first.",
+    optional: "Let the parent continue with an empty result if the child fails. Controller faults still stop the run.",
+    forward_arguments: "Pass the parent’s arguments to the child. Values set on the child call override matching arguments.",
+  },
+  "Inputs and outputs": {
+    "custom arguments": "The arguments field defines what you can pass when starting a run. For example, tell follow_object to track a bottle.",
+    configuration: "Settings the behavior reuses across runs. For example, acknowledge is configured to nod three times.",
+    "result constraints": "The controller checks the final result against result_schema. For example, acknowledge must return the number of completed nods in an integer field called cycles.",
+    emits: "A behavior sends a notification when something happens. For example, a person_detected event could trigger a greeting.",
+    provides: "Other behaviors can read the latest data whenever they need it. For example, follow_object reads object positions from detect_objects.",
+  },
+  Dependencies: {
+    operations: "Commands the behavior needs from the robot adapter. For example, acknowledge uses the SDK’s nod operation.",
+    streams: "Live data the behavior needs from the robot adapter. For example, detect_objects reads camera frames from camera.rgb.",
+    ready: "Another behavior must be running and ready to supply compatible data. For example, follow_object needs tracks from detect_objects.",
+  },
+  Concurrency: {
+    reject: "When all instances are busy, refuse another request for this behavior.",
+    reuse: "An equivalent request can share the existing run. Asking to follow the same bottle twice returns the same run ID.",
+    replace: "When all instances are busy, cancel an existing run to make room for the new request.",
+    queue: "When all instances are busy, let new requests wait in order for a free slot.",
+    "multiple instances": "The behavior allows more than one run at a time. Each run still needs access to its resources.",
+  },
+  "Resource policy": {
+    loans: "Behaviors that lend or borrow a resource under this profile. For example, follow_object lends motion to acknowledge while the lamp nods.",
+    wait: "If a required resource is busy, wait for it to become available until the acquisition deadline.",
+    interrupts: "This behavior can cancel a lower-priority run to take a resource if that run allows the interruption.",
+    interruptible_by: "This behavior allows the listed higher-priority behaviors to cancel it when they need a resource it holds.",
+    priority: "A higher number gives a behavior precedence when interrupting another run. Both behaviors must also allow the interruption.",
+  },
 };
+
+// Profiles can register additional dependency checks.
+for (const {kind} of specs.flatMap(s => s.dependencies)) {
+  if (!Object.hasOwn(groups.Dependencies, kind)) {
+    groups.Dependencies[kind] = kind === "model"
+      ? "The behavior needs a model file. For example, detect_objects needs the object detector model to recognize objects in camera frames."
+      : "The profile checks this dependency before startup. Open a listed behavior to see what it requires.";
+  }
+}
+
+function featureLabel(group, key) {
+  const button = el("button", "", code(key));
+  button.setAttribute("aria-label", key);
+  const tip = el("span", "feature-tip", groups[group][key]);
+  const wrapper = el("div", "feature-help", button, tip);
+  tip.id = "help-" + encodeURIComponent(group + "-" + key);
+  tip.setAttribute("role", "tooltip");
+  tip.hidden = true;
+  button.setAttribute("aria-describedby", tip.id);
+
+  function reveal() {
+    hideFeatureHelp();
+    tip.hidden = false;
+    tip.classList.toggle("above", button.getBoundingClientRect().bottom + tip.offsetHeight > innerHeight);
+  }
+  wrapper.onpointerenter = event => { if (event.pointerType === "mouse") reveal(); };
+  wrapper.onpointerleave = event => { if (event.pointerType === "mouse") tip.hidden = true; };
+  button.onfocus = () => { if (button.matches(":focus-visible")) reveal(); };
+  button.onblur = () => { tip.hidden = true; };
+  button.onclick = event => {
+    if (event.pointerType === "touch" && !tip.hidden) tip.hidden = true;
+    else reveal();
+  };
+  return wrapper;
+}
+
+function hideFeatureHelp() {
+  const tip = document.querySelector(".feature-tip:not([hidden])");
+  if (tip) tip.hidden = true;
+}
+
+document.addEventListener("keydown", event => { if (event.key === "Escape") hideFeatureHelp(); });
+document.addEventListener("pointerdown", event => {
+  if (!event.target.closest(".feature-help")) hideFeatureHelp();
+});
 
 function review(s) {
   const notes = [];
@@ -392,50 +482,55 @@ function review(s) {
   for (const [event, listeners] of Object.entries(s.listeners)) {
     if (!listeners.length) mention("emits “" + event + "” with no subscribing behavior.");
   }
-  for (const [key, opposite] of [["lends_to", "borrows_from"], ["interrupts", "interruptible_by"]]) {
-    for (const [a, b] of [[key, opposite], [opposite, key]]) {
-      for (const name of s.resources[a]) {
-        const other = entries[name];
-        if (!Object.hasOwn(entries, name) || !other.resources[b].includes(s.name))
-          mention(a + " names " + name + " without a matching " + b + " declaration.");
-        else if (a === "lends_to" && (privateChild(s) || !loans(s).includes(name)))
-          mention("cannot lend to " + name + ". Loans require two roots with a shared write.");
-        else if (a === "interrupts" && (other.ready_timeout_s || s.resources.priority <= other.resources.priority))
-          mention("cannot interrupt " + name + " under the launch and priority rules.");
-      }
+  for (const [a, b] of [["interrupts", "interruptible_by"], ["interruptible_by", "interrupts"]]) {
+    for (const name of s.resources[a]) {
+      const other = entries[name];
+      if (!Object.hasOwn(entries, name) || !other.resources[b].includes(s.name))
+        mention(a + " names " + name + " without a matching " + b + " declaration.");
+      else if (a === "interrupts" && (other.ready_timeout_s || s.resources.priority <= other.resources.priority))
+        mention("cannot interrupt " + name + " under the launch and priority rules.");
     }
   }
   return notes;
 }
 
-function usage(filter = "all") {
+function usage(filter = "used") {
   const area = $("usage");
   const rows = Object.entries(groups).map(([label, features]) => [label,
-    features.map(f => [f, specs.filter(s => label === "Dependencies"
+    keys(features).map(f => [f, specs.filter(s => label === "Dependencies"
       ? s.dependencies.some(d => d.kind === f) : s.features.includes(f))])]);
   const unused = rows.flatMap(([, items]) => items.filter(([, matches]) => !matches.length));
   const options = el("div", "options");
-  for (const [key, text] of [["all", "All features"], ["unused", "Unused (" + unused.length + ")"]]) {
+  for (const [key, text] of [["used", "In use"], ["overrides", "Overrides"], ["all", "Available"], ["unused", "Unused (" + unused.length + ")"]]) {
     const button = el("button", "", text);
     button.setAttribute("aria-pressed", key === filter);
     button.onclick = () => usage(key);
     options.append(button);
   }
   area.replaceChildren(el("h1", "", "Contract usage"),
-    note("Counts show declarations across " + specs.length + " resolved behaviors, including private children. Defaults count. Handler code and test fixtures are excluded."),
-    options);
+    note("Counts include all " + specs.length + " resolved behaviors, including private children. Hover, focus or tap a name for help."),
+    options,
+    note({
+      used: "Features used in this profile, including defaults.",
+      overrides: "Features beyond the defaults. Hidden defaults include " + defaults.join(", ") + ".",
+      all: "All available features, including defaults and unused options.",
+      unused: "Available features that no behavior in this profile uses.",
+    }[filter]));
   const notes = specs.flatMap(review);
-  if (notes.length && filter === "all") area.append(el("div", "review", heading("Worth reviewing"), ...notes));
+  if (notes.length && filter !== "unused") area.append(el("div", "review", heading("Worth reviewing"), ...notes));
   for (const [label, items] of rows) {
     const section = el("section", "", el("h2", "", label));
     for (const [key, matches] of items) {
       if (filter === "unused" && matches.length) continue;
-      section.append(el("div", "feature" + (matches.length ? "" : " unused"), code(key),
+      if ((filter === "used" || filter === "overrides") && !matches.length) continue;
+      if (filter === "overrides" && label !== "Dependencies" && defaults.includes(key)) continue;
+      section.append(el("div", "feature" + (matches.length ? "" : " unused"), featureLabel(label, key),
         el("strong", "", String(matches.length)), el("div", "links",
           ...matches.length ? matches.map(s => peer(s.name)) : ["Unused in this profile"])));
     }
     if (section.children.length > 1) area.append(section);
   }
+  if (!area.querySelector("section")) area.append(note("No matching features in this profile."));
 }
 
 function currentPath() {

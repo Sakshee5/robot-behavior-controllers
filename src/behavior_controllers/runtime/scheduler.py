@@ -18,16 +18,12 @@ class Scheduler:
     def initialize(self):
         for name, entry in self.runtime.plan.entries.items():
             for trigger in entry.spec.triggers:
-                if trigger.kind == "periodic":
-                    self.schedule(
-                        name, trigger.arguments, trigger.interval_s, trigger.interval_s, periodic=True
-                    )
                 if trigger.kind == "event":
                     self.subscriptions.append((name, trigger))
 
-    def schedule(self, name, arguments=None, delay_s=0, interval_s=None, *, periodic=False):
+    def schedule(self, name, arguments=None, delay_s=0, interval_s=None):
         entry = self.runtime.plan.entries.get(name)
-        if not entry or not periodic and SCHEDULED not in entry.spec.triggers:
+        if not entry or SCHEDULED not in entry.spec.triggers:
             raise ValueError("Unavailable scheduled behavior")
         if interval_s is not None:
             duration(interval_s)
@@ -66,14 +62,17 @@ class Scheduler:
         # Deliver a snapshot so handlers cannot reenter the controller recursively.
         for _ in range(len(self.events)):
             source, event, payload, path = self.events.popleft()
+            delivered = set()
             for name, trigger in self.subscriptions:
                 if not self.runtime.ready:
                     return
                 if (
                     name not in path
+                    and name not in delivered
                     and trigger.event == event
                     and (not trigger.source or trigger.source == source)
                 ):
+                    delivered.add(name)
                     self.runtime.spawn(name, payload, "event", event_path=path)
         now = self.runtime.clock()
         for key, task in list(self.schedules.items()):

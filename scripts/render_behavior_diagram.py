@@ -22,9 +22,9 @@ def main():
     else:
         from robot_lamp_sdk.adapter import load_profile
 
-        robot, names = profile(args.profile)
-        _, providers = load_profile(f"{robot}/{args.profile.stem}")
-        plan, _ = plan_for(robot, names, providers, args.model)
+        deployment = profile(args.profile)
+        _, providers = load_profile(f"{deployment.robot}/{args.profile.stem}")
+        plan, _ = plan_for(deployment.robot, deployment.names, providers, args.model, loans=deployment.loans)
         plan.config = args.profile.stem
     page = render(plan, include_source=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)

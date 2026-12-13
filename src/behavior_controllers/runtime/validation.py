@@ -8,6 +8,7 @@ from dataclasses import fields, is_dataclass
 from jsonschema import Draft202012Validator
 
 from ..schema.composition import Call, Condition, Group
+from ..schema.resources import ResourcePolicy
 from ..schema.triggers import CHILD, LAUNCH
 from .handler import BehaviorHandler
 
@@ -92,14 +93,12 @@ def validate_spec(spec, catalog):
         raise ValueError("Invalid name or execution type")
     if type(spec.version) is not int or spec.version < 1:
         raise ValueError("Invalid version")
-    if (spec.handler is None) == (spec.body is None):
-        raise ValueError("Specify exactly one handler or body")
-    if spec.execution == "immediate" and spec.body is not None:
+    if (spec.handler is None) == (spec.composition is None):
+        raise ValueError("Specify exactly one handler or composition")
+    if spec.execution == "immediate" and spec.composition is not None:
         raise ValueError("Use a finite or ongoing execution type for compositions")
     if spec.handler and not issubclass(spec.handler, BehaviorHandler):
         raise ValueError("Expected a BehaviorHandler")
-    if spec.resources.lends_to and (not spec.handler or not callable(getattr(spec.handler, "lend", None))):
-        raise ValueError("A lender must implement lend(resources, enabled)")
     if spec.concurrency_policy not in ("reject", "reuse", "replace", "queue"):
         raise ValueError("Invalid concurrency policy")
     if type(spec.max_instances) is not int or spec.max_instances < 1:
@@ -116,11 +115,18 @@ def validate_spec(spec, catalog):
         Draft202012Validator.check_schema(schema)
     if not spec.triggers:
         raise ValueError("Missing trigger")
+    if spec.triggers == (CHILD,):
+        if spec.concurrency_policy in ("reuse", "replace"):
+            raise ValueError("Child-only behaviors cannot reuse or replace roots")
+        if spec.resources != ResourcePolicy():
+            raise ValueError("Child-only behaviors use parent grants and cannot set root resource policies")
     if spec.recovery is not None and not spec.postconditions:
         raise ValueError("Recovery requires a postcondition to verify")
     if spec.launch:
         if spec.triggers != (LAUNCH,) or spec.execution != "ongoing" or spec.max_instances != 1:
             raise ValueError("Launch services must be singleton ongoing workers")
+        if spec.concurrency_policy != "reject" or spec.resources.interruptible_by:
+            raise ValueError("Launch services cannot accept duplicates or be interrupted")
         duration(spec.ready_timeout_s)
         validate_payload(spec.arguments, {}, defaults=True)
     elif spec.ready_timeout_s is not None or spec.provides:
@@ -128,13 +134,8 @@ def validate_spec(spec, catalog):
     for index, trigger in enumerate(spec.triggers):
         if trigger in spec.triggers[:index]:
             raise ValueError("Duplicate trigger")
-        if trigger.kind not in {"launch", "explicit", "child", "scheduled", "event", "periodic"}:
+        if trigger.kind not in {"launch", "explicit", "child", "scheduled", "event"}:
             raise ValueError("Unknown trigger")
-        if trigger.kind == "periodic":
-            duration(trigger.interval_s)
-            validate_payload(spec.arguments, trigger.arguments, defaults=True)
-        elif trigger.interval_s is not None or trigger.arguments:
-            raise ValueError("Only periodic triggers take arguments and intervals")
         if trigger.kind == "event":
             if (
                 not trigger.event
@@ -149,7 +150,7 @@ def validate_spec(spec, catalog):
     json.dumps(describe(spec), allow_nan=False)
     return {
         child
-        for step in (spec.setup, spec.body, spec.cleanup, spec.recovery)
+        for step in (spec.setup, spec.composition, spec.cleanup, spec.recovery)
         if step is not None
         for child in child_names(step, catalog)
     }

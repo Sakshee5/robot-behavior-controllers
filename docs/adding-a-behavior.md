@@ -1,15 +1,28 @@
 # Adding a new behavior
 
-Start with the [contract and lifecycle](behavior-contract.md) for the field definitions, execution phases and failure model. The [adapter guide](adapter-v1.md) lists the lamp's operation schemas and resources.
+Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a quick guide to choosing fields. The [behavior contract](behavior-contract.md) defines the execution phases and failure model. The [adapter guide](adapter-v1.md) lists the lamp's operation schemas and resources.
 
 ## Choose the smallest implementation
 
 | Goal | Implementation |
 |---|---|
-| Expose one SDK operation | Declare its operation dependency and arguments in a `Behavior` using [SDKCapabilityHandler](../src/behavior_controllers/runtime/sdk_capability_handler.py). It forwards validated arguments to the same-named operation. See [neutral](../src/behavior_controllers/behaviors/neutral/behavior.py). |
-| Combine existing behaviors | Define a `body` using [composition steps](../src/behavior_controllers/schema/composition.py). |
+| Expose an empty-input lamp playback | Use [playback_behavior](../src/behavior_controllers/behaviors/playback.py) to declare the same-named operation and handler together. |
+| Expose another SDK operation | Declare its operation dependency and arguments in a `Behavior` using [SDKCapabilityHandler](../src/behavior_controllers/runtime/sdk_capability_handler.py). It forwards validated arguments to the same-named operation. See [neutral](../src/behavior_controllers/behaviors/neutral/behavior.py). |
+| Combine existing behaviors | Set `composition` to a [tree of child steps](../src/behavior_controllers/schema/composition.py). |
 | React to live data, keep state or issue several commands | Implement a [BehaviorHandler](../src/behavior_controllers/runtime/handler.py). |
 | Add hardware support | Publish the operation or stream through the adapter before declaring its controller dependency. |
+
+For a simple lamp gesture, the declaration can be as short as this.
+
+```python
+from ..playback import playback_behavior
+
+SPEC = playback_behavior("excited", description="Express excitement.")
+```
+
+This creates an ordinary `finite` behavior with direct starts, a single instance and the SDK forwarding handler. It checks for `empty.v1` input, `playback.v1` output and write access. Pass `dependencies=(check,)` for extra checks. See [dance](../src/behavior_controllers/behaviors/dance/behavior.py) for a family that shares setup and preconditions.
+
+For a custom handler, use `playback("nod")` as a dependency or `playback("aim_light_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 
 ## Add a handler using the existing lifecycle
 
@@ -18,7 +31,7 @@ This example reads the lamp's neutral flag and returns it. It also publishes a n
 ```python
 from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import Behavior
-from ...schema.dependencies import DependencyCheck
+from ...schema.dependencies import stream
 
 STATE = {
     "type": "object",
@@ -42,7 +55,7 @@ SPEC = Behavior(
     execution="immediate",
     handler=ReadNeutral,
     dependencies=(
-        DependencyCheck("streams", "lamp.state", "lamp-state.v1", access="read"),
+        stream("lamp.state", "lamp-state.v1"),
     ),
     result_schema=STATE,
     emits={"pose_checked": STATE},
@@ -50,7 +63,7 @@ SPEC = Behavior(
 ```
 
 1. Export `SPEC` with `from .behavior import SPEC` in `read_neutral/__init__.py`. Import the package in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and add `read_neutral.SPEC` to the tuple used to build `CATALOG`. Keep helpers beside `behavior.py`, as in [detect_objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py).
-2. Add `- read_neutral` to [the controller profile](../profiles/lamp_noodle/laptop.yaml). Include launch dependencies and any public child behaviors. The lamp adapter already publishes `lamp.state` in this deployment.
+2. Add `- read_neutral` under `behaviors` in [the controller profile](../profiles/lamp_noodle/laptop.yaml). Include launch dependencies and any public child behaviors. The lamp adapter already publishes `lamp.state` in this deployment.
 3. With the robot service running, use the following commands from the controller checkout. Stop the previous controller before running the readiness or serve commands.
 
 ```powershell
@@ -74,7 +87,7 @@ Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
 
 Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a declared operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and handles and call the base method as needed. A start failure may leave initialization incomplete.
 
-For live data, declare a launch producer's `provides` schema ID and expose an `output` property. The consumer declares `DependencyCheck("ready", "detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
+For live data, use `launch_service` from `schema.behavior` with a handler, `ready_timeout_s` and a `provides` schema ID. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. The consumer declares `ready("detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
 
 ## Set up a dance before playback
 
@@ -88,7 +101,7 @@ For live data, declare a launch producer's `provides` schema ID and expose an `o
 
 The dance reserves motion, lighting and audio before setup. Stopping the dance during setup cancels the neutral child. Stopping during playback cancels the song. Neither action starts another move.
 
-Every dance profile must include `neutral`. Its [declaration](../src/behavior_controllers/behaviors/neutral/behavior.py) permits direct starts, scheduling and child calls. The resolver rejects a missing public child even when the SDK publishes an operation with that name.
+Every dance profile must include `neutral`. Its [declaration](../src/behavior_controllers/behaviors/neutral/behavior.py) permits direct starts and child calls. The resolver rejects a missing public child even when the SDK publishes an operation with that name.
 
 ## Compose existing behaviors
 
@@ -101,7 +114,7 @@ from ...schema.composition import Call, retry, sequence
 SPEC = Behavior(
     name="greet_and_capture",
     execution="finite",
-    body=sequence(
+    composition=sequence(
         Call("acknowledge", optional=True),
         retry(Call("capture_frame"), attempts=2),
     ),
@@ -109,7 +122,7 @@ SPEC = Behavior(
 )
 ```
 
-Register `greet_and_capture` and include it, `acknowledge` and `capture_frame` in the profile. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
+To use this example, import `CHILD` and `EXPLICIT` from `...schema.triggers` in both `acknowledge` and `capture_frame`. Set `triggers=(EXPLICIT, CHILD)` on each so they accept parent calls and remain available in Studio. Register `greet_and_capture` and include all three behaviors in the profile. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
 
 | Step | Completion and result |
 |---|---|
@@ -130,17 +143,18 @@ Import the trigger constants and factories from [schema/triggers.py](../src/beha
 
 | Declaration | Effect |
 |---|---|
-| `(EXPLICIT, SCHEDULED, CHILD)` | Default. HTTP start, API schedules and calls by parents. |
+| `(EXPLICIT,)` | Default. Studio and other API clients can start the behavior directly through `POST /api/v1/actions/run_behavior`. |
+| `(EXPLICIT, CHILD)` | Allow direct starts and calls by parents. The dances call `neutral` this way. |
+| `(EXPLICIT, SCHEDULED)` | Allow direct starts and timers created through the scheduling API. |
 | `(CHILD,)` | Private to compositions. The resolver includes the behavior when an enabled parent calls it. |
 | `(LAUNCH,)` | Singleton ongoing service. Supply a positive `ready_timeout_s`. Override `ready()` to test worker readiness. |
-| `(EXPLICIT, periodic(15))` | Allow direct starts and automatically run every 15 seconds while the profile is active. |
 | `(on_event("pose_checked", source="read_neutral"),)` | Receive the example handler's payload as the argument object. Set the receiver's `arguments` schema to accept it. Omit source to accept any producer of that name. |
 
-An emitted event starts an independent root on a controller dispatch pass. It does not keep the producer alive. Its payload must satisfy the producer's event schema and is validated again against the receiver's input schema. Delivery is queued to avoid recursive calls. A behavior name already in the causal path is skipped, and the queue holds at most 1,024 pending events. Receipt entries such as `acquiring` and `returned` are diagnostics. Only `ctx.emit` publishes an event.
+An emitted event starts an independent root on a controller dispatch pass. It does not keep the producer alive. Its payload must satisfy the producer's event schema and is validated again against the receiver's input schema. Delivery is queued to avoid recursive calls. When a general subscription and a source-specific subscription both match, the receiver gets one start attempt per event. A behavior name already in the causal path is skipped, and the queue holds at most 1,024 pending events. Receipt entries such as `acquiring` and `returned` are diagnostics. Only `ctx.emit` publishes an event.
 
 ### Schedule via HTTP
 
-This example schedules a frame capture after five seconds and then every thirty seconds. Omit `interval_s` for a one-shot timer.
+The laptop profile has no schedulable behaviors. To try this example, import `EXPLICIT` and `SCHEDULED` from `...schema.triggers` in `capture_frame/behavior.py`, set `triggers=(EXPLICIT, SCHEDULED)` on its declaration and restart the controller. The following request creates a timer for a frame capture after five seconds and then every thirty seconds. Omit `interval_s` for a one-shot timer.
 
 ```powershell
 $api = 'http://127.0.0.1:8765/api/v1'

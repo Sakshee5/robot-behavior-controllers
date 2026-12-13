@@ -46,7 +46,7 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 ```
 
 - Reject an unknown version, mismatched robot ID, duplicate provider ID, ambiguous stream or operation name, or a claim outside the provider's resource inventory. Descriptions stay stable while the profile runs.
-- All names are local to a robot. A client can display `lamp_noodle/camera.rgb`. A profile chooses its robot from its parent folder. The YAML contains behavior names only.
+- All names are local to a robot. A client can display `lamp_noodle/camera.rgb`. A profile chooses its robot from its parent folder. The controller YAML selects behaviors and can set [loan permissions](behavior-contract.md#resource-ownership-and-concurrency).
 - Resources identify contention. Stream names identify data. Operation names identify calls. Reads share across behaviors. A write excludes readers and other writers. Multiple interfaces can refer to the same resource. Merge claims for one invocation and take the stronger access. A run must acquire all its claims before starting an operation.
 - Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
 - Optionally mark one shared read stream per robot with `"role": "state"`. Its payload must be JSON serializable. The state API reads it only if the provider is already open and the request allows pose data. Otherwise the API returns `null` for state.

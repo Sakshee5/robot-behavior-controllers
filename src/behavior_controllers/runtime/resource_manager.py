@@ -43,8 +43,7 @@ class ResourceManager:
                 if (
                     held == mode == "write"
                     and key not in self.loans
-                    and owner.name in request.borrows_from
-                    and run.name in policy.lends_to
+                    and run.name in owner.entry.lends_to
                     and owner.phase in (Phase.RUNNING, Phase.SUSPENDED)
                     and not owner.children
                 ):

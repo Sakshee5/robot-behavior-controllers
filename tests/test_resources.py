@@ -2,6 +2,7 @@
 
 import unittest
 from contextlib import nullcontext
+from dataclasses import replace
 from unittest.mock import Mock
 
 from behavior_controllers.runtime.controller import Runtime
@@ -10,7 +11,8 @@ from behavior_controllers.runtime.handler import BehaviorHandler
 from behavior_controllers.schema.behavior import Behavior
 from behavior_controllers.schema.composition import Call, parallel
 from behavior_controllers.schema.dependencies import DependencyCheck
-from behavior_controllers.schema.resources import ResourcePolicy
+from behavior_controllers.schema.resources import Loan, ResourcePolicy
+from behavior_controllers.schema.triggers import CHILD, EXPLICIT
 
 
 class Writer(BehaviorHandler):
@@ -23,11 +25,12 @@ class Writer(BehaviorHandler):
             raise RuntimeError("cannot pause")
 
 
-def writer(name, *keys, **policy):
+def writer(name, *keys, triggers=(EXPLICIT,), **policy):
     return Behavior(
         name,
         "ongoing",
         Writer,
+        triggers=triggers,
         resources=ResourcePolicy(**policy),
         configuration={"keys": keys},
         dependencies=(DependencyCheck("operations", name, "out", "in", "write"),),
@@ -35,7 +38,7 @@ def writer(name, *keys, **policy):
 
 
 class ResourceTests(unittest.TestCase):
-    def runtime(self, *specs):
+    def runtime(self, *specs, loans=()):
         self.now = 0
         catalog = {spec.name: spec for spec in specs}
         ops = {
@@ -57,18 +60,47 @@ class ResourceTests(unittest.TestCase):
             "streams": {},
         }
         device.open.return_value = nullcontext(device)
-        plan = resolve("resources", catalog, catalog, [device])
+        plan = resolve("resources", catalog, catalog, [device], loans=loans)
         runtime = Runtime(plan, None, clock=lambda: self.now)
         runtime.transfers = []
         runtime.__enter__()
         self.addCleanup(runtime.close)
         return runtime
 
+    def test_loan_rules_require_distinct_compatible_roots(self):
+        first = writer("first", "a")
+        other = writer("other", "a")
+        loan = Loan("first", "other")
+        for specs, loans, reason in (
+            ((first,), (loan,), "distinct enabled roots"),
+            ((first,), (Loan("first", "first"),), "distinct enabled roots"),
+            ((first, other), (loan, loan), "duplicate loan"),
+            ((first, writer("other", "b")), (loan,), "no shared write"),
+            ((replace(first, handler=BehaviorHandler), other), (loan,), "must implement lend"),
+            ((first, replace(other, triggers=(CHILD,))), (loan,), "distinct enabled roots"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                self.runtime(*specs, loans=loans)
+
+    def test_loans_are_directional_and_local_to_the_profile(self):
+        first, other = writer("first", "a"), writer("other", "a")
+        rt = self.runtime(first, other, loans=(Loan("first", "other"),))
+        entries = rt.plan.describe()["behaviors"]
+        self.assertEqual(entries["first"]["resources"]["lends_to"], ["other"])
+        self.assertEqual(entries["other"]["resources"]["borrows_from"], ["first"])
+        rt.start("other")
+        self.assertEqual(rt.start("first")["reason"], "resource_busy")
+        rt.close()
+        plain = self.runtime(first, other)
+        plain.start("first")
+        self.assertEqual(plain.start("other")["reason"], "resource_busy")
+
     def test_multiple_loans_and_return(self):
         rt = self.runtime(
-            writer("first", "a", "b", lends_to=("dance",)),
-            writer("other", "c", lends_to=("dance",)),
-            writer("dance", "a", "b", "c", borrows_from=("first", "other")),
+            writer("first", "a", "b"),
+            writer("other", "c"),
+            writer("dance", "a", "b", "c"),
+            loans=(Loan("first", "dance"), Loan("other", "dance")),
         )
         first = rt.start("first")
         rt.start("other")
@@ -84,9 +116,10 @@ class ResourceTests(unittest.TestCase):
 
     def test_rollback_on_second_lender_failure(self):
         rt = self.runtime(
-            writer("first", "a", lends_to=("dance",)),
-            writer("broken", "b", lends_to=("dance",)),
-            writer("dance", "a", "b", borrows_from=("first", "broken")),
+            writer("first", "a"),
+            writer("broken", "b"),
+            writer("dance", "a", "b"),
+            loans=(Loan("first", "dance"), Loan("broken", "dance")),
         )
         rt.start("first")
         rt.start("broken")
@@ -98,11 +131,11 @@ class ResourceTests(unittest.TestCase):
 
     def test_delegation_across_generations_and_cancel(self):
         rt = self.runtime(
-            writer("left", "a"),
-            writer("right", "b"),
+            writer("left", "a", triggers=(CHILD,)),
+            writer("right", "b", triggers=(CHILD,)),
             writer("peer", "b"),
-            Behavior("inner", "finite", body=Call("left")),
-            Behavior("root", "finite", body=parallel(Call("inner"), Call("right"))),
+            Behavior("inner", "finite", composition=Call("left"), triggers=(CHILD,)),
+            Behavior("root", "finite", composition=parallel(Call("inner"), Call("right"))),
         )
         run = rt.start("root")
         self.assertEqual(len(rt.active), 4)
@@ -115,9 +148,9 @@ class ResourceTests(unittest.TestCase):
 
     def test_siblings_cannot_share_writes(self):
         rt = self.runtime(
-            writer("left", "a"),
-            writer("right", "a"),
-            Behavior("root", "finite", body=parallel(Call("left"), Call("right"))),
+            writer("left", "a", triggers=(CHILD,)),
+            writer("right", "a", triggers=(CHILD,)),
+            Behavior("root", "finite", composition=parallel(Call("left"), Call("right"))),
         )
         run = rt.start("root")
         self.assertEqual(run["cause"]["reason"], "delegation_conflict")

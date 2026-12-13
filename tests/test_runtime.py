@@ -24,12 +24,22 @@ from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.adapters.discovery import visualizations
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
-from behavior_controllers.behaviors.detect_objects.model import COCO_LABELS, TRACKABLE, Yolo26
+from behavior_controllers.behaviors.detect_objects.model import (
+    COCO_LABELS,
+    TRACKABLE,
+    Yolo26,
+)
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
 from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.runtime.dependency_resolver import profile, resolve
+from behavior_controllers.runtime.dependency_resolver import Profile, profile, resolve
 from behavior_controllers.schema.dependencies import DependencyCheck
-from behavior_controllers.schema.triggers import Trigger
+from behavior_controllers.schema.triggers import (
+    CHILD,
+    EXPLICIT,
+    LAUNCH,
+    SCHEDULED,
+    Trigger,
+)
 
 PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
@@ -48,9 +58,11 @@ def detector():
 
 
 def local_plan(robot="lamp_noodle", names=None):
-    if names is None:
-        _, names = profile(LAPTOP)
-    plan, _ = plan_for(robot, names, [robot_adapter(robot)], model=Path(__file__))
+    deployment = profile(LAPTOP) if names is None else None
+    plan, _ = plan_for(
+        robot, deployment.names if deployment else names, [robot_adapter(robot)],
+        model=Path(__file__), loans=deployment.loans if deployment else (),
+    )
     return plan, detector
 
 
@@ -66,10 +78,10 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(visualizations({"robot": {"visualizations": []}}, providers), [])
 
     def test_visualization_descriptors_and_validation(self):
-        image = dict(id="reference", title="Reference", placement="primary", type="image",
-                     url="http://127.0.0.1:9000/reference.png")
-        embed = dict(id="preview", title="Preview", placement="secondary", type="embed",
-                     url="http://127.0.0.1:9000/", viewport="preview")
+        image = {"id": "reference", "title": "Reference", "placement": "primary", "type": "image",
+                 "url": "http://127.0.0.1:9000/reference.png"}
+        embed = {"id": "preview", "title": "Preview", "placement": "secondary", "type": "embed",
+                 "url": "http://127.0.0.1:9000/", "viewport": "preview"}
         self.assertEqual(visualizations({"a": {"visualizations": [image]}, "b": {"visualizations": [embed]}}, {}),
                          [image, embed])
         for invalid in (
@@ -246,7 +258,7 @@ class ProfileTests(unittest.TestCase):
                 for path, robot, error in [("lamp_pepper/laptop", "lamp_pepper", "namespace mismatch"),
                                            ("lamp_noodle/other", "lamp_noodle", "Profile mismatch")]:
                     with (
-                        patch("behavior_controllers.__main__.profile", return_value=(robot, ["acknowledge"])),
+                        patch("behavior_controllers.__main__.profile", return_value=Profile(robot, ("acknowledge",))),
                         self.assertRaisesRegex(RuntimeError, error),
                     ):
                         build(path, robot_port=port, adapter="lamp")
@@ -310,7 +322,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
-            _, names = profile(LAPTOP)
+            names = profile(LAPTOP).names
             self.assertCountEqual(names, CATALOG)
             a, _ = local_plan(names=names)
             b, _ = local_plan(names=reversed(names))
@@ -322,16 +334,18 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unavailable child neutral"):
             local_plan(names=["dance_gangnam"])
 
-    def test_laptop_neutral_can_run_independently_and_on_schedule(self):
+    def test_laptop_start_permissions(self):
         with Runtime(*local_plan()) as rt:
+            expected = {"neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,)}
+            for name, entry in rt.plan.entries.items():
+                with self.subTest(name=name):
+                    self.assertEqual(entry.spec.triggers, expected.get(name, (EXPLICIT,)))
+                    with self.assertRaisesRegex(ValueError, "Unavailable scheduled behavior"):
+                        rt.triggers.schedule(name)
+            self.assertFalse(rt.triggers.schedules)
             run = rt.start("neutral")
             self.assertIsNone(run["parent_run_id"])
             self.assertEqual(run["status"], "SUCCESS")
-            task = rt.triggers.schedule("neutral", interval_s=60)
-            rt.tick()
-            scheduled = rt.get(rt.triggers.describe(task["schedule_id"])["last_run_id"])
-            self.assertEqual(scheduled["trigger"], "scheduled")
-            self.assertEqual(scheduled["status"], "SUCCESS")
 
     def test_acknowledge_alone_never_opens_camera_or_moves_at_startup(self):
         plan, factory = local_plan(names=["acknowledge"])
@@ -544,7 +558,10 @@ class RunTests(unittest.TestCase):
 
 class HttpTests(unittest.TestCase):
     def test_browser_routes(self):
-        with Runtime(*local_plan()) as rt, Server(rt, 0) as server:
+        capture = replace(CATALOG["capture_frame"], triggers=(EXPLICIT, SCHEDULED))
+        with patch.dict(CATALOG, capture_frame=capture):
+            plan, factory = local_plan()
+        with Runtime(plan, factory) as rt, Server(rt, 0) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
             thread.start()
             try:
@@ -580,6 +597,9 @@ class HttpTests(unittest.TestCase):
                     urlopen(stale, timeout=3)
                 self.assertEqual(mismatch.exception.code, 409)
                 self.assertFalse(rt.history)
+                with self.assertRaises(HTTPError) as denied:
+                    post("schedule_behavior", {"name": "neutral"})
+                self.assertEqual(denied.exception.code, 400)
                 task = post("schedule_behavior", {"name": "capture_frame", "interval_s": 30})
                 with urlopen(base + "/api/v1/schedules", timeout=3) as response:
                     scheduled = json.load(response)[0]

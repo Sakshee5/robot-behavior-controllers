@@ -3,10 +3,9 @@
 from threading import Event, Thread
 
 from ...runtime.handler import BehaviorHandler
-from ...schema.behavior import Behavior
-from ...schema.dependencies import DependencyCheck
+from ...schema.behavior import launch_service
+from ...schema.dependencies import DependencyCheck, stream
 from ...schema.lifecycle import BehaviorFailure
-from ...schema.triggers import LAUNCH
 from .tracks import ObjectTracks
 
 
@@ -53,15 +52,13 @@ class Detect(BehaviorHandler):
                 raise BehaviorFailure("worker_shutdown_timeout")
 
 
-SPEC = Behavior(
+SPEC = launch_service(
     "detect_objects",
-    "ongoing",
     Detect,
     dependencies=(
-        DependencyCheck("streams", "camera.rgb", "bgr8.v1", access="read"),
+        stream("camera.rgb", "bgr8.v1"),
         DependencyCheck("model", "object_detector"),
     ),
-    triggers=(LAUNCH,),
     provides="object-tracks.v1",
     ready_timeout_s=8,
     configuration={"interval_s": 0.12, "max_scene_age_s": 2.0},

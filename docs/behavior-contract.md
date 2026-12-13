@@ -2,28 +2,28 @@
 
 A **capability** is an operation published by a robot adapter, such as `nod`. A **behavior** describes a task, the resources and inputs it needs, and how to decide whether it finished correctly. A **run** is one invocation. Each run gets a new handler and receipt unless an eligible request reuses an existing run.
 
-Start with [adding a new behavior](adding-a-behavior.md) for a worked example. For the transport and resource names, see [adapter v1](adapter-v1.md).
+For a first walkthrough, see [The lifecycle of a behavior](lifecycle.md). To implement one, see [Adding a new behavior](adding-a-behavior.md). For the transport and resource names, see [adapter v1](adapter-v1.md).
 
 ## Reading a declaration
 
-The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines the fields. A controller profile is a list of enabled behavior names. A resolved plan combines those declarations with adapter manifests. Run `uv run behaviors check lamp_noodle/laptop` with the service running to inspect the plan without opening controller sessions. The same declarations are available through `GET /api/v1/actions`. The JSON describes conditions by reason and omits Python implementation code.
+The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines the fields. A controller profile selects behaviors and optionally permits [resource loans](#resource-ownership-and-concurrency). A resolved plan combines those declarations with adapter manifests. Run `uv run behaviors check lamp_noodle/laptop` with the service running to inspect the plan without opening controller sessions. The same declarations are available through `GET /api/v1/actions`. The JSON describes conditions by reason and omits Python implementation code.
 
 | Fields | Contract |
 |---|---|
 | `name`, `description`, `version` | Unique catalog name, human-readable description and positive integer version |
-| `handler` or `body` | Exactly one implementation, a handler class or a tree of child steps |
-| `execution` | An `immediate` handler must return a result on its first poll. Use `finite` for tasks expected to finish and `ongoing` for work that usually runs until stopped. Compositions use one of these latter two types. Use a timeout to bound work. |
-| `triggers` | Defaults to API, schedule and child invocation. Launch services have a dedicated trigger. |
-| `dependencies` | Adapter schema checks, enabled peers, live producers and deployment checks |
+| `execution` | The default is `finite`. An `immediate` behavior must return a result on its first poll. Use `finite` for tasks expected to finish and `ongoing` for work that usually runs until stopped. |
+| `handler` or `composition` | Choose one implementation. A handler class implements custom logic. A composition runs a tree of child steps during `RUNNING`. Immediate behaviors require a handler. |
+| `triggers` | Defaults to `(EXPLICIT,)` for direct starts from Studio or another API client. Child calls, schedules and events require opt-in. Launch services use `(LAUNCH,)` alone. |
+| `dependencies` | Adapter schema checks, live producers and deployment checks |
 | `arguments`, `result_schema`, `emits` | JSON Schema objects for input, final result and each named event payload. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. |
 | `configuration` | Handler constants, including thresholds and counts. Treat these as read-only. |
 | `provides`, `ready_timeout_s` | Live output schema ID and bounded startup wait for a launch service |
 | `resources`, `concurrency_policy`, `max_instances` | Resource arbitration, duplicate handling and per-name capacity |
-| `setup`, `body`, `cleanup`, `recovery` | Child steps executed at different points in the lifecycle |
+| `setup`, `cleanup`, `recovery` | Optional child steps available with either implementation |
 | `preconditions`, `invariants`, `postconditions` | Tuples of named read-only predicates, each receiving the current handler |
 | `acquisition_timeout_s`, `timeout_s`, `cleanup_timeout_s`, `recovery_timeout_s` | Seconds on the monotonic clock. Admission, cleanup and recovery default to five seconds each. Work defaults to no deadline. |
 
-The resolver checks operation and stream schema IDs and access, the existence of `declared` peers and the output of `ready` launch services. Custom checks such as `model` use evaluators passed to `resolve`. Every behavior must have a catalog declaration. The resolver follows calls to registered child-only behaviors even when omitted from the profile. Public behaviors and launch dependencies must appear in the profile. The resolver rejects missing children, invalid schemas and cycles in the child and readiness graph. A `ready` dependency also stays under observation during execution. Losing a required producer fails consumers with `dependency_failed`.
+The resolver checks operation and stream schema IDs and access, along with the output of `ready` launch services. Custom checks such as `model` use evaluators passed to `resolve`. Every behavior must have a catalog declaration. The resolver follows calls to registered child-only behaviors even when omitted from the profile. Public behaviors and launch dependencies must appear in the profile. The resolver rejects missing children, invalid schemas and cycles in the child and readiness graph. Consumers check the producer's `ready()` on each work tick, including admission and suspension, and when reading `ctx.output()`. A missing, stopped or unready producer or a readiness exception fails the consumer with `dependency_failed`. Keep readiness checks fast and side-effect free. The controller can accept new consumers after readiness returns if the producer is still running and the controller is healthy.
 
 ## One run from request to receipt
 
@@ -79,13 +79,26 @@ Deadlines are cooperative. The work budget starts at creation and includes admis
 
 ## Resource ownership and concurrency
 
+Use the controller profile to authorize each loan once. This subset of the [laptop profile](../profiles/lamp_noodle/laptop.yaml) allows a nod during tracking.
+
+```yaml
+behaviors: [detect_objects, follow_object, acknowledge]
+loans:
+  - lender: follow_object
+    borrower: acknowledge
+```
+
+A plain list of behavior names still works and grants no loans. Both endpoints must be distinct enabled roots with at least one common write claim. The lender must implement `lend`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection. Move old Python loan permissions out of `ResourcePolicy` and into each profile that needs them.
+
+Python callers can use `deployment = profile(path)` followed by `plan_for(deployment.robot, deployment.names, providers, loans=deployment.loans)`. The CLI and offline Explorer already do this.
+
 The adapter manifest determines reads and writes. The resolver reserves the union of all possible child claims, including conditional, cleanup and recovery paths. Writes dominate reads. This can hold an unused resource for the duration of a run. It also prevents a child from competing with its own parent. The resource endpoint shows root reservations. The receipt tree shows which children are active.
 
 - Multiple reads can coexist. A write excludes other claims. A child can only use its parent's grant. Simultaneous sibling writes fail with `delegation_conflict`.
 - The default conflict response is `resource_busy`. Set `ResourcePolicy(wait=True)` to wait up to the acquisition deadline.
-- For peer loans declare both `lends_to` and `borrows_from`. Only active handler owners with no current children lend writes. An already borrowed resource cannot be lent again. The manager checks all conflicts first, then calls each lender with `lend(frozenset_of_resources, True)`. If any call fails it reverses those calls before changing ownership. The rollback hook must tolerate partial preparation. A failed rollback faults the controller.
+- Only active handler owners with no current children lend writes. An already borrowed resource cannot be lent again. The manager checks all conflicts first, then calls each lender with `lend(frozenset_of_resources, True)`. If any call fails it reverses those calls before changing ownership. The rollback hook must tolerate partial preparation. A failed rollback faults the controller.
 - A borrower can receive multiple resources from multiple peers. Return callbacks use `False`. A lender whose run has ended receives no return. Track the outstanding set if separate borrowers can use different outputs.
 - Interruption needs `interrupts` on the requester, `interruptible_by` on the owner and a strictly higher numeric priority. It cancels the owner and waits for release. Launch workers cannot be interrupted. A permitted loan takes precedence.
-- The instance limit defaults to one. `reject` refuses duplicates, `reuse` shares an equivalent active root as identified by `prepare`, `replace` cancels an older root, and `queue` waits in arrival order. Set `max_instances` above one to admit more runs when their claims allow it. Child runs never adopt an unrelated run.
+- The instance limit defaults to one. `reject` refuses duplicates, `reuse` shares an equivalent active root as identified by `prepare`, `replace` cancels an older root, and `queue` waits in arrival order. Set `max_instances` above one to admit more runs when their claims allow it. Child runs never adopt an unrelated run. Child-only declarations can reject or queue duplicates and cannot set root resource policies. A behavior that also accepts root starts can use those policies for its root runs. Launch services are singletons and cannot accept duplicate starts or be interrupted.
 
 See [resource tests](../tests/test_resources.py) for loans, rollback, priority and delegation.

@@ -2,11 +2,17 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class ResourcePolicy:
-    """Peer permissions are bilateral. Child delegation follows the composition tree."""
+class Loan:
+    """A deployment permits a temporary transfer of shared writes between two roots."""
 
-    lends_to: tuple[str, ...] = ()
-    borrows_from: tuple[str, ...] = ()
+    lender: str
+    borrower: str
+
+
+@dataclass(frozen=True)
+class ResourcePolicy:
+    """Per-behavior conflict handling. The profile owns loan permissions."""
+
     interrupts: tuple[str, ...] = ()
     interruptible_by: tuple[str, ...] = ()
     priority: int = 0

@@ -47,8 +47,8 @@ def work(run):
     run.category = Category.INVARIANT
     check(spec.invariants, run.handler)
     run.category = Category.EXECUTION
-    if spec.body is not None:
-        result = yield from execute(run, spec.body)
+    if spec.composition is not None:
+        result = yield from execute(run, spec.composition)
     else:
         run.handler.start()
         while True:
@@ -68,9 +68,7 @@ def guard(run):
     if run.spec.timeout_s is not None and run.runtime.clock() - run.started_at >= run.spec.timeout_s:
         raise BehaviorFailure("execution_timeout", category=Category.TIMEOUT)
     for name in run.entry.dependencies:
-        worker = run.runtime.by_name(name)
-        if worker is None or worker.phase not in (Phase.RUNNING, Phase.SUSPENDED):
-            raise BehaviorFailure("dependency_failed", name, category=Category.DEPENDENCY)
+        run.runtime.ready_producer(name)
     if run.phase in (Phase.RUNNING, Phase.SUSPENDED):
         run.category = Category.INVARIANT
         check(run.spec.invariants, run.handler)

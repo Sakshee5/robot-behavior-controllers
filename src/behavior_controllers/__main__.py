@@ -15,21 +15,21 @@ DEFAULT_MODEL = Path("assets/models/yolo26s.onnx")
 
 
 def build(path, *, model=None, robot_port=8764, adapter=None):
-    robot, names = profile(path)
+    deployment = profile(path)
     connect = connector(adapter)
-    providers = connect(robot, robot_port, config=Path(path).stem)
-    plan, factory = plan_for(robot, names, providers, model)
+    providers = connect(deployment.robot, robot_port, config=Path(path).stem)
+    plan, factory = plan_for(deployment.robot, deployment.names, providers, model, loans=deployment.loans)
     plan.config = Path(path).stem
     return plan, factory
 
 
-def plan_for(robot, names, providers, model=None):
+def plan_for(robot, names, providers, model=None, *, loans=()):
     names = tuple(names)
     if "detect_objects" in names and model is None:
         model = DEFAULT_MODEL
         if not model.is_file():
             raise ValueError(f"Detection needs {model.as_posix()} or --model PATH. See README.md for setup.")
-    plan = resolve(robot, names, CATALOG, providers, {"model": lambda check: Path(model).is_file()})
+    plan = resolve(robot, names, CATALOG, providers, {"model": lambda check: Path(model).is_file()}, loans=loans)
     return plan, lambda: Yolo26(model)
 
 

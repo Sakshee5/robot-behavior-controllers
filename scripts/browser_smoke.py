@@ -7,12 +7,11 @@ from time import monotonic
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-from playwright.sync_api import sync_playwright, expect
-
-from robot_lamp_sdk.audio import Microphone, Speaker
-from robot_lamp_sdk.camera import Camera
+from playwright.sync_api import expect, sync_playwright
 from robot_lamp_sdk.adapter import load_profile
 from robot_lamp_sdk.adapter.service import publish_viewer, server
+from robot_lamp_sdk.audio import Microphone, Speaker
+from robot_lamp_sdk.camera import Camera
 from robot_lamp_sdk.sim.dashboard import viewer
 
 from behavior_controllers.__main__ import build
@@ -83,9 +82,46 @@ def check_explorer(page, plan):
     expect(explorer.locator(".related")).to_contain_text("Acknowledge")
     expect(explorer.locator("#inspector")).not_to_contain_text("Event schemas")
     explorer.locator("#usage-tab").click()
+    starts = explorer.locator("#usage section").filter(has_text="Start permissions")
+    expect(starts.locator("button code")).to_have_text(["explicit", "launch", "child"])
+    expect(explorer.locator(".feature.unused")).to_have_count(0)
+    expect(explorer.locator(".feature").filter(has_text="loans").locator(".links a")).to_have_count(2)
+    explorer.get_by_role("button", name="Overrides").click()
+    expect(starts.locator("button code")).to_have_text(["launch", "child"])
+    expect(explorer.get_by_role("button", name="finite", exact=True)).to_have_count(0)
+    expect(explorer.get_by_role("button", name="reject", exact=True)).to_have_count(0)
+    expect(explorer.get_by_role("button", name="reuse", exact=True)).to_have_count(1)
+    explorer.get_by_role("button", name="Available", exact=True).click()
+    expect(explorer.get_by_role("button", name="declared", exact=True)).to_have_count(0)
+    expect(starts.locator("button code")).to_have_text(["explicit", "scheduled", "launch", "child", "event"])
+    starts.get_by_text("explicit", exact=True).hover()
+    expect(starts.get_by_role("tooltip")).to_contain_text("directly from Studio")
+    expect(explorer.locator(".feature:not(:has(button[aria-describedby] + [role=tooltip]))")).to_have_count(0)
+    expect(starts.locator(".feature > strong")).to_have_text(["7", "0", "1", "1", "0"])
+    expect(starts.locator(".feature").filter(has_text="child").locator(".links a")).to_have_count(1)
+    expect(starts.locator(".feature").filter(has_text="child")).to_contain_text("neutral")
+    execution = explorer.locator("#usage section").filter(has_text="Execution type")
+    expect(execution.locator("button code")).to_have_text(["immediate", "finite", "ongoing"])
+    expect(execution.locator(".feature > strong")).to_have_text(["1", "5", "2"])
+    io = explorer.locator("#usage section").filter(has_text="Inputs and outputs")
+    expect(io.locator(".feature > strong")).to_have_text(["1", "4", "2", "0", "1"])
+    expect(io.locator("button code")).to_have_text(
+        ["custom arguments", "configuration", "result constraints", "emits", "provides"]
+    )
+    io.get_by_role("button", name="configuration").hover()
+    expect(io.get_by_role("tooltip")).to_contain_text("three times")
+    explorer.keyboard.press("Escape")
+    expect(io.get_by_role("tooltip")).to_have_count(0)
+    io.get_by_role("button", name="configuration").focus()
+    explorer.keyboard.press("Tab")
+    expect(io.get_by_role("tooltip")).to_have_count(0)
+    io.get_by_role("button", name="result constraints").focus()
+    expect(io.get_by_role("tooltip")).to_contain_text("cycles")
     explorer.get_by_role("button", name="Unused").click()
     expect(explorer.locator("#usage")).to_contain_text("postconditions")
     expect(explorer.locator(".feature:not(.unused)")).to_have_count(0)
+    io.get_by_role("button", name="emits").hover()
+    expect(io.get_by_role("tooltip")).to_contain_text("notification")
     explorer.close()
 
 
@@ -117,7 +153,7 @@ def main():
             assert page.request.get(url + "state").json()["led"]["brightness"] == .42
             expect(page.locator("#light")).to_have_css("--led", "#ffaa77")
             with patch.object(sdk.body, "clock", return_value=monotonic()) as clock:
-                receipt = sdk.execute("aim_light_at", dict(x=.5, y=.5, aspect=4/3))
+                receipt = sdk.execute("aim_light_at", {"x": .5, "y": .5, "aspect": 4/3})
                 expect(page.locator("#aim-state")).to_have_text("Aiming…")
                 expect(page.locator("#motion")).to_have_text("aim_light_at")
                 spot = page.locator("#beam-spot").bounding_box()

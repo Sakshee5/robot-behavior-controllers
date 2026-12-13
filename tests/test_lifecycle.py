@@ -7,7 +7,7 @@ from dataclasses import replace
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
-from behavior_controllers.schema.behavior import Behavior
+from behavior_controllers.schema.behavior import Behavior, launch_service
 from behavior_controllers.schema.composition import (
     Call,
     Condition,
@@ -19,8 +19,10 @@ from behavior_controllers.schema.composition import (
     sequence,
     when,
 )
+from behavior_controllers.schema.dependencies import DependencyCheck, ready
 from behavior_controllers.schema.lifecycle import BehaviorFailure
-from behavior_controllers.schema.triggers import CHILD, on_event, periodic
+from behavior_controllers.schema.resources import ResourcePolicy
+from behavior_controllers.schema.triggers import CHILD, EXPLICIT, SCHEDULED, on_event
 
 
 class Done(BehaviorHandler):
@@ -54,10 +56,10 @@ class ContractTests(unittest.TestCase):
 
     def test_sequence_repeated_children_and_causal_tree(self):
         rt = self.runtime(
-            Behavior("bad", "finite", Fail),
-            Behavior("ok", "finite", Done),
-            Behavior("inner", "finite", body=Call("bad")),
-            Behavior("main", "finite", body=sequence(Call("ok"), Call("ok"), Call("inner"))),
+            Behavior("bad", "finite", Fail, triggers=(CHILD,)),
+            Behavior("ok", "finite", Done, triggers=(CHILD,)),
+            Behavior("inner", "finite", composition=Call("bad"), triggers=(CHILD,)),
+            Behavior("main", "finite", composition=sequence(Call("ok"), Call("ok"), Call("inner"))),
         )
         receipt = rt.start("main")
         self.assertEqual(receipt["status"], "FAILED")
@@ -71,16 +73,16 @@ class ContractTests(unittest.TestCase):
         json.dumps(receipt)
 
     def test_conditional_optional_retry_loop_and_fallback(self):
-        body = sequence(
+        composition = sequence(
             when(Condition("skip", lambda h: False), Call("bad")),
             Call("bad", optional=True),
             loop(Call("ok"), while_true=Condition("again", lambda h: True), limit=2),
             fallback(retry(Call("bad"), attempts=2), Call("ok")),
         )
         rt = self.runtime(
-            Behavior("main", "finite", body=body),
-            Behavior("ok", "finite", Done),
-            Behavior("bad", "finite", Fail),
+            Behavior("main", "finite", composition=composition),
+            Behavior("ok", "finite", Done, triggers=(CHILD,)),
+            Behavior("bad", "finite", Fail, triggers=(CHILD,)),
         )
         run_id = rt.start("main")["run_id"]
         for _ in range(4):
@@ -92,10 +94,10 @@ class ContractTests(unittest.TestCase):
 
     def test_parallel_cancel_and_race_drain(self):
         rt = self.runtime(
-            Behavior("wait", "ongoing", BehaviorHandler, max_instances=2),
-            Behavior("win", "immediate", Done),
-            Behavior("both", "finite", body=parallel(Call("wait"), Call("wait"))),
-            Behavior("either", "finite", body=race(Call("wait"), Call("win"))),
+            Behavior("wait", "ongoing", BehaviorHandler, triggers=(CHILD,), max_instances=2),
+            Behavior("win", "immediate", Done, triggers=(CHILD,)),
+            Behavior("both", "finite", composition=parallel(Call("wait"), Call("wait"))),
+            Behavior("either", "finite", composition=race(Call("wait"), Call("win"))),
         )
         run = rt.start("both")
         self.assertEqual(len(rt.active), 3)
@@ -110,7 +112,7 @@ class ContractTests(unittest.TestCase):
     def test_conditions_and_recovery(self):
         condition = Condition("not_neutral", lambda h: h.ctx.runtime.neutral)
         rt = self.runtime(
-            Behavior("reset", "finite", Restore),
+            Behavior("reset", "finite", Restore, triggers=(CHILD,)),
             Behavior("reject", "finite", Done, preconditions=(condition,)),
             Behavior("repair", "finite", Done, postconditions=(condition,), recovery=Call("reset")),
             Behavior("observe", "ongoing", BehaviorHandler, invariants=(condition,), cleanup=Call("reset")),
@@ -129,7 +131,7 @@ class ContractTests(unittest.TestCase):
 
     def test_unresolved_recovery_blocks_new_work(self):
         rt = self.runtime(
-            Behavior("stuck", "ongoing", BehaviorHandler),
+            Behavior("stuck", "ongoing", BehaviorHandler, triggers=(CHILD,)),
             Behavior(
                 "main",
                 "finite",
@@ -157,7 +159,8 @@ class ContractTests(unittest.TestCase):
                 raise RuntimeError("cannot stop")
 
         rt = self.runtime(
-            Behavior("child", "ongoing", Broken), Behavior("root", "ongoing", body=Call("child"))
+            Behavior("child", "ongoing", Broken, triggers=(CHILD,)),
+            Behavior("root", "ongoing", composition=Call("child")),
         )
         run = rt.start("root")
         failed = rt.cancel(run["run_id"])
@@ -169,7 +172,7 @@ class ContractTests(unittest.TestCase):
 
     def test_cleanup_timeout_preserves_cancellation(self):
         rt = self.runtime(
-            Behavior("stuck", "ongoing", BehaviorHandler),
+            Behavior("stuck", "ongoing", BehaviorHandler, triggers=(CHILD,)),
             Behavior("main", "ongoing", BehaviorHandler, cleanup=Call("stuck"), cleanup_timeout_s=1),
         )
         key = rt.start("main")["run_id"]
@@ -183,25 +186,34 @@ class ContractTests(unittest.TestCase):
     def test_resolve_follows_private_children_but_requires_public_children_in_profile(self):
         catalog = {
             "main": Behavior("main", "finite", setup=Call("inner"), handler=Done),
-            "inner": Behavior("inner", "finite", body=Call("leaf"), triggers=(CHILD,)),
+            "inner": Behavior("inner", "finite", composition=Call("leaf"), triggers=(CHILD,)),
             "leaf": Behavior("leaf", "finite", handler=Done, triggers=(CHILD,)),
         }
         plan = resolve("contract", ["main"], catalog, [])
         self.assertEqual(plan.order, ("leaf", "inner", "main"))
-        catalog["leaf"] = Behavior("leaf", "finite", handler=Done)
+        catalog["leaf"] = Behavior("leaf", "finite", handler=Done, triggers=(EXPLICIT, CHILD))
         with self.assertRaisesRegex(ValueError, "Unavailable child leaf"):
             resolve("contract", ["main"], catalog, [])
-        catalog["leaf"] = Behavior("leaf", "finite", body=Call("inner"), triggers=(CHILD,))
+        catalog["leaf"] = Behavior("leaf", "finite", composition=Call("inner"), triggers=(CHILD,))
         with self.assertRaisesRegex(ValueError, "Cyclic"):
             resolve("contract", ["main"], catalog, [])
 
+    def test_default_allows_only_explicit_starts(self):
+        spec = Behavior("sample", "immediate", Done)
+        rt = self.runtime(spec)
+        self.assertEqual(rt.start("sample")["trigger"], "explicit")
+        with self.assertRaisesRegex(ValueError, "Unavailable scheduled behavior"):
+            rt.triggers.schedule("sample")
+        with self.assertRaisesRegex(ValueError, "Unavailable child sample"):
+            self.runtime(spec, Behavior("parent", "finite", composition=Call("sample")))
+
     def test_depth_and_cycle_validation(self):
-        main = Behavior("main", "finite", body=Call("inner"))
+        main = Behavior("main", "finite", composition=Call("inner"), triggers=(EXPLICIT, CHILD))
         with self.assertRaisesRegex(ValueError, "Cyclic"):
-            self.runtime(main, Behavior("inner", "finite", body=Call("main")))
+            self.runtime(main, Behavior("inner", "finite", composition=Call("main"), triggers=(CHILD,)))
         with self.assertRaisesRegex(ValueError, "Unavailable child"):
             self.runtime(main)
-        rt = self.runtime(main, Behavior("inner", "finite", Done), max_depth=0)
+        rt = self.runtime(main, Behavior("inner", "finite", Done, triggers=(CHILD,)), max_depth=0)
         self.assertEqual(rt.start("main")["cause"]["reason"], "max_depth_exceeded")
 
     def test_queue_replacement_and_execution_timeout(self):
@@ -221,6 +233,70 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(rt.get(first["run_id"])["status"], "CANCELLED")
         self.assertEqual(rt.get(second["run_id"])["phase"], "RUNNING")
 
+    def test_ready_is_checked_on_each_tick_and_before_output_reads(self):
+        class Producer(BehaviorHandler):
+            available = True
+
+            @property
+            def output(self):
+                return {}
+
+            def ready(self):
+                if self.available is None:
+                    raise RuntimeError("offline")
+                return self.available
+
+        class Read(Done):
+            def prepare(self, arguments):
+                return self.ctx.output("producer")
+
+        deps = (ready("producer", "scene.v1"),)
+        rt = self.runtime(
+            launch_service("producer", Producer, provides="scene.v1", ready_timeout_s=1),
+            Behavior("reader", handler=Read, dependencies=deps),
+            Behavior("monitor", "ongoing", BehaviorHandler, dependencies=deps),
+        )
+        producer = rt.by_name("producer").handler
+        running = rt.start("monitor")
+        self.assertEqual(rt.start("reader")["status"], "SUCCESS")
+        producer.available = False
+        rt.tick()
+        self.assertEqual(rt.get(running["run_id"])["reason"], "dependency_failed")
+        self.assertEqual(rt.start("reader")["category"], "DEPENDENCY_FAILURE")
+        self.assertEqual(rt.start("monitor")["reason"], "dependency_failed")
+        producer.available = None
+        self.assertIn("offline", rt.start("reader")["detail"])
+        producer.available = True
+        self.assertEqual(rt.start("reader")["status"], "SUCCESS")
+
+    def test_child_only_policies_and_removed_dependency(self):
+        for options in (
+            {"concurrency_policy": "reuse"}, {"concurrency_policy": "replace"},
+            {"resources": ResourcePolicy(wait=True)}, {"resources": ResourcePolicy(priority=1)},
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "Child-only"):
+                self.runtime(Behavior("leaf", handler=Done, triggers=(CHILD,), **options))
+        with self.assertRaisesRegex(ValueError, "failed declared check"):
+            self.runtime(Behavior("a", handler=Done, dependencies=(DependencyCheck("declared", "b"),)),
+                         Behavior("b", handler=Done))
+        with self.assertRaisesRegex(ValueError, "cannot accept duplicates"):
+            self.runtime(launch_service("worker", BehaviorHandler, ready_timeout_s=1, concurrency_policy="queue"))
+
+    def test_overlapping_subscriptions_deliver_once_per_event(self):
+        class Sender(Done):
+            def start(self):
+                self.ctx.emit("seen")
+                self.ctx.emit("seen")
+
+        rt = self.runtime(
+            Behavior("sender", handler=Sender, emits={"seen": {"type": "object"}}),
+            Behavior("both", handler=Done, triggers=(on_event("seen"), on_event("seen", source="sender"))),
+            Behavior("other", handler=Done, triggers=(on_event("seen"),)),
+        )
+        rt.start("sender")
+        rt.tick()
+        self.assertEqual([r["name"] for r in rt.history.values()], ["sender", "both", "other", "both", "other"])
+
     def test_events_and_schedules(self):
         class Sender(Done):
             def start(self):
@@ -228,7 +304,7 @@ class ContractTests(unittest.TestCase):
 
         payload = {"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}}
         rt = self.runtime(
-            Behavior("sender", "immediate", Sender, emits={"seen": payload}),
+            Behavior("sender", "immediate", Sender, triggers=(SCHEDULED,), emits={"seen": payload}),
             Behavior(
                 "receiver",
                 "immediate",
@@ -236,18 +312,21 @@ class ContractTests(unittest.TestCase):
                 triggers=(on_event("seen", source="sender"),),
                 arguments=payload,
             ),
-            Behavior("timer", "immediate", Done, triggers=(periodic(2),)),
         )
+        self.assertFalse(rt.triggers.schedules)
         task = rt.triggers.schedule("sender", delay_s=1, interval_s=10)
         self.now = 1
         rt.tick()
         self.assertEqual(len(rt.history), 1)
         rt.tick()
         self.assertEqual(list(rt.history.values())[-1]["result"], {"id": 5})
-        rt.triggers.cancel(task["schedule_id"])
-        self.now = 20
+        self.now = 11
         rt.tick()
-        self.assertEqual([r["name"] for r in rt.history.values()], ["sender", "receiver", "timer"])
+        rt.tick()
+        rt.triggers.cancel(task["schedule_id"])
+        self.now = 21
+        rt.tick()
+        self.assertEqual([r["name"] for r in rt.history.values()], ["sender", "receiver"] * 2)
         with self.assertRaises(ValueError):
             rt.start("receiver")
 
@@ -258,14 +337,14 @@ class ContractTests(unittest.TestCase):
 
     def test_setup_precedes_checks_and_parent_timeout_drains_child(self):
         rt = self.runtime(
-            Behavior("reset", "finite", Restore),
-            Behavior("ongoing", "ongoing", BehaviorHandler),
+            Behavior("reset", "finite", Restore, triggers=(CHILD,)),
+            Behavior("ongoing", "ongoing", BehaviorHandler, triggers=(CHILD,)),
             Behavior(
                 "task",
                 "finite",
                 setup=Call("reset"),
                 preconditions=(Condition("not_neutral", lambda h: h.ctx.runtime.neutral),),
-                body=Call("ongoing"),
+                composition=Call("ongoing"),
                 timeout_s=2,
             ),
         )

@@ -23,10 +23,7 @@ class BehaviorContext:
     def output(self, name):
         if name not in self.run.entry.dependencies:
             raise ValueError("Undeclared dependency")
-        producer = self.runtime.by_name(name)
-        if producer is None or producer.phase not in (Phase.RUNNING, Phase.SUSPENDED):
-            raise BehaviorFailure("dependency_failed", name, category=FailureCategory.DEPENDENCY)
-        return producer.handler.output
+        return self.runtime.ready_producer(name).output
 
     def latest(self, name):
         return self.runtime.sessions[self.run.entry.ports[name]].latest(name)

@@ -4,11 +4,11 @@ import inspect
 import json
 from pathlib import Path
 
-from .runtime.handler import BehaviorHandler
+from .schema.behavior import Behavior
 from .schema.composition import Call
 
 UI = Path(__file__).parent / "ui"
-STEPS = ("setup", "body", "cleanup", "recovery")
+STEPS = ("setup", "composition", "cleanup", "recovery")
 
 
 def walk(step):
@@ -23,15 +23,13 @@ def features(spec):
     """Count declarations once per behavior, even for repeated calls."""
     used = {spec.execution, spec.concurrency_policy}
     used.update(t.kind for t in spec.triggers)
-    for field in (*STEPS, "preconditions", "invariants", "postconditions", "emits",
-                  "provides", "timeout_s", "configuration"):
+    for field in ("setup", "preconditions", "invariants", "cleanup", "postconditions", "recovery",
+                  "emits", "provides", "configuration"):
         if getattr(spec, field):
             used.add(field)
-    for field in ("wait", "lends_to", "borrows_from", "interrupts", "interruptible_by", "priority"):
+    for field in ("wait", "interrupts", "interruptible_by", "priority"):
         if getattr(spec.resources, field):
             used.add(field)
-    if spec.handler:
-        used.add("handler")
     if spec.max_instances > 1:
         used.add("multiple instances")
     if spec.result_schema != {"type": "object"}:
@@ -51,6 +49,9 @@ def features(spec):
     return used
 
 
+DEFAULT_FEATURES = {Behavior.execution, Behavior.concurrency_policy, *(t.kind for t in Behavior.triggers)}
+
+
 def source_of(symbol):
     try:
         lines, line = inspect.getsourcelines(symbol)
@@ -60,8 +61,7 @@ def source_of(symbol):
 
 
 def predicates(spec):
-    for condition in (*spec.preconditions, *spec.invariants, *spec.postconditions):
-        yield condition
+    yield from (*spec.preconditions, *spec.invariants, *spec.postconditions)
     for field in STEPS:
         for step in walk(getattr(spec, field)):
             if not isinstance(step, Call) and step.condition:
@@ -72,30 +72,33 @@ def catalog(plan, *, include_source=False):
     entries = {}
     for name, entry in plan.entries.items():
         spec = entry.spec
-        handler = spec.handler
-        hooks = [hook for hook in ("prepare", "start", "poll", "ready", "lend", "close")
-                 if handler and getattr(handler, hook, None) is not getattr(BehaviorHandler, hook, None)]
+        declaration = entry.describe()
+        del declaration["timeout_s"]
+        steps = declaration.pop("composition")
+        used = features(spec)
+        if entry.lends_to or entry.borrows_from:
+            used.add("loans")
         entries[name] = dict(
-            entry.describe(), handler=handler.__name__ if handler else None, hooks=hooks,
-            source=source_of(handler) if include_source and handler else None,
+            declaration, steps=steps,
             predicates=[dict(reason=c.reason, **source) for c in predicates(spec)
                         if (source := source_of(c.test))] if include_source else [],
-            features=sorted(features(spec)), callers=[], listeners={},
+            features=sorted(used), callers=[], listeners={},
         )
     for name, entry in plan.entries.items():
         for field in STEPS:
             for step in walk(getattr(entry.spec, field)):
                 if isinstance(step, Call):
                     callers = entries[step.name]["callers"]
-                    if [name, field] not in callers:
-                        callers.append([name, field])
+                    caller = [name, "execution" if field == "composition" else field]
+                    if caller not in callers:
+                        callers.append(caller)
         for event in entry.spec.emits:
             entries[name]["listeners"][event] = [
                 peer for peer, other in plan.entries.items()
                 if peer != name and any(t.kind == "event" and t.event == event and t.source in ("", name)
                                         for t in other.spec.triggers)
             ]
-    return {"robot": plan.robot, "config": plan.config, "entries": entries}
+    return {"robot": plan.robot, "config": plan.config, "entries": entries, "defaults": sorted(DEFAULT_FEATURES)}
 
 
 def render(plan, *, include_source=False):

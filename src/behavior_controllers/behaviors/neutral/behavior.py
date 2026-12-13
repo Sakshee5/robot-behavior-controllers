@@ -1,12 +1,8 @@
-from ...runtime.sdk_capability_handler import SDKCapabilityHandler
-from ...schema.behavior import Behavior
-from ...schema.dependencies import DependencyCheck
+from ...schema.triggers import CHILD, EXPLICIT
+from ..playback import playback_behavior
 
-
-SPEC = Behavior(
-    name="neutral",
-    execution="finite",
-    handler=SDKCapabilityHandler,
+SPEC = playback_behavior(
+    "neutral",
+    triggers=(EXPLICIT, CHILD),
     description="Return to the resting pose and hold it.",
-    dependencies=(DependencyCheck("operations", "neutral", "playback.v1", "empty.v1", "write"),),
 )

@@ -1,8 +1,13 @@
-- acknowledge
-- capture_frame
-- dance_gangnam
-- dance_stayin_alive
-- dance_uptown_funk
-- detect_objects
-- follow_object
-- neutral
+behaviors:
+  - acknowledge
+  - capture_frame
+  - dance_gangnam
+  - dance_stayin_alive
+  - dance_uptown_funk
+  - detect_objects
+  - follow_object
+  - neutral
+
+loans:
+  - lender: follow_object
+    borrower: acknowledge

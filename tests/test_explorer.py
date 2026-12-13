@@ -7,7 +7,14 @@ from behavior_controllers.explorer import catalog, render
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
 from behavior_controllers.schema.behavior import Behavior
-from behavior_controllers.schema.composition import Call, Condition, parallel, retry, sequence, when
+from behavior_controllers.schema.composition import (
+    Call,
+    Condition,
+    parallel,
+    retry,
+    sequence,
+    when,
+)
 from behavior_controllers.schema.triggers import CHILD, on_event
 
 
@@ -20,10 +27,10 @@ def fixture():
     check = Condition("needs_work", lambda h: True)
     specs = [
         Behavior("parent", "finite", setup=when(check, Call("leaf")),
-                 body=sequence(Call("branch"), Call("branch", optional=True)),
+                 composition=sequence(Call("branch"), Call("branch", optional=True)), timeout_s=15,
                  cleanup=Call("leaf"), postconditions=(check,), recovery=Call("leaf")),
         Behavior("branch", "finite", triggers=(CHILD,),
-                 body=parallel(retry(Call("leaf", forward_arguments=True), attempts=3), Call("leaf"))),
+                 composition=parallel(retry(Call("leaf", forward_arguments=True), attempts=3), Call("leaf"))),
         Behavior("leaf", "finite", Example, triggers=(CHILD,), description="</script><script>bad()</script>",
                  emits={"done": {"type": "object"}, "ignored": {"type": "object"}}),
         Behavior("listener", "finite", Example, triggers=(on_event("done", source="leaf"),)),
@@ -37,16 +44,29 @@ class ExplorerTests(unittest.TestCase):
         original = plan.describe()
         entries = catalog(plan)["entries"]
         self.assertEqual(original, plan.describe())
-        self.assertTrue(entries["parent"]["body"]["steps"][1]["optional"])
-        self.assertEqual(entries["branch"]["callers"], [["parent", "body"]])
+        self.assertTrue(entries["parent"]["steps"]["steps"][1]["optional"])
+        self.assertEqual(entries["branch"]["callers"], [["parent", "execution"]])
         self.assertCountEqual(entries["leaf"]["callers"], [
-            ["parent", "setup"], ["parent", "cleanup"], ["parent", "recovery"], ["branch", "body"],
+            ["parent", "setup"], ["parent", "cleanup"], ["parent", "recovery"], ["branch", "execution"],
         ])
-        self.assertEqual(entries["branch"]["body"]["steps"][0]["limit"], 3)
+        self.assertEqual(entries["branch"]["steps"]["steps"][0]["limit"], 3)
         self.assertTrue({"parallel", "retry", "forward_arguments"} <= set(entries["branch"]["features"]))
         self.assertTrue({"setup", "when", "optional", "recovery"} <= set(entries["parent"]["features"]))
         self.assertEqual(entries["leaf"]["listeners"], {"done": ["listener"], "ignored": []})
-        self.assertEqual(entries["leaf"]["hooks"], ["poll"])
+
+    def test_usage_defaults_follow_the_behavior_contract(self):
+        self.assertCountEqual(catalog(fixture())["defaults"], ["finite", "explicit", "reject"])
+
+    def test_execution_type_is_separate_from_implementation_and_deadline(self):
+        plan = fixture()
+        spec = plan.entries["parent"].describe()
+        self.assertEqual(spec["timeout_s"], 15)
+        self.assertEqual(spec["composition"]["kind"], "sequence")
+        hidden = {"handler", "body", "composition", "timeout_s", "hooks", "source"}
+        for entry in catalog(plan, include_source=True)["entries"].values():
+            self.assertTrue(hidden.isdisjoint(entry))
+            self.assertTrue(hidden.isdisjoint(entry["features"]))
+            self.assertIn("finite", entry["features"])
 
     def test_html_escapes_data_and_only_embeds_source_on_request(self):
         plan = fixture()
@@ -57,5 +77,5 @@ class ExplorerTests(unittest.TestCase):
         data = json.loads(page.split('id="catalog">')[1].split("</script>")[0])
         self.assertEqual(data["entries"]["leaf"]["description"], plan.entries["leaf"].spec.description)
         export = render(plan, include_source=True)
-        self.assertIn("def poll(", export)
+        self.assertNotIn("def poll(", export)
         self.assertIn("lambda h:", export)

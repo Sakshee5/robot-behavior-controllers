@@ -3,11 +3,11 @@ from math import hypot
 
 from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import Behavior
-from ...schema.dependencies import DependencyCheck
+from ...schema.dependencies import ready
 from ...schema.lifecycle import BehaviorFailure
-from ...schema.resources import ResourcePolicy
 from ..detect_objects.model import TRACKABLE, confidence_summary
 from ..detect_objects.tracks import TRACK_RETENTION_S
+from ..playback import playback
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +87,8 @@ SPEC = Behavior(
     presentation={"icon": "target"},
     description="Keep the light on a moving object. Only one object of the selected type can be in view.",
     dependencies=(
-        DependencyCheck("ready", "detect_objects", "object-tracks.v1"),
-        DependencyCheck("operations", "aim_light_at", "playback.v1", "image-point.v1", "write"),
+        ready("detect_objects", "object-tracks.v1"),
+        playback("aim_light_at", input="image-point.v1"),
     ),
     arguments={
         "type": "object",
@@ -99,6 +99,5 @@ SPEC = Behavior(
         },
     },
     configuration={"fresh_s": 0.5, "lost_s": TRACK_RETENTION_S, "deadband": 0.015},
-    resources=ResourcePolicy(lends_to=("acknowledge",)),
     concurrency_policy="reuse",
 )

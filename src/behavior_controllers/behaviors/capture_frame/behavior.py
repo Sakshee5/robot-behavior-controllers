@@ -1,6 +1,6 @@
 from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import Behavior
-from ...schema.dependencies import DependencyCheck
+from ...schema.dependencies import operation
 from ...schema.lifecycle import BehaviorFailure, FailureCategory
 
 
@@ -24,7 +24,7 @@ SPEC = Behavior(
     presentation={"icon": "camera"},
     description="Capture the current camera frame as a PNG.",
     dependencies=(
-        DependencyCheck("operations", "capture_frame", "timestamped-png.v1", "empty.v1", "read"),
+        operation("capture_frame", output="timestamped-png.v1", access="read"),
     ),
     result_schema={"type": "object", "required": ["mime_type", "data_base64"]},
     configuration={"max_frame_age_s": 0.2},

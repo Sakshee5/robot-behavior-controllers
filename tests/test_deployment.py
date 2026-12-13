@@ -8,12 +8,14 @@ from unittest.mock import Mock, patch
 from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.adapters.discovery import connector
 from behavior_controllers.behaviors import CATALOG
+from behavior_controllers.behaviors.playback import playback_behavior
+from behavior_controllers.explorer import catalog
 from behavior_controllers.runtime.controller import Runtime
+from behavior_controllers.runtime.dependency_resolver import profile, resolve
 from behavior_controllers.runtime.sdk_capability_handler import SDKCapabilityHandler
 from behavior_controllers.schema.behavior import Behavior
 from behavior_controllers.schema.composition import Call
 from behavior_controllers.schema.dependencies import DependencyCheck
-
 
 PARK = Behavior(
     "park", "finite", SDKCapabilityHandler,
@@ -40,6 +42,41 @@ def provider():
     device.open.return_value = nullcontext(device)
     device.start.return_value.poll.return_value = {"status": "completed", "result": {"parked": True}}
     return device
+
+
+class ProfileFormatTests(unittest.TestCase):
+    def test_list_and_mapping_profiles(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text("- park", encoding="utf8")
+            old = profile(path)
+            path.write_text("behaviors: [park]", encoding="utf8")
+            self.assertEqual(profile(path), old)
+            self.assertEqual(old.loans, ())
+            for content in ("loans: true", "loans: [park]", "loans: [{lender: park}]", "loan: []"):
+                path.write_text("behaviors: [park]\n" + content, encoding="utf8")
+                with self.subTest(content=content), self.assertRaises(ValueError):
+                    profile(path)
+
+    def test_large_playback_catalog_uses_the_same_validation(self):
+        device = provider()
+        manifest = device.describe.return_value
+        commands = manifest["operations"] = {}
+        specs = {}
+        for i in range(60):
+            name = f"gesture_{i}"
+            specs[name] = playback_behavior(name)
+            commands[name] = {
+                "input": "empty.v1", "output": "playback.v1", "claims": {"wheels": "write"},
+            }
+        plan = resolve("cart", specs, specs, [device])
+        self.assertEqual(len(catalog(plan)["entries"]), 60)
+        self.assertEqual(plan.entries["gesture_59"].claims, {"wheels": "write"})
+        commands["gesture_59"]["output"] = "unexpected.v1"
+        with self.assertRaisesRegex(ValueError, "gesture_59: incompatible schema"):
+            resolve("cart", specs, specs, [device])
+        device.open.assert_not_called()
 
 
 @patch("behavior_controllers.adapters.discovery.entry_points")
@@ -88,7 +125,7 @@ class ManifestTests(unittest.TestCase):
         device = provider()
         with self.assertRaisesRegex(ValueError, "park: unknown behavior"):
             plan_for("cart", ["park"], [device])
-        parent = Behavior("finish", "finite", body=Call("park"))
+        parent = Behavior("finish", "finite", composition=Call("park"))
         with patch.dict(CATALOG, {"finish": parent}), self.assertRaisesRegex(ValueError, "Unavailable child park"):
             plan_for("cart", ["finish"], [device])
         device.open.assert_not_called()

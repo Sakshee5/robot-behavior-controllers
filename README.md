@@ -4,7 +4,9 @@ Run `uv run noodle` in [robot_lamp_sdk](https://github.com/Sakshee5/robot-lamp-s
 
 See [How the controller communicates with robots](docs/communication.md) for the path from Python to the lamp, how ROS 2 or Zenoh adapters could fit, and what changes as you add robots.
 
-See [the behavior contract and lifecycle](docs/behavior-contract.md) for the run state diagram, outcomes, resource ownership and recovery. [Adding a new behavior](docs/adding-a-behavior.md) covers writing handlers, composing children, triggering runs and extending the schema.
+Start with [The lifecycle of a behavior](docs/lifecycle.md) to follow a lamp dance from pressing Play to pressing Stop. It explains start permissions, execution types and the counts in Explorer.
+
+See [the behavior contract](docs/behavior-contract.md) for the run state diagram, outcomes, resource ownership and recovery. [Adding a new behavior](docs/adding-a-behavior.md) covers writing handlers, composing children, triggering runs and extending the schema.
 
 ## Run coordinated behaviors
 
@@ -49,16 +51,16 @@ To inspect the laptop profile offline, use the controller environment with the l
 uv run --inexact python scripts/render_behavior_diagram.py
 ```
 
-Open `build/behavior-explorer.html`. The export includes available Python handler and predicate source. Review it before sharing. The Studio version omits Python source. For another adapter, run the script with `<robot>/<config> --discover` against its running service. Both paths support `--model PATH` and `--output PATH`.
+Open `build/behavior-explorer.html`. The export includes available Python predicate source. Review it before sharing. The Studio version omits Python source. For another adapter, run the script with `<robot>/<config> --discover` against its running service. Both paths support `--model PATH` and `--output PATH`.
 
 - Follow the arrows in **Flow preview** to see the main steps. The animation illustrates their order. It runs independently of the robot and you can pause it.
 - In **Dance gangnam**, select **Neutral** under **Get ready** to follow the child behavior. Use the breadcrumb to return. Open **Technical details** to inspect individual lifecycle phases, checks and implementation details.
 - Links below the flow show related behaviors. **Follow object** needs **Detect objects** to be ready and can lend motion control to **Acknowledge**. These behaviors run separately.
-- **Contract usage** counts each feature once per resolved behavior, including private children and defaults. **Unused** filters the checklist to zero counts. A child trigger grants permission, while **Called by** shows actual declarations. A handler's Python checks and `close()` hook do not count as declared postconditions or cleanup steps. Review notes flag unmatched peer permissions and events without subscribers. They do not fail profile validation.
+- **Contract usage** opens on **In use** and counts each feature once per resolved behavior, including private children and defaults. **Overrides** hides default features. **Available** shows the full checklist and **Unused** shows only zero counts. The loans row counts participating behaviors, so one lender and one borrower count as two. A child trigger grants permission, while **Called by** shows actual declarations. A handler's Python checks and `close()` hook do not count as declared postconditions or cleanup steps. Review notes flag unmatched interruption permissions and events without subscribers. They do not fail profile validation.
 
 ## Profiles
 
-Use the same `<robot>/<config>` in both commands. The lamp adapter reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for the list of behaviors. A different robot or filename fails discovery. Explicit YAML paths work too.
+Use the same `<robot>/<config>` in both commands. The lamp adapter reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for enabled behaviors and optional [loan rules](docs/behavior-contract.md#resource-ownership-and-concurrency). A different robot or filename fails discovery. Explicit YAML paths work too.
 
 Behavior Studio displays the active profile, its behaviors, resource ownership and run traces. The adapter can [publish optional views](docs/adapter-v1.md#dashboard-discovery) such as a static diagram, interactive CAD model or camera preview. With no views the trace fills the workspace.
 
@@ -79,12 +81,14 @@ The actions and state responses share a `catalog_id` for each controller instanc
 | GET /api/v1/actions | Robot ID, config, visualizations, provider manifests, resolved behavior declarations and launch order |
 | GET /api/v1/state | Readiness, active runs, claims and simulated pose. Add `?pose=0` to skip reading the pose. |
 | GET /api/v1/resources | Owners per local resource |
-| POST /api/v1/actions/run_behavior | Start an explicit behavior by name with optional arguments |
+| POST /api/v1/actions/run_behavior | Start an `explicit` behavior directly from Studio or another API client |
 | GET /api/v1/runs/{run_id} | Live or retained receipt |
 | POST /api/v1/actions/cancel_run | Request cancellation of a root by run_id |
-| POST /api/v1/actions/schedule_behavior | Schedule one or more starts using delay_s and optional interval_s |
+| POST /api/v1/actions/schedule_behavior | Schedule one or more starts for a behavior that allows `scheduled`, using delay_s and optional interval_s |
 | GET /api/v1/schedules | List active timers and their last run IDs |
 | POST /api/v1/actions/cancel_schedule | Stop future starts by schedule_id |
+
+The laptop profile allows direct starts for all seven Studio actions. Only `neutral` also allows child calls, which the dances use during setup. The controller starts `detect_objects` at launch. No laptop behavior accepts schedules. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) to enable scheduling for a behavior.
 
 ```powershell
 $body = '{"name":"follow_object","arguments":{"object":"bottle"}}'

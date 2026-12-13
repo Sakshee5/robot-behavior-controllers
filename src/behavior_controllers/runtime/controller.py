@@ -119,6 +119,16 @@ class Runtime:
     def by_name(self, name):
         return next((r for r in self.active.values() if r.name == name), None)
 
+    def ready_producer(self, name):
+        worker = self.by_name(name)
+        if worker is not None and worker.phase in (Phase.RUNNING, Phase.SUSPENDED):
+            try:
+                if worker.handler.ready():
+                    return worker.handler
+            except Exception as exc:
+                raise BehaviorFailure("dependency_failed", f"{name}: {exc}", category=Category.DEPENDENCY) from exc
+        raise BehaviorFailure("dependency_failed", name, category=Category.DEPENDENCY)
+
     def get(self, run_id):
         if run_id in self.active:
             return self.active[run_id].receipt()
