@@ -23,6 +23,7 @@ from robot_lamp_sdk.camera import Camera, RealSense
 from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
+from behavior_controllers.behaviors.detect_objects.model import COCO_LABELS, TRACKABLE, Yolo26
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import profile, resolve
@@ -53,6 +54,16 @@ def local_plan(robot="lamp_noodle", names=None):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_default_detector_and_model_override(self):
+        robot = "lamp_noodle"
+        providers = [robot_adapter(robot)]
+        with patch.object(Path, "is_file", return_value=True), patch("behavior_controllers.__main__.Yolo26") as load:
+            for override in (None, Path("custom.onnx")):
+                _, factory = plan_for(robot, ["detect_objects"], providers, model=override)
+                factory()
+                load.assert_called_once_with(override or Path("assets/models/yolo26s.onnx"))
+                load.reset_mock()
+
     def test_hardware_streams_and_playback_resolve_without_opening_devices(self):
         sdk = Robot(camera=RealSense(rgbd=True, pointcloud=True), microphone=Microphone(), speaker=Speaker())
         providers = [RobotAdapter("lamp_test", robot=sdk)]
@@ -97,6 +108,9 @@ class ProfileTests(unittest.TestCase):
                 start.assert_called_once_with("dance_uptown_funk", {})
             final = rt.get(run["run_id"])
             self.assertEqual(final["status"], "SUCCESS")
+            self.assertEqual(final["started_at_unix"], run["started_at_unix"])
+            self.assertEqual(len(final["event_ms"]), len(final["events"]))
+            self.assertEqual(final["event_ms"][-1], 10000)
             self.assertEqual(final["result"]["action"], "dance_uptown_funk")
             self.assertFalse(any(rt.resources.snapshot().values()))
 
@@ -368,6 +382,53 @@ class RunTests(unittest.TestCase):
     def follow(self):
         return self.rt.start("follow_object", {"object": "bottle"})
 
+    def test_follow_logs_request_frame_scores_once(self):
+        # A phone scores 25% on the same box that a remote wins at 75%.
+        logits = np.full((1, 2, len(COCO_LABELS)), -10.)
+        logits[0, 0, COCO_LABELS.index("cell phone")] = -np.log(3)
+        logits[0, 0, COCO_LABELS.index("remote")] = np.log(3)
+        logits[0, 0, COCO_LABELS.index("bottle")] = 1.
+        logits[0, 1, COCO_LABELS.index("bottle")] = 0.
+        boxes = np.array([[[.7, .4, .2, .2], [.3, .4, .2, .2]]])
+        with patch("onnxruntime.InferenceSession") as session:
+            session.return_value.run.return_value = (logits, boxes)
+            model = Yolo26("mock.onnx")
+            detections = model.detect(np.zeros((24, 36, 3), np.uint8))
+        self.detector.tracks.update(self.now, 1.5, detections, model.last_candidates)
+        self.now += .125
+        with self.assertLogs("behavior_controllers.behaviors.follow_object", level="INFO") as logs:
+            miss = self.rt.start("follow_object", {"object": "cell phone"})
+            self.assertEqual(miss["reason"], "target_unavailable")
+            self.assertEqual(self.follow()["status"], "RUNNING")
+            self.rt.tick()
+            self.rt.tick()
+        missed, matched = [record.getMessage() for record in logs.records]
+        self.assertIn("cell phone | matches=0 | confidence 25% | cutoff 50% | below cutoff", missed)
+        self.assertIn("higher score on same box: remote 75%", missed)
+        self.assertIn("frame age 125 ms", missed)
+        self.assertIn("bottle | matches=1 | confidence 50%", matched)
+        self.assertNotIn("remote", matched)
+
+    def test_follow_rejects_unsupported_objects_and_selectors(self):
+        for args in ({"object": "dog"}, {"object": "bottle", "side": "left"}, {"object": "bottle", "track_id": 1}):
+            with self.subTest(args=args):
+                run = self.rt.start("follow_object", args)
+                self.assertEqual(run["category"], "VALIDATION_FAILURE")
+
+    def test_follow_requires_one_visible_match_throughout(self):
+        other = replace(self.bottle, x=.8)
+        self.scene([self.bottle, other])
+        self.assertEqual(self.follow()["reason"], "ambiguous_target")
+        self.now += .1
+        self.scene([self.bottle, replace(other, label="book")])
+        run = self.follow()
+        self.assertEqual(run["status"], "RUNNING")
+        self.now += .1
+        self.scene([self.bottle, other])
+        self.rt.tick()
+        self.assertEqual(self.rt.get(run["run_id"])["reason"], "ambiguous_target")
+        self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
+
     def test_capture_and_loan(self):
         run = self.follow()["run_id"]
         self.assertEqual(self.follow()["run_id"], run)
@@ -453,9 +514,17 @@ class HttpTests(unittest.TestCase):
                     with self.assertRaises(HTTPError) as error:
                         urlopen(base+path, timeout=3)
                     self.assertEqual(error.exception.code, 404)
-                for path in ["/", "/api/v1/actions"]:
+                for path in ["/", "/studio.css", "/studio.js", "/arguments.js"]:
                     with urlopen(base+path, timeout=3) as response:
                         self.assertTrue(response.read())
+                with urlopen(base+"/api/v1/actions", timeout=3) as response:
+                    specs = json.load(response)["behaviors"]
+                    self.assertTrue(specs["acknowledge"]["accepts_empty"])
+                    self.assertFalse(specs["follow_object"]["accepts_empty"])
+                    fields = specs["follow_object"]["arguments"]["properties"]
+                    self.assertEqual(list(fields), ["object"])
+                    self.assertEqual(fields["object"]["enum"], sorted(TRACKABLE))
+                    self.assertEqual(fields["object"]["examples"], ["bottle"])
                 def post(action, body):
                     request = Request(base + "/api/v1/actions/" + action, json.dumps(body).encode(),
                                       {"Content-Type": "application/json"})
@@ -472,7 +541,13 @@ class HttpTests(unittest.TestCase):
                 lamp = rt.sessions["robot"]
                 with patch.object(lamp, "latest", wraps=lamp.latest) as read:
                     with urlopen(base+"/api/v1/state?pose=0", timeout=3) as response:
-                        self.assertIsNone(json.load(response)["state"])
+                        state = json.load(response)
+                        self.assertIsNone(state["state"])
+                        trace = state["history"][0]
+                        self.assertEqual(trace["events"][-1], "completed")
+                        self.assertEqual(len(trace["events"]), len(trace["event_ms"]))
+                        self.assertEqual(trace["trigger"], "scheduled")
+                        self.assertNotIn("result", trace)
                     self.assertNotIn(("lamp.state",), [c.args for c in read.call_args_list])
                     with urlopen(base+"/api/v1/state", timeout=3) as response:
                         self.assertIn("joints_deg", json.load(response)["state"])

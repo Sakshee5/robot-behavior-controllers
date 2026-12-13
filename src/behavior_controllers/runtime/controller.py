@@ -168,7 +168,7 @@ class Runtime:
                     and previous.key == run.key
                     and previous.phase in (Phase.RUNNING, Phase.SUSPENDED)
                 ):
-                    previous.events.append("reuse")
+                    previous.record("reuse")
                     return previous
         self.active[run.id] = run
         run.category = Category.RESOURCE
@@ -214,7 +214,7 @@ class Runtime:
         if run.parent:
             run.parent.children.pop(run.id, None)
         run.transition(Phase.TERMINATED)
-        run.events.append(run.fields["reason"])
+        run.record(run.fields["reason"])
         self.history[run.id] = run.receipt()
         if len(self.history) > 128:
             self.history.popitem(last=False)

@@ -1,135 +1,88 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Behavior controls</title>
-<link rel="icon" href="data:,">
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#11191e;color:#f0f4f6;font:15px/1.5 system-ui}
-header,section,.pair{display:flex;align-items:center;justify-content:space-between;gap:12px}
-header{height:70px;padding:0 4vw;border-bottom:1px solid #354148}
-strong{font-size:18px}code,.tag,small{font:13px ui-monospace,Consolas,monospace;color:#aec0cb}
-.tag{color:#96ebc7}main{display:grid;grid-template-columns:minmax(0,1fr) 310px;min-height:calc(100vh - 70px)}
-article{position:relative;background:#222c32;min-height:440px}iframe{border:0;position:absolute;inset:0;width:100%;height:100%}
-main.controls-only{display:block;max-width:540px;margin:auto}
-aside{padding:24px}h2{font-size:11px;color:#a0b4bf;letter-spacing:2px;margin:0 0 14px;text-transform:uppercase}
-section{margin:12px 0;overflow-wrap:anywhere}
-button,input{font:inherit;border:1px solid #445359;border-radius:8px;padding:10px 14px;color:inherit;background:#233039}
-button{cursor:pointer}button:hover{border-color:#f4cf80}input{min-width:0;width:100%}
-#actions{display:grid;gap:10px}.primary{background:#ffda8d;color:#252018;font-weight:650;flex-shrink:0}
-section button{padding:4px 10px;font-size:13px}
-hr{margin:26px 0;border:0;border-top:1px solid #354148}
-#snapshot{width:100%;margin-top:14px;border-radius:10px}
-#message{color:#ffda8d;overflow-wrap:anywhere}
-@media(max-width:800px){main{display:block}article{min-height:48vh}header{height:auto;padding:14px;flex-wrap:wrap}}
-</style>
-<header><strong>Behavior controls</strong><code id="robot"></code><span class="tag" id="health">Connecting</span></header>
-<main>
-  <article hidden><iframe id="sim" title="SDK simulator"></iframe></article>
-  <aside>
-    <h2>Behaviors</h2><div id="actions"></div>
-    <p id="message" role="status"></p><img id="snapshot" hidden alt="Latest captured frame">
-    <hr><h2>Active runs</h2><div id="runs"></div>
-    <hr><h2>Recent runs</h2><div id="recent"></div>
-    <hr><h2>Resource owners</h2><div id="resources"></div>
-  </aside>
-</main>
-<script type="module">
-const el = id => document.getElementById(id);
-async function api(endpoint, data) {
-  const response = await fetch('/api/v1/'+endpoint, data ? {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
-  } : {});
-  const result = await response.json();
-  if (!response.ok) throw Error(result.error);
-  return result;
-}
-function item(tag, text, parent) {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  parent.append(node);
-  return node;
-}
-let recent;
-function outcome(receipt) {
-  const summary = receipt.reason ?? receipt.status.toLowerCase();
-  const detail = receipt.detail;
-  return detail && detail !== summary ? summary+' · '+detail : summary;
-}
-function report(receipt) {
-  el('message').textContent = receipt.name+' · '+outcome(receipt);
-  if (receipt.result?.mime_type === 'image/png') {
-    el('snapshot').src='data:image/png;base64,'+receipt.result.data_base64;
-    el('snapshot').hidden=false;
-  }
-}
-async function command(action, data) {
-  try {
-    const receipt = await api('actions/'+action, data);
-    recent = receipt.status==='RUNNING' ? receipt.run_id : null;
-    report(receipt);
-  } catch (e) { el('message').textContent=e.message; }
-}
-const catalog = await api('actions');
-el('robot').textContent=catalog.robot_id;
-for (const [name, spec] of Object.entries(catalog.behaviors)) {
-  if (!spec.triggers.some(t=>t.kind==='explicit')) continue;
-  const target = name==='follow_object';
-  const row = target ? item('div','',el('actions')) : el('actions');
-  let input;
-  if (target) {
-    row.className='pair';
-    input=item('input','',row);
-    input.value='bottle';
-    input.setAttribute('aria-label','Target object');
-  }
-  const button=item('button',name[0].toUpperCase()+name.slice(1).replaceAll('_',' '),row);
-  if (target) button.className='primary';
-  button.onclick=()=>command('run_behavior',{name,arguments:target?{object:input.value}:{}});
-}
-let last;
-async function refresh() {
-  try {
-    const {ready,health,fault,active,resources,history}=await api('state?pose=0');
-    el('health').textContent=ready?(health==='READY'?'● Ready':'● Degraded'):health+' · '+fault;
-    const signature = JSON.stringify([active,resources,history]);
-    if (last!==signature) {
-      last=signature;
-      el('recent').replaceChildren();
-      for (const run of history) {
-        const row=item('section','',el('recent'));
-        item('span',run.name,row);
-        item('small',outcome(run),row);
-      }
-      el('runs').replaceChildren();
-      el('resources').replaceChildren();
-      if (!active.length) item('small','Idle',el('runs'));
-      for (const run of active) {
-        const row=item('section','',el('runs'));
-        item('span',run.name,row);
-        item('small',run.phase.toLowerCase(),row);
-        if (!run.parent_run_id && !catalog.launch.includes(run.name)) {
-          item('button','Stop',row).onclick=()=>command('cancel_run',{run_id:run.run_id});
-        } else item('small',run.parent_run_id?'child':'service',row);
-      }
-      for (const [key,owners] of Object.entries(resources)) {
-        const row=item('section','',el('resources'));
-        item('code',key,row);
-        item('small',active.filter(r=>r.run_id in owners).map(r=>r.name).join(', ')||'free',row);
-      }
-      if (recent && !active.some(r=>r.run_id===recent)) {
-        const id=recent; recent=null;
-        report(await api('runs/'+id));
-      }
-    }
-  } catch(e) { el('health').textContent=e.message; }
-  setTimeout(refresh, 60);
-}
-refresh();
-if (catalog.viewer_url) {
-  el('sim').src=catalog.viewer_url;
-  el('sim').parentElement.hidden=false;
-} else document.querySelector('main').classList.add('controls-only');
-</script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Behavior studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+  <header>
+    <button id="toggle" aria-controls="sidebar" aria-expanded="true" title="Toggle behaviors" aria-label="Toggle behaviors"><i data-icon="panel"></i></button>
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M5 28h16M13 28 6 15l11-9M20 4l-5 7 9 7 6-9z" stroke-width="2.6"/>
+      <circle cx="6" cy="15" r="3" fill="var(--panel)" stroke-width="2.5"/>
+      <path d="m20 19-2 4m7-3 1 4m-10-8-3 1"/>
+    </svg>
+    <h1>Behavior studio</h1>
+    <span class="device"><i data-icon="cpu"></i><code id="robot"></code></span>
+    <span id="health" role="status">Connecting</span>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <main>
+    <button id="shade" tabindex="-1" aria-label="Dismiss behaviors"></button>
+    <aside id="sidebar">
+      <section class="library">
+        <h2>Behaviors <span id="count"></span></h2>
+        <label class="search"><i data-icon="search"></i><input type="search" id="filter" placeholder="Search behaviors" aria-label="Search behaviors"><kbd>/</kbd></label>
+        <div id="actions"></div>
+        <p class="muted" id="no-results" hidden>No matching behaviors</p>
+      </section>
+      <details id="claims" open>
+        <summary><i data-icon="layers"></i>Resources<i data-icon="down"></i></summary>
+        <div id="resources"></div>
+      </details>
+    </aside>
+    <div id="workspace">
+      <iframe hidden id="sim" title="SDK simulator"></iframe>
+      <section id="stage">
+        <div class="bar">
+          <h2><i data-icon="box"></i>Simulator</h2>
+          <button id="reset" title="Reset view" aria-label="Reset view"><i data-icon="reset"></i></button>
+          <button id="expand-stage" title="Expand simulator" aria-label="Expand simulator"><i data-icon="expand"></i></button>
+        </div>
+        <span id="hint"><i data-icon="mouse"></i>Drag to orbit · Scroll to zoom</span>
+      </section>
+      <section id="camera" hidden>
+        <div class="bar">
+          <h2><i data-icon="video"></i>Camera preview</h2>
+          <button id="expand-camera" title="Expand camera" aria-label="Expand camera"><i data-icon="expand"></i></button>
+        </div>
+        <div id="frame"></div>
+      </section>
+      <section id="trace">
+        <div class="bar">
+          <h2><i data-icon="activity"></i>Behavior trace</h2>
+          <select id="scope" aria-label="Filter trace">
+            <option value="all">All runs</option>
+            <option value="active">Active</option>
+            <option value="recent">Recent</option>
+            <option value="failed">Failed</option>
+          </select>
+        </div>
+        <div id="feed">
+          <div id="active-group"><h3>Active <span id="active-count"></span></h3><div id="runs"></div></div>
+          <div id="recent-group"><h3>Recent</h3><div id="recent"></div></div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <div id="message" role="status" hidden></div>
+  <dialog id="options" aria-labelledby="dialog-title">
+    <form id="parameters">
+      <div class="bar"><h2 id="dialog-title"></h2><button type="button" aria-label="Close" data-close><i data-icon="close"></i></button></div>
+      <p id="description"></p>
+      <div id="fields"></div>
+      <p id="validation" role="alert"></p>
+      <footer><button type="button" data-close>Cancel</button><button class="primary"><i data-icon="play"></i>Run behavior</button></footer>
+    </form>
+  </dialog>
+  <dialog id="capture" aria-labelledby="capture-title">
+    <div class="bar"><h2 id="capture-title">Captured frame</h2><button aria-label="Close" data-close><i data-icon="close"></i></button></div>
+    <img id="snapshot" alt="Captured camera frame">
+    <footer><a id="download" download="frame.png">Save PNG</a></footer>
+  </dialog>
+</body>
 </html>

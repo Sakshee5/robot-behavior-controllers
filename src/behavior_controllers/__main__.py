@@ -2,14 +2,17 @@
 
 import argparse
 import json
+import logging
 from pathlib import Path
 
 from .adapters.discovery import connector
 from .behaviors import CATALOG
-from .behaviors.detect_objects.model import Yolo26n
+from .behaviors.detect_objects.model import Yolo26
 from .runtime.controller import Runtime
 from .runtime.dependency_resolver import profile, resolve
 from .runtime.sdk_capability_handler import with_capabilities
+
+DEFAULT_MODEL = Path("assets/models/yolo26s.onnx")
 
 
 def build(path, *, model=None, robot_port=8764, adapter=None):
@@ -22,12 +25,12 @@ def build(path, *, model=None, robot_port=8764, adapter=None):
 def plan_for(robot, names, providers, model=None):
     names = tuple(names)
     if "detect_objects" in names and model is None:
-        model = Path("assets/models/yolo26n.onnx")
+        model = DEFAULT_MODEL
         if not model.is_file():
-            raise ValueError("Detection needs assets/models/yolo26n.onnx or --model PATH")
+            raise ValueError(f"Detection needs {model.as_posix()} or --model PATH. See README.md for setup.")
     catalog = with_capabilities(CATALOG, providers, names)
     plan = resolve(robot, names, catalog, providers, {"model": lambda check: Path(model).is_file()})
-    return plan, lambda: Yolo26n(model)
+    return plan, lambda: Yolo26(model)
 
 
 def main():
@@ -36,9 +39,11 @@ def main():
     parser.add_argument("profile", type=Path, help="Same robot/config as robot serve, or a YAML path")
     parser.add_argument("--robot-port", type=int, default=8764, help="Local robot service port")
     parser.add_argument("--adapter", help="Installed adapter name (optional when only one is installed)")
-    parser.add_argument("--model", type=Path, help="Local YOLO26n ONNX model")
+    parser.add_argument("--model", type=Path, help=f"Local YOLO26 ONNX model (default: {DEFAULT_MODEL.as_posix()})")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    logging.basicConfig(format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("behavior_controllers.behaviors.follow_object").setLevel(logging.INFO)
     try:
         plan, factory = build(
             args.profile, model=args.model, robot_port=args.robot_port, adapter=args.adapter

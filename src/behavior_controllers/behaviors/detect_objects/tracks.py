@@ -44,10 +44,19 @@ class Track:
 
 
 @dataclass(frozen=True)
+class Candidate:
+    label: str
+    logit: float
+    winner: str
+    winning_logit: float
+
+
+@dataclass(frozen=True)
 class Scene:
     timestamp: float = -inf
     aspect: float = 1
     tracks: tuple[Track, ...] = ()
+    candidates: tuple[Candidate, ...] | None = None
 
     def target(self, track):
         return {"x": track.box.x, "y": track.box.y, "aspect": self.aspect}
@@ -60,7 +69,7 @@ class ObjectTracks:
     def clear(self):
         self.scene = Scene()
 
-    def update(self, timestamp, aspect, boxes):
+    def update(self, timestamp, aspect, boxes, candidates=None):
         previous = [track for track in self.scene.tracks
                     if timestamp - track.seen <= TRACK_RETENTION_S and aspect == self.scene.aspect]
         by_track = {track.id: [] for track in previous}
@@ -80,4 +89,4 @@ class ObjectTracks:
             if identity is None or clear_match(by_track[identity]) != index:
                 identity = next(self.ids)
             tracks.append(Track(identity, box, timestamp))
-        self.scene = Scene(timestamp, aspect, tuple(tracks))
+        self.scene = Scene(timestamp, aspect, tuple(tracks), candidates)

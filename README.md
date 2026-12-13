@@ -15,6 +15,17 @@ uv sync --inexact
 uv pip install -e ../robot_lamp_sdk
 ```
 
+The laptop controller defaults to [YOLO26s from ONNX Community](https://huggingface.co/onnx-community/yolo26s-ONNX/blob/main/onnx/model.onnx). On a fresh checkout, download the weights once in the controller directory. Git ignores local model files.
+
+```powershell
+New-Item -ItemType Directory -Force assets/models | Out-Null
+$model = "assets/models/yolo26s.onnx"
+Invoke-WebRequest "https://huggingface.co/onnx-community/yolo26s-ONNX/resolve/main/onnx/model.onnx" -OutFile $model
+if ((Get-FileHash $model).Hash -ne "c72bc5ad4e7f7c87666a051d0f01fc02d084688c1ca78e825031827a0590efb1") {
+    throw "Unexpected YOLO26s checksum. Verify the download before starting the controller."
+}
+```
+
 The launcher automatically loads the sole installed adapter. If several are installed, add `--adapter lamp` to the controller command. After an exact `uv sync`, reinstall the adapter or use `uv run --with-editable ../robot_lamp_sdk behaviors serve lamp_noodle/laptop` for a single run. Exit any interactive Noodle prompt before serving the same devices.
 
 | Terminal | Command |
@@ -22,9 +33,11 @@ The launcher automatically loads the sole installed adapter. If several are inst
 | robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all seven built-in behaviors. Its detector uses the YOLO26n ONNX export at `assets/models/yolo26n.onnx` or the path supplied with `--model PATH`. The model is local and ignored by Git. Only the controller needs this file.
+The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all seven built-in behaviors. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
 
-Open [Behavior controls](http://127.0.0.1:8765/) to follow a visible object, capture a frame or run **Acknowledge**. Each dance moves the lamp to neutral if needed, then starts the choreography, lights and music together. Stop a dance from its active run to cancel motion, lighting and music together. Stop each process with Ctrl+C in its own terminal.
+Open [Behavior studio](http://127.0.0.1:8765/). Use the sidebar button to show or hide behaviors. Press **/** to search. Actions with a play icon run immediately. A name ending in **…** opens a form with suggested arguments. A separate **…** button changes optional arguments for a single run.
+
+Drag the simulator to orbit, scroll to zoom and double-click to reset the view. Expand the simulator or camera for a closer look. Open a **Behavior trace** entry to inspect its trigger, resource claims and elapsed time at each event. Captured frames can be reopened from recent runs. Each dance moves the lamp to neutral if needed, then starts the choreography, lights and music together. Use **Stop** on the active run to cancel all three. Stop each process with Ctrl+C in its own terminal.
 
 ## Profiles
 
@@ -59,6 +72,10 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_beh
 $body = '{"name":"follow_object","arguments":{"object":"bottle"}}'
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_behavior -ContentType application/json -Body $body
 ```
+
+**Follow object** takes only `object`. Choose a supported type from the dropdown and keep exactly one matching object in view. Multiple matches prevent a start or end an active run with `ambiguous_target`. Objects of other types can remain in view.
+
+The controller terminal logs one line per follow request. For a fresh frame it shows the match count, confidence and cutoff, plus any competing label that won the same box. Confidence refers to the strongest accepted match, or the highest score for the requested type if none qualified. A stale frame is flagged separately.
 
 Tracked requests return HTTP 200. Inspect status and terminal reason. A new target while a different follow is active returns already_running in this prototype. Stop the first run before changing targets. An eligible repeated request for the same target reuses its run ID. The last 128 terminal receipts are held in memory.
 

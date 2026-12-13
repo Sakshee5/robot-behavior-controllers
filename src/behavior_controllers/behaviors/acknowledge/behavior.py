@@ -21,6 +21,7 @@ SPEC = Behavior(
     "acknowledge",
     "finite",
     Acknowledge,
+    description="Nod the shade three times in acknowledgment.",
     dependencies=(DependencyCheck("operations", "nod", "playback.v1", "empty.v1", "write"),),
     configuration={"cycles": 3},
     resources=ResourcePolicy(borrows_from=("follow_object",)),

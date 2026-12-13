@@ -31,7 +31,7 @@ def execute(run, step):
         if child.outcome == Outcome.SUCCESS:
             return child.fields["result"]
         if step.optional and not run.runtime.fault:
-            run.events.append("optional_failed")
+            run.record("optional_failed")
             return {}
         raise BehaviorFailure("child_failed", child.name, cause=child.receipt())
 
@@ -59,7 +59,7 @@ def execute(run, step):
             except BehaviorFailure:
                 if index + 1 == count or run.runtime.fault:
                     raise
-                run.events.append(step.kind)
+                run.record(step.kind)
                 yield
     result = {}
     for child in step.steps:

@@ -89,7 +89,7 @@ class ResourceManager:
                 del self.owners[key][owner]
                 self.loans[key] = (owner, run)
             owner.transition(Phase.SUSPENDED)
-            owner.events.append("lent")
+            owner.record("lent")
         for key, mode in run.entry.claims.items():
             self.owners[key][run] = mode
 
@@ -111,7 +111,7 @@ class ResourceManager:
         for owner, keys in returns.items():
             try:
                 owner.handler.lend(frozenset(keys), False)
-                owner.events.append("returned")
+                owner.record("returned")
                 if owner.phase == Phase.SUSPENDED and not any(
                     lender is owner for lender, _ in self.loans.values()
                 ):

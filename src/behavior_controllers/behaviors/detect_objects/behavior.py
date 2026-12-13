@@ -25,7 +25,9 @@ class Detect(BehaviorHandler):
                 stamp, frame = self.ctx.latest("camera.rgb")
                 if stamp > self.tracks.scene.timestamp:
                     h, w = frame.shape[:2]
-                    self.tracks.update(stamp, w / h, model.detect(frame))
+                    boxes = model.detect(frame)
+                    candidates = getattr(model, "last_candidates", None)
+                    self.tracks.update(stamp, w / h, boxes, candidates if isinstance(candidates, tuple) else None)
                 self.stop.wait(self.configuration["interval_s"])
         except Exception as exc:  # noqa: BLE001 - relay worker failures to the controller thread
             self.error = exc

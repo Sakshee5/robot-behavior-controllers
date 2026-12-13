@@ -1,3 +1,4 @@
+import logging
 from math import hypot
 
 from ...runtime.handler import BehaviorHandler
@@ -5,30 +6,38 @@ from ...schema.behavior import Behavior
 from ...schema.dependencies import DependencyCheck
 from ...schema.lifecycle import BehaviorFailure
 from ...schema.resources import ResourcePolicy
+from ..detect_objects.model import TRACKABLE, confidence_summary
 from ..detect_objects.tracks import TRACK_RETENTION_S
+
+logger = logging.getLogger(__name__)
 
 
 class Follow(BehaviorHandler):
-    def prepare(self, arguments):
-        label = arguments.get("object")
-        side = arguments.get("side")
-        track_id = arguments.get("track_id")
-        scene = self.ctx.output("detect_objects")
-        if not 0 <= self.ctx.clock() - scene.timestamp <= self.configuration["fresh_s"]:
-            raise BehaviorFailure("stale_detections")
-        matches = [
-            t
-            for t in scene.tracks
-            if t.seen == scene.timestamp and t.box.label == label and (track_id is None or t.id == track_id)
-        ]
-        if not matches:
-            raise BehaviorFailure("target_unavailable")
+    def visible_target(self, scene, *, request_age=None):
+        matches = [t for t in scene.tracks if t.seen == scene.timestamp and t.box.label == self.label]
+        if request_age is not None:
+            logger.info(
+                "follow_object | %s | matches=%d | %s | frame age %.0f ms",
+                self.label, len(matches), confidence_summary(scene.candidates, self.label), request_age * 1000,
+            )
         if len(matches) > 1:
-            matches.sort(key=lambda t: t.box.x, reverse=side == "right")
-            if not side or abs(matches[0].box.x - matches[1].box.x) <= self.configuration["ambiguity_dx"]:
-                raise BehaviorFailure("ambiguous_target")
-        self.point = scene.target(matches[0])
-        self.track_id = matches[0].id
+            raise BehaviorFailure(
+                "ambiguous_target", f"Multiple matches for {self.label}. Keep only one in view and try again."
+            )
+        return matches[0] if matches else None
+
+    def prepare(self, arguments):
+        self.label = arguments["object"]
+        scene = self.ctx.output("detect_objects")
+        age = self.ctx.clock() - scene.timestamp
+        if not 0 <= age <= self.configuration["fresh_s"]:
+            logger.info("follow_object | %s | stale detections | frame age %.0f ms", self.label, age * 1000)
+            raise BehaviorFailure("stale_detections")
+        track = self.visible_target(scene, request_age=age)
+        if track is None:
+            raise BehaviorFailure("target_unavailable", f"No match for {self.label} in the camera view.")
+        self.point = scene.target(track)
+        self.track_id = track.id
         return self.track_id
 
     def start(self):
@@ -47,7 +56,10 @@ class Follow(BehaviorHandler):
 
     def poll(self):
         scene = self.ctx.output("detect_objects")
-        track = next((t for t in scene.tracks if t.id == self.track_id), None)
+        track = self.visible_target(scene)
+        # Only the original track can resume after a brief occlusion.
+        if track is None or track.id != self.track_id:
+            track = next((t for t in scene.tracks if t.id == self.track_id), None)
         now = self.ctx.clock()
         if not track or now - track.seen > self.configuration["lost_s"]:
             raise BehaviorFailure("target_lost")
@@ -75,6 +87,7 @@ SPEC = Behavior(
     "follow_object",
     "ongoing",
     Follow,
+    description="Keep the light on a moving object. Only one object of the selected type can be in view.",
     dependencies=(
         DependencyCheck("ready", "detect_objects", "object-tracks.v1"),
         DependencyCheck("operations", "aim_light_at", "playback.v1", "image-point.v1", "write"),
@@ -84,14 +97,11 @@ SPEC = Behavior(
         "required": ["object"],
         "additionalProperties": False,
         "properties": {
-            "object": {"type": "string", "pattern": r"\S"},
-            "side": {"type": "string", "enum": ["left", "right"]},
-            "track_id": {"type": "integer", "minimum": 1},
+            "object": {"type": "string", "enum": sorted(TRACKABLE), "title": "Target object", "examples": ["bottle"]},
         },
-        "not": {"required": ["side", "track_id"]},
     },
     emits={"hold": {"type": "object"}, "resume": {"type": "object"}},
-    configuration={"fresh_s": 0.5, "lost_s": TRACK_RETENTION_S, "deadband": 0.015, "ambiguity_dx": 0.02},
+    configuration={"fresh_s": 0.5, "lost_s": TRACK_RETENTION_S, "deadband": 0.015},
     resources=ResourcePolicy(lends_to=("acknowledge",)),
     concurrency_policy="reuse",
 )

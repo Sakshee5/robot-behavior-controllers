@@ -1,6 +1,7 @@
 """Per-invocation state. Active children are owned exclusively by this run."""
 
 from collections import deque
+from time import time
 from uuid import uuid4
 
 from ..schema.lifecycle import FailureCategory, Outcome, Phase
@@ -27,6 +28,7 @@ class BehaviorRun:
         self.acquired = False
         self.closed = False
         self.started_at = runtime.clock()
+        self.started_at_unix = time()
         self.transition(Phase.VALIDATING)
 
     def close_handler(self):
@@ -34,10 +36,14 @@ class BehaviorRun:
             self.closed = True
             self.handler.close()
 
+    def record(self, event):
+        elapsed_ms = round((self.runtime.clock() - self.started_at) * 1000)
+        self.events.append((event, elapsed_ms))
+
     def transition(self, phase):
         if self.phase != phase:
             self.phase = phase
-            self.events.append(phase.value.lower())
+            self.record(phase.value.lower())
 
     def cancel(self, reason="cancelled"):
         if self.phase not in (Phase.FINALIZING, Phase.RECOVERING, Phase.TERMINATED):
@@ -72,6 +78,8 @@ class BehaviorRun:
             trigger=self.trigger,
             phase=self.phase,
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",
-            events=list(self.events),
+            started_at_unix=self.started_at_unix,
+            events=[name for name, _ in self.events],
+            event_ms=[ms for _, ms in self.events],
             **(self.fields if self.phase == Phase.TERMINATED else {}),
         )

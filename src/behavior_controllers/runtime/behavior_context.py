@@ -18,7 +18,7 @@ class BehaviorContext:
             raise ValueError(f"Undeclared event {name}")
         data = validate_payload(self.run.spec.emits[name], {} if payload is None else payload)
         self.runtime.triggers.publish(self.run, name, data)
-        self.run.events.append(name)
+        self.run.record(name)
 
     def output(self, name):
         if name not in self.run.entry.dependencies:
