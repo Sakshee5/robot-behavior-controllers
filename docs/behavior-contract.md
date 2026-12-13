@@ -23,7 +23,7 @@ The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines
 | `preconditions`, `invariants`, `postconditions` | Tuples of named read-only predicates, each receiving the current handler |
 | `acquisition_timeout_s`, `timeout_s`, `cleanup_timeout_s`, `recovery_timeout_s` | Seconds on the monotonic clock. Admission, cleanup and recovery default to five seconds each. Work defaults to no deadline. |
 
-The resolver checks operation and stream schema IDs and access, the existence of `declared` peers and the output of `ready` launch services. Custom checks such as `model` use evaluators passed to `resolve`. It follows calls into child-only behaviors, including published SDK operations used privately by a parent. Public behaviors and launch dependencies must appear in the profile. The resolver rejects missing children, invalid schemas and cycles in the child and readiness graph. A `ready` dependency also stays under observation during execution. Losing a required producer fails consumers with `dependency_failed`.
+The resolver checks operation and stream schema IDs and access, the existence of `declared` peers and the output of `ready` launch services. Custom checks such as `model` use evaluators passed to `resolve`. Every behavior must have a catalog declaration. The resolver follows calls to registered child-only behaviors even when omitted from the profile. Public behaviors and launch dependencies must appear in the profile. The resolver rejects missing children, invalid schemas and cycles in the child and readiness graph. A `ready` dependency also stays under observation during execution. Losing a required producer fails consumers with `dependency_failed`.
 
 ## One run from request to receipt
 

@@ -6,7 +6,7 @@ Start with the [contract and lifecycle](behavior-contract.md) for the field defi
 
 | Goal | Implementation |
 |---|---|
-| Expose a single published operation with parameters | Add its name to the controller profile. The [SDK capability handler](../src/behavior_controllers/runtime/sdk_capability_handler.py) forwards the call. |
+| Expose one SDK operation | Declare its operation dependency and arguments in a `Behavior` using [SDKCapabilityHandler](../src/behavior_controllers/runtime/sdk_capability_handler.py). It forwards validated arguments to the same-named operation. See [neutral](../src/behavior_controllers/behaviors/neutral/behavior.py). |
 | Combine existing behaviors | Define a `body` using [composition steps](../src/behavior_controllers/schema/composition.py). |
 | React to live data, keep state or issue several commands | Implement a [BehaviorHandler](../src/behavior_controllers/runtime/handler.py). |
 | Add hardware support | Publish the operation or stream through the adapter before declaring its controller dependency. |
@@ -74,7 +74,7 @@ Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
 
 Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a declared operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and handles and call the base method as needed. A start failure may leave initialization incomplete.
 
-For live data, declare a launch producer's `provides` schema ID and expose an `output` property. The consumer declares `DependencyCheck("ready", "detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and hold/resume events. Keep worker-thread observations immutable. Emit controller events from the controller thread.
+For live data, declare a launch producer's `provides` schema ID and expose an `output` property. The consumer declares `DependencyCheck("ready", "detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
 
 ## Set up a dance before playback
 
@@ -88,7 +88,7 @@ For live data, declare a launch producer's `provides` schema ID and expose an `o
 
 The dance reserves motion, lighting and audio before setup. Stopping the dance during setup cancels the neutral child. Stopping during playback cancels the song. Neither action starts another move.
 
-The profile only needs the dance name. The resolver includes `neutral` as a private child because setup calls it. Add `neutral` to the profile to make it available as a standalone action too.
+Every dance profile must include `neutral`. Its [declaration](../src/behavior_controllers/behaviors/neutral/behavior.py) permits direct starts, scheduling and child calls. The resolver rejects a missing public child even when the SDK publishes an operation with that name.
 
 ## Compose existing behaviors
 
@@ -96,20 +96,20 @@ A condition only observes state. A setup or cleanup action can change it. A chil
 
 ```python
 from ...schema.behavior import Behavior
-from ...schema.composition import Call, parallel, retry, sequence
+from ...schema.composition import Call, retry, sequence
 
 SPEC = Behavior(
     name="greet_and_capture",
     execution="finite",
     body=sequence(
-        parallel(Call("acknowledge"), Call("blink", optional=True)),
+        Call("acknowledge", optional=True),
         retry(Call("capture_frame"), attempts=2),
     ),
     timeout_s=15,
 )
 ```
 
-Include `acknowledge` and `capture_frame` in the profile. The SDK operation `blink` can run as a private child. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
+Register `greet_and_capture` and include it, `acknowledge` and `capture_frame` in the profile. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
 
 | Step | Completion and result |
 |---|---|

@@ -1,0 +1,512 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const {robot, config, entries} = JSON.parse($("catalog").textContent);
+const specs = Object.values(entries);
+const initial = specs.find(s => s.body || s.setup) || specs[0];
+const title = s => s.presentation.title || capitalize(s.name.replaceAll("_", " "));
+const capitalize = text => text[0].toUpperCase() + text.slice(1);
+const keys = Object.keys;
+const joined = items => items.join(" · ");
+const seconds = n => n + " s";
+const privateChild = s => s.triggers.every(t => t.kind === "child");
+const onDemand = s => s.triggers.some(t => ["explicit", "scheduled"].includes(t.kind));
+const loans = s => s.resources.lends_to.filter(name => Object.hasOwn(entries, name) &&
+  !privateChild(entries[name]) && entries[name].resources.borrows_from.includes(s.name) &&
+  keys(s.claims).some(k => s.claims[k] === "write" && entries[name].claims[k] === "write"));
+const startPhase = s => s.setup || s.preconditions.length ? "preparing" : "running";
+const stepPhase = {setup:"preparing", body:"running", cleanup:"finalizing", recovery:"recovering"};
+const href = path => "#flow/" + path.map(encodeURIComponent).join("/");
+const route = (s, phase = startPhase(s)) => href([s.name, phase]);
+
+function el(tag, cls, ...children) {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.append(...children);
+  return node;
+}
+
+function link(label, url, cls = "link") {
+  const node = el("a", cls, label);
+  node.href = url;
+  return node;
+}
+
+function peer(name, phase) {
+  return Object.hasOwn(entries, name) ? link(name + " ↗", route(entries[name], phase)) : name + " (absent)";
+}
+
+const heading = text => el("h3", "", text);
+const note = text => el("p", "", text);
+const code = text => el("code", "", text);
+const smallLabel = text => el("small", "", text);
+const readable = name => name.replaceAll("_", " ");
+const icons = {
+  play: "M6 4 19 12 6 20Z",
+  pause: "M8 5v14M16 5v14",
+  finish: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6",
+  check: "M4 12l5 5L20 6",
+  camera: "M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  target: "M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  music: "M9 18V5l12-2v13M9 18a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M21 16a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0",
+  detect: "M2 12q10-16 20 0-10 16-20 0Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  home: "M3 11l9-8 9 8 M5 10v10h14V10",
+  step: "M2 12h5l3-9 4 18 3-9h5",
+  branch: "M5 4v12q0 3 3 3h11m-4-4 4 4-4 4M5 6h14m-4-4 4 4-4 4",
+  nod: "M3 21h10M8 21l-5-9 8-6",
+};
+
+function icon(key) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  function draw(d) {
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  draw(Object.hasOwn(icons, key) ? icons[key] : icons.step);
+  if (key === "nod") draw("M11 6l4-3 5 2-6 8-3-4zM18 11l2 2m-4 1 1 2m3-8 2 1");
+  return svg;
+}
+
+const symbol = s => s.presentation.icon || ({detect_objects:"detect", neutral:"home"})[s.name] || "step";
+const fold = (label, body) => el("details", "", el("summary", "", label), body);
+const json = (label, obj) => fold(label, el("pre", "", JSON.stringify(obj, null, 2)));
+
+function library() {
+  const query = $("filter").value.trim().toLowerCase();
+  const results = specs.filter(s => (title(s) + " " + s.name).toLowerCase().includes(query));
+  $("library").replaceChildren();
+  for (const [group, matches] of [
+    ["On demand", onDemand],
+    ["Automatic", s => !privateChild(s) && !onDemand(s)],
+    ["Child only", privateChild],
+  ]) {
+    const members = results.filter(matches);
+    if (!members.length) continue;
+    $("library").append(heading(group));
+    for (const s of members) {
+      const item = link(icon(symbol(s)), route(s), "item");
+      item.append(title(s));
+      item.title = s.name + " · " + s.execution;
+      item.dataset.name = s.name;
+      $("library").append(item);
+    }
+  }
+  if (!results.length) $("library").append(note("No matching behaviors"));
+}
+
+const rules = {
+  sequence: "In order, return the last result",
+  parallel: "All must succeed, cancel on failure",
+  race: "First success wins, drain the rest",
+  fallback: "Try in order until one succeeds",
+  when: "Skip if false",
+  retry: "Stop on success",
+  loop: "Check before each iteration",
+};
+
+function tree(step, path, compact = false) {
+  if (!step.kind) {
+    const target = entries[step.name];
+    const url = href([...path, step.name, startPhase(target)]);
+    if (compact) return link(title(target) + (step.optional ? " (optional)" : "") + " ↗", url, "child");
+    const flags = [step.optional ? "optional" : "required"];
+    if (step.forward_arguments) flags.push("forward input");
+    if (keys(step.arguments).length) flags.push(JSON.stringify(step.arguments));
+    const child = link(code(step.name + " →"), url, "child");
+    child.append(el("small", "", joined(flags)));
+    return child;
+  }
+  if (compact) {
+    const condition = step.condition?.reason;
+    const label = {
+      sequence: "In order", parallel: "Together", race: "First success", fallback: "Try in order",
+      when: condition === "needs_neutral" ? "If the lamp isn’t neutral" : "If " + readable(condition || ""),
+      retry: "Up to " + step.limit + " attempts", loop: "While " + readable(condition || "") + " (up to " + step.limit + ")",
+    };
+    return el("div", "steps", note(label[step.kind]), ...step.steps.map(part => tree(part, path, true)));
+  }
+  const label = [step.kind];
+  if (step.condition) label.push(step.condition.reason);
+  if (["retry", "loop"].includes(step.kind)) label.push("up to " + step.limit);
+  const group = fold(joined(label), el("div", "branches", note(rules[step.kind]),
+    ...step.steps.map(part => tree(part, path))));
+  group.className = "group";
+  group.open = true;
+  return group;
+}
+
+const reasons = checks => checks.map(c => c.reason).join(", ");
+
+function phases(s, child) {
+  const args = keys(s.arguments.properties || {});
+  const claims = Object.values(s.claims);
+  const modes = ["read", "write"].map(mode => {
+    const n = claims.filter(m => m === mode).length;
+    return n ? n + " " + mode + (n > 1 ? "s" : "") : "";
+  }).filter(Boolean);
+  const capacity = child && ["reuse", "replace"].includes(s.concurrency_policy) ? "reject" : s.concurrency_policy;
+  const stages = [
+    ["validating", joined([args.length ? "Input · " + args.join(", ") : "Validate input",
+      ...s.hooks.includes("prepare") ? ["prepare()"] : []])],
+    ["acquiring", joined([child ? "Parent grant" : "Reserve", modes.join(", ") || "No claims", "Duplicates · " + capacity])],
+    ["preparing", s.setup ? "Setup" : s.preconditions.length ? "Check preconditions" : "No setup or preconditions", s.setup],
+    ["running", s.body ? "Execute child steps" : s.handler + " · " + s.execution, s.body],
+  ];
+  if (!child && loans(s).length)
+    stages.push(["suspended", "Lend to " + loans(s).join(", ") + " → Running on return"]);
+  stages.push(["finalizing", "Close handler" + (s.cleanup ? " · cleanup" : "") + " · all acquired exits", s.cleanup]);
+  if (s.recovery) stages.push(["recovering", "If a postcondition fails · recheck once", s.recovery]);
+  stages.push(["terminated", "Release if acquired · record receipt"]);
+  return stages;
+}
+
+function startText(s, child) {
+  if (child) return "Called by " + title(entries[child]);
+  const triggers = s.triggers.filter(t => t.kind !== "child");
+  if (!triggers.length) return "Called by a parent";
+  const labels = triggers.map(t => ({
+    explicit: "on request", scheduled: "on a timer", launch: "at startup",
+    periodic: "every " + seconds(t.interval_s), event: "on “" + t.event + "”",
+  })[t.kind]);
+  return capitalize(labels.join(" or "));
+}
+
+// Short descriptions of handler work that isn't expressed by the lifecycle schema.
+function actionText(s) {
+  const config = s.configuration;
+  if (s.handler === "Acknowledge" && config.cycles)
+    return ["nod", "Nod the shade", config.cycles === 1 ? "One nod" : config.cycles + " nods, one at a time", "Report the nod count"];
+  if (s.handler === "Capture" && config.max_frame_age_s)
+    return ["camera", "Take a snapshot", "Check that the frame is fresh", "Return a PNG image"];
+  if (s.handler === "Follow" && config.lost_s)
+    return ["target", "Aim the light", "Track the selected object", "On request or after losing the target for " + seconds(config.lost_s)];
+  if (s.handler === "Detect" && config.interval_s)
+    return ["detect", "Scan frames", "Update object tracks as frames arrive", "At shutdown or on error"];
+  if (s.handler === "SDKCapabilityHandler" && s.name === "neutral")
+    return ["home", "Return to neutral", "Move to the resting pose", "Hold the pose"];
+  if (s.handler === "SDKCapabilityHandler" && s.name.startsWith("dance_"))
+    return ["music", "Play the dance", "Move in time with the music", "When playback ends"];
+  const duration = {ongoing:"Continue until stopped", immediate:"Run once", finite:"Run to completion"};
+  return [symbol(s), s.body ? "Run steps" : title(s), s.body ? "" : duration[s.execution],
+    s.execution === "ongoing" ? "When stopped" : "Return the result"];
+}
+
+function related(s, child) {
+  const links = el("div", "related");
+  function connect(name, message, phase) {
+    if (!Object.hasOwn(entries, name)) return;
+    const target = entries[name];
+    const item = link(icon(symbol(target)), route(target, phase), "connection");
+    item.append(el("div", "", el("strong", "", title(target) + " ↗"), note(message)));
+    links.append(item);
+  }
+  for (const d of s.dependencies)
+    if (d.kind === "ready") connect(d.name, "Must be ready before this can start");
+  for (const other of specs)
+    if (other.dependencies.some(d => d.kind === "ready" && d.name === s.name))
+      connect(other.name, "Needs this behavior to be ready");
+  if (!child) {
+    const control = s.claims["lamp.motion"] === "write" ? "motion control" : "control";
+    for (const name of loans(s))
+      connect(name, "Can borrow " + control + ", then return it", "running");
+    for (const name of s.resources.borrows_from)
+      if (Object.hasOwn(entries, name) && loans(entries[name]).includes(s.name))
+        connect(name, "Can lend " + control + " while this runs", "suspended");
+  }
+  for (const [name, field] of s.callers) connect(name, "Calls this during " + field, stepPhase[field]);
+  for (const [event, names] of Object.entries(s.listeners))
+    for (const name of names) connect(name, "Listens for “" + event + "”");
+  if (links.childElementCount > 1) links.prepend(heading("Connected behaviors"));
+  return links;
+}
+
+function preview(s, path, child) {
+  const intro = $("intro");
+  intro.replaceChildren();
+  if (path.length > 2) {
+    const trail = el("nav", "trail");
+    for (let i = 0; i < path.length - 2; i += 2)
+      trail.append(link(title(entries[path[i]]), href(path.slice(0, i + 2))), " / ");
+    trail.append(title(s));
+    intro.append(trail);
+  }
+  intro.append(el("h1", "", title(s)));
+  if (s.description) intro.append(note(s.description));
+
+  const flow = el("div", "sequence");
+  const steps = [];
+  function add(phase, image, label, caption, step) {
+    const card = el("div", "card " + phase, el("div", "badge", icon(image)), el("strong", "", label));
+    if (caption) card.append(note(caption));
+    if (step) card.append(tree(step, [...path.slice(0, -1), phase], true));
+    steps.push(card);
+  }
+  add("validating", "play", "Start", startText(s, path.at(-4)));
+  if (s.setup || s.preconditions.length)
+    add("preparing", "branch", "Get ready", s.setup ? "" : "Check starting conditions", s.setup);
+  const [image, action, caption, result] = actionText(s);
+  add("running", image, action, caption, s.body);
+  if (s.cleanup || s.postconditions.length)
+    add("finalizing", "check", "Wrap up", s.postconditions.length ? "Check the final state" : "", s.cleanup);
+  add("terminated", "finish", s.execution === "ongoing" ? "Stop" : "Finish", result);
+
+  const interval = 2.4;
+  const period = steps.length * interval;
+  flow.style.setProperty("--period", period + "s");
+  if (image === "nod" && s.configuration.cycles === 3) flow.classList.add("triple");
+  steps.forEach((card, i) => {
+    card.style.setProperty("--delay", i * interval + "s");
+    if (i) {
+      const arrow = el("div", "arrow", el("i", ""));
+      arrow.style.setProperty("--delay", (i * interval - period * 0.12) + "s");
+      flow.append(arrow);
+    }
+    flow.append(card);
+  });
+  const connections = related(s, child);
+  $("preview").replaceChildren(flow);
+  if (connections.childElementCount) $("preview").append(connections);
+}
+
+function diagram(s, path, child, stages) {
+  preview(s, path, child);
+  $("phases").replaceChildren(...stages.map(([phase]) =>
+    link(capitalize(phase), href([...path.slice(0, -1), phase]), "stage")));
+}
+
+function row(key, value) {
+  return el("div", "row", el("span", "", key), el("div", "", value));
+}
+
+function inspectPhase(s, path, child, stages) {
+  const phase = path.at(-1);
+  const [, summary, step] = stages.find(([name]) => name === phase);
+  const panel = $("inspector");
+  panel.replaceChildren(el("h2", "", capitalize(phase)), note(summary));
+  const add = (...items) => panel.append(...items);
+  if (step) add(tree(step, path));
+  if (phase === "validating") {
+    add(note("Apply defaults, validate arguments and call prepare() before reserving resources. Failure goes directly to Terminated."));
+    if (s.concurrency_policy === "reuse" && !child)
+      add(note("A matching key can return an active root without starting a new run."));
+    add(heading("Declared triggers"));
+    for (const t of s.triggers) {
+      const detail = {explicit: "API request", scheduled: "Timer set by caller", launch: "Profile startup",
+        periodic: t.interval_s + " s · " + JSON.stringify(t.arguments), event: (t.source || "Any source") + " → " + t.event,
+        child: s.callers.length ? "Called by a parent" : "Allowed, no callers"};
+      add(row(t.kind, detail[t.kind]));
+    }
+    add(heading("Inputs"));
+    for (const key of keys(s.arguments.properties || {})) {
+      const property = s.arguments.properties[key];
+      add(row(key, joined([s.arguments.required?.includes(key) ? "Required" : "Optional",
+        property?.type || "any", ...property?.enum ? [property.enum.length + " choices"] : []])));
+    }
+    add(json("Argument schema", s.arguments));
+  }
+  if (phase === "acquiring") {
+    add(note(child ? "The parent delegates a subset of its grant. Conflicting sibling access fails with delegation_conflict." :
+      "Reserve the union of claims across all possible child paths. Writes take precedence over reads."));
+    add(heading(child ? "Grant" : "Reservations"));
+    if (!keys(s.claims).length) add(note("No resources claimed."));
+    for (const [name, mode] of Object.entries(s.claims)) add(row(name, mode));
+    add(heading("Admission"), row("Max instances", String(s.max_instances)), row("Duplicate policy", s.concurrency_policy),
+      row("Deadline", seconds(s.acquisition_timeout_s)));
+    if (child) add(note("Children cannot reuse or replace peers."));
+    else add(row("Busy resource", s.resources.wait ? "Wait" : "Reject unless a handoff succeeds"));
+    add(note("Admission failure skips setup and finalization and goes directly to Terminated."));
+  }
+  if (phase === "preparing") {
+    add(note("With resources held, finish setup before checking preconditions. A failure here goes to Finalizing."));
+    if (s.preconditions.length) add(heading("Preconditions"), note("Each predicate must pass. A false result records the reason below."));
+    for (const c of s.preconditions) add(row("Failure", code(c.reason)));
+  }
+  if (phase === "running") {
+    const execution = {immediate: "The first poll must return a result.", finite: "Work is expected to finish.",
+      ongoing: "Work usually continues until stopped."};
+    add(note(s.body ? "Drive the declared tree and validate its result." : "Call start() once, then poll() until a result or failure. " + execution[s.execution]));
+    add(row("Work deadline", s.timeout_s ? seconds(s.timeout_s) + " from creation" : "None"));
+    if (s.invariants.length) add(row("Invariants", reasons(s.invariants)), note("Checked on entry, on active ticks and before accepting the result."));
+    if (s.provides) add(row("Provides", code(s.provides)));
+    if (s.ready_timeout_s) add(row("Ready within", seconds(s.ready_timeout_s)));
+    for (const [event, listeners] of Object.entries(s.listeners)) {
+      add(row("Emits " + event, listeners.length ? el("div", "links", ...listeners.map(n => peer(n))) : "No subscribers"));
+    }
+    if (keys(s.emits).length) add(json("Event schemas", s.emits));
+    add(json("Result schema", s.result_schema));
+  }
+  if (phase === "suspended") add(note("A lender continues ticking and monitoring inputs. It must stop using lent outputs. The last return resumes Running if the lender is still suspended."));
+  if (phase === "finalizing") {
+    add(note("Drain children, close the handler, then run any cleanup and check postconditions. Claims remain held even on cancellation."),
+      row("Exit budget", seconds(s.cleanup_timeout_s)));
+    if (s.postconditions.length) add(row("Postconditions", reasons(s.postconditions)),
+      note(s.recovery ? "A failed check enters Recovering." : "A failed check requires assistance."));
+  }
+  if (phase === "recovering") add(note("Try recovery once and recheck postconditions. A restored state still yields a failed run. Unresolved failures require assistance."),
+    row("Recovery budget", seconds(s.recovery_timeout_s)), row("Recheck", reasons(s.postconditions)));
+  if (phase === "terminated") {
+    add(note("Release claims or return the child grant before recording the receipt. An exit failure can supersede an earlier outcome."),
+      row("Success", "Valid result and clean exit"), row("Failed", "See failure phase, reason and cause"),
+      row("Cancelled", s.ready_timeout_s ? "Profile shutdown" : child ? "Stopped by parent or sibling" : "A stop with a clean exit"));
+    if (s.ready_timeout_s) add(note("Termination of a launch worker faults the controller."));
+  }
+  add(heading("Implementation"), row("Behavior", code(s.name + " · v" + s.version)), row("Body", s.handler || "Composition"));
+  if (s.hooks.length) add(row("Custom hooks", s.hooks.map(h => h + "()").join(", ")));
+  for (const [key, value] of Object.entries(s.configuration)) add(row(key, code(JSON.stringify(value))));
+  if (s.source) add(fold("View handler source", el("div", "", code(s.source.location), el("pre", "", s.source.code))));
+  if (s.predicates.length) add(fold("View predicates", el("div", "", ...s.predicates.map(p =>
+    el("div", "", code(p.reason), smallLabel(p.location), el("pre", "", p.code))))));
+  if (s.dependencies.length) add(heading("Dependencies"));
+  for (const d of s.dependencies) {
+    const target = ["ready", "declared"].includes(d.kind) ? peer(d.name) : code(d.name);
+    add(row(d.kind, el("div", "", target, el("small", "", joined([d.access, d.input, d.output].filter(Boolean))))));
+  }
+  if (s.callers.length) add(heading("Called by"));
+  for (const [name, field] of s.callers) add(row(field, peer(name, stepPhase[field])));
+  if (!child) {
+    for (const key of ["lends_to", "borrows_from", "interrupts", "interruptible_by"]) {
+      for (const name of s.resources[key]) add(row(key.replaceAll("_", " "), peer(name)));
+    }
+  }
+  const {features, listeners, callers, source, predicates, hooks, ...declaration} = s;
+  add(json("Resolved declaration", declaration));
+}
+
+const groups = {
+  "Start permissions": ["explicit", "scheduled", "launch", "child", "periodic", "event"],
+  "Execution": ["immediate", "finite", "ongoing", "handler", "body", "timeout_s"],
+  "Lifecycle": ["setup", "preconditions", "invariants", "cleanup", "postconditions", "recovery"],
+  "Child steps": ["call", "when", "sequence", "parallel", "race", "fallback", "retry", "loop", "optional", "forward_arguments"],
+  "Inputs and outputs": ["custom arguments", "configuration", "result constraints", "emits", "provides"],
+  "Dependencies": [...new Set(["operations", "streams", "ready", "declared", ...specs.flatMap(s => s.dependencies.map(d => d.kind))])],
+  "Concurrency": ["reject", "reuse", "replace", "queue", "multiple instances"],
+  "Resource policy": ["lends_to", "borrows_from", "wait", "interrupts", "interruptible_by", "priority"],
+};
+
+function review(s) {
+  const notes = [];
+  const mention = label => notes.push(el("p", "", peer(s.name), "  " + label));
+  for (const [event, listeners] of Object.entries(s.listeners)) {
+    if (!listeners.length) mention("emits “" + event + "” with no subscribing behavior.");
+  }
+  for (const [key, opposite] of [["lends_to", "borrows_from"], ["interrupts", "interruptible_by"]]) {
+    for (const [a, b] of [[key, opposite], [opposite, key]]) {
+      for (const name of s.resources[a]) {
+        const other = entries[name];
+        if (!Object.hasOwn(entries, name) || !other.resources[b].includes(s.name))
+          mention(a + " names " + name + " without a matching " + b + " declaration.");
+        else if (a === "lends_to" && (privateChild(s) || !loans(s).includes(name)))
+          mention("cannot lend to " + name + ". Loans require two roots with a shared write.");
+        else if (a === "interrupts" && (other.ready_timeout_s || s.resources.priority <= other.resources.priority))
+          mention("cannot interrupt " + name + " under the launch and priority rules.");
+      }
+    }
+  }
+  return notes;
+}
+
+function usage(filter = "all") {
+  const area = $("usage");
+  const rows = Object.entries(groups).map(([label, features]) => [label,
+    features.map(f => [f, specs.filter(s => label === "Dependencies"
+      ? s.dependencies.some(d => d.kind === f) : s.features.includes(f))])]);
+  const unused = rows.flatMap(([, items]) => items.filter(([, matches]) => !matches.length));
+  const options = el("div", "options");
+  for (const [key, text] of [["all", "All features"], ["unused", "Unused (" + unused.length + ")"]]) {
+    const button = el("button", "", text);
+    button.setAttribute("aria-pressed", key === filter);
+    button.onclick = () => usage(key);
+    options.append(button);
+  }
+  area.replaceChildren(el("h1", "", "Contract usage"),
+    note("Counts show declarations across " + specs.length + " resolved behaviors, including private children. Defaults count. Handler code and test fixtures are excluded."),
+    options);
+  const notes = specs.flatMap(review);
+  if (notes.length && filter === "all") area.append(el("div", "review", heading("Worth reviewing"), ...notes));
+  for (const [label, items] of rows) {
+    const section = el("section", "", el("h2", "", label));
+    for (const [key, matches] of items) {
+      if (filter === "unused" && matches.length) continue;
+      section.append(el("div", "feature" + (matches.length ? "" : " unused"), code(key),
+        el("strong", "", String(matches.length)), el("div", "links",
+          ...matches.length ? matches.map(s => peer(s.name)) : ["Unused in this profile"])));
+    }
+    if (section.children.length > 1) area.append(section);
+  }
+}
+
+function currentPath() {
+  const fallback = [initial.name, startPhase(initial)];
+  let path;
+  try {
+    path = location.hash.split("/").slice(1).map(decodeURIComponent);
+  } catch {
+    return fallback;
+  }
+  if (!path.length || path.length % 2) return fallback;
+  for (let i = 0; i < path.length; i += 2) {
+    if (!Object.hasOwn(entries, path[i])) return fallback;
+    const s = entries[path[i]];
+    if (!phases(s, i > 0 || privateChild(s)).some(([name]) => name === path[i + 1])) return fallback;
+    if (i && !s.callers.some(([parent, field]) =>
+      parent === path[i - 2] && stepPhase[field] === path[i - 1])) return fallback;
+  }
+  return path;
+}
+
+function show() {
+  const coverage = location.hash === "#usage";
+  $("usage").hidden = !coverage;
+  $("flow").hidden = coverage;
+  $("usage-tab").classList.toggle("active", coverage);
+  $("flow-tab").classList.toggle("active", !coverage);
+  if (coverage) {
+    usage();
+    return;
+  }
+  const path = currentPath();
+  const s = entries[path.at(-2)];
+  const child = path.length > 2 || privateChild(s);
+  const stages = phases(s, child);
+  $("flow-tab").href = href(path);
+  for (const item of $("library").querySelectorAll(".item")) {
+    item.classList.toggle("active", item.dataset.name === s.name);
+    if (item.dataset.name === s.name) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+  const context = href(path.slice(0, -1));
+  if ($("diagram").dataset.context !== context) {
+    diagram(s, path, child, stages);
+    $("diagram").dataset.context = context;
+    $("diagram").scrollTop = 0;
+    $("technical").open = false;
+    $("library").querySelector(".active")?.scrollIntoView({block:"nearest", inline:"nearest"});
+  }
+  for (const item of $("phases").children) {
+    if (item.hash === href(path)) item.setAttribute("aria-current", "step");
+    else item.removeAttribute("aria-current");
+  }
+  inspectPhase(s, path, child, stages);
+}
+
+function setMotion(paused) {
+  $("preview").classList.toggle("paused", paused);
+  $("motion").replaceChildren(icon(paused ? "play" : "pause"), paused ? "Play animation" : "Pause animation");
+}
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+setMotion(reducedMotion.matches);
+reducedMotion.onchange = event => setMotion(event.matches);
+$("motion").onclick = () => setMotion(!$("preview").classList.contains("paused"));
+$("technical").ontoggle = () => {
+  if ($("technical").open) $("technical").scrollIntoView({block:"start"});
+};
+$("profile").textContent = [robot, config].filter(Boolean).join(" / ");
+$("count").textContent = specs.length;
+$("filter").oninput = () => { library(); show(); };
+window.addEventListener("hashchange", show);
+library();
+show();

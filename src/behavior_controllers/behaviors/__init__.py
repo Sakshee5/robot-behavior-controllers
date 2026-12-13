@@ -1,4 +1,4 @@
-from . import acknowledge, capture_frame, dance, detect_objects, follow_object
+from . import acknowledge, capture_frame, dance, detect_objects, follow_object, neutral
 
 CATALOG = {
     spec.name: spec
@@ -8,5 +8,6 @@ CATALOG = {
         *dance.SPECS,
         detect_objects.SPEC,
         follow_object.SPEC,
+        neutral.SPEC,
     )
 }

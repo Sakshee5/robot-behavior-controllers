@@ -33,11 +33,28 @@ The launcher automatically loads the sole installed adapter. If several are inst
 | robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all seven built-in behaviors. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
+The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all eight [declared behaviors](src/behavior_controllers/behaviors/__init__.py). Select **Neutral** to return the lamp to its resting pose when motion is free. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
 
 Open [Behavior studio](http://127.0.0.1:8765/). Use the sidebar button to show or hide behaviors. Press **/** to search. Actions with a play icon run immediately. A name ending in **…** opens a form with suggested arguments. A separate **…** button changes optional arguments for a single run.
 
 Drag the simulator to orbit, scroll to zoom and double-click to reset the view. Expand the simulator or camera for a closer look. Open a **Behavior trace** entry to inspect its trigger, resource claims and elapsed time at each event. Captured frames can be reopened from recent runs. Each dance moves the lamp to neutral if needed, then starts the choreography, lights and music together. Use **Stop** on the active run to cancel all three. Stop each process with Ctrl+C in its own terminal.
+
+## Explore a behavior
+
+Open **Explorer** in Behavior Studio or visit [the lifecycle explorer](http://127.0.0.1:8765/explorer) while the controller runs. The page shows a read-only snapshot of the resolved profile. Reload after restarting the controller. Use **Behavior trace** in Studio to see what actually happened in a run.
+
+To inspect the laptop profile offline, use the controller environment with the lamp SDK installed and the model file in place. This command resolves the local manifests without opening device sessions or starting either service.
+
+```powershell
+uv run --inexact python scripts/render_behavior_diagram.py
+```
+
+Open `build/behavior-explorer.html`. The export includes available Python handler and predicate source. Review it before sharing. The Studio version omits Python source. For another adapter, run the script with `<robot>/<config> --discover` against its running service. Both paths support `--model PATH` and `--output PATH`.
+
+- Follow the arrows in **Flow preview** to see the main steps. The animation illustrates their order. It runs independently of the robot and you can pause it.
+- In **Dance gangnam**, select **Neutral** under **Get ready** to follow the child behavior. Use the breadcrumb to return. Open **Technical details** to inspect individual lifecycle phases, checks and implementation details.
+- Links below the flow show related behaviors. **Follow object** needs **Detect objects** to be ready and can lend motion control to **Acknowledge**. These behaviors run separately.
+- **Contract usage** counts each feature once per resolved behavior, including private children and defaults. **Unused** filters the checklist to zero counts. A child trigger grants permission, while **Called by** shows actual declarations. A handler's Python checks and `close()` hook do not count as declared postconditions or cleanup steps. Review notes flag unmatched peer permissions and events without subscribers. They do not fail profile validation.
 
 ## Profiles
 
@@ -51,12 +68,7 @@ Profiles load at startup. After editing YAML, restart the affected service and r
 - `uv run behaviors ready lamp_noodle/laptop` opens required providers, waits for workers and shuts down.
 - `uv run behaviors serve lamp_noodle/laptop` also accepts HTTP commands. If a required worker fails, the runtime rejects new work until restarted.
 
-To call a published capability through the controller, add its name to the matching behavior list and restart the controller. For example, after adding `- set_light` to the laptop profile, use PowerShell.
-
-```powershell
-$body = '{"name":"set_light","arguments":{"brightness":0.5}}'
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_behavior -ContentType application/json -Body $body
-```
+Every profile entry and child call must refer to a registered behavior. To expose an SDK operation, [declare a behavior](docs/adding-a-behavior.md) and enable it in the profile. Include `neutral` in any profile that enables a dance.
 
 ## API
 
@@ -87,7 +99,7 @@ Tracked requests return HTTP 200. Inspect status and terminal reason. A new targ
 
 ## Where to extend it
 
-- [Add a behavior](docs/adding-a-behavior.md) or enable an existing SDK operation by name.
+- [Add a behavior](docs/adding-a-behavior.md) and register it in the catalog.
 - [Register an adapter](docs/adapter-v1.md#registering-an-adapter) that implements the [provider protocols](src/behavior_controllers/adapters/protocols.py).
 - [Read the contract](docs/behavior-contract.md) before changing arbitration or execution. Successful cancellation returns `CANCELLED`. A run in `FINALIZING` can still own resources.
 

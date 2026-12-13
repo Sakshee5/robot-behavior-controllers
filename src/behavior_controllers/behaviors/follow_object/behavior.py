@@ -66,13 +66,10 @@ class Follow(BehaviorHandler):
         if self.lent:
             return
         if track.seen != scene.timestamp or now - track.seen > self.configuration["fresh_s"]:
-            if self.operation is not None:
-                self.close()
-                self.ctx.emit("hold")
+            self.close()
             return
         point = scene.target(track)
         if self.operation is None:
-            self.ctx.emit("resume")
             self.steer(point)
         else:
             self.ctx.finished(self.operation)
@@ -101,7 +98,6 @@ SPEC = Behavior(
             "object": {"type": "string", "enum": sorted(TRACKABLE), "title": "Target object", "examples": ["bottle"]},
         },
     },
-    emits={"hold": {"type": "object"}, "resume": {"type": "object"}},
     configuration={"fresh_s": 0.5, "lost_s": TRACK_RETENTION_S, "deadband": 0.015},
     resources=ResourcePolicy(lends_to=("acknowledge",)),
     concurrency_policy="reuse",

@@ -38,6 +38,7 @@ header { height:60px; flex:none; padding:0 22px 0 12px; background:var(--panel);
 #toggle { margin-right:3px }
 #toggle svg { width:20px; height:20px }
 .logo { width:29px; height:29px; color:var(--gold) }
+.explorer { color:var(--gold); font-size:13px; text-decoration:none; border-radius:6px }
 .device { margin-left:auto; margin-right:8px; gap:8px; color:#c5cdd7 }
 .device svg { width:16px }
 #health { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; background:#ffcc7212; color:var(--gold); padding:5px 11px; border-radius:20px }
@@ -186,6 +187,7 @@ a { color:var(--gold) }
   header { padding:0 12px; gap:7px; height:53px }
   h1 { font-size:16px }
   .device { display:none }
+  .explorer { padding:5px }
   #health { margin-left:auto }
   #workspace:not([data-focus]) { grid-template-columns:100%; grid-template-rows:clamp(275px,42dvh,430px) max-content max-content; overflow:auto; align-content:start }
   #workspace:not([data-focus]) .shared { min-height:calc(clamp(275px,42dvh,430px) + 76px + 36dvh) }
@@ -195,4 +197,8 @@ a { color:var(--gold) }
   #workspace:not([data-focus]) #trace { grid-area:3/1; border-left:0; min-height:240px }
   #workspace.controls-only #trace { height:auto }
   #feed { overflow:visible }
+}
+@media (max-width:410px) {
+  header .logo { display:none }
+  header h1 { font-size:14px }
 }

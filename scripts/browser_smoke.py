@@ -56,6 +56,39 @@ def check_aim(viewer, x, y):
             assert abs(center - frame[axis] - fraction * frame[size]) < 1, (selector, box, frame)
 
 
+def check_explorer(page, plan):
+    with page.expect_popup() as popup:
+        page.get_by_role("link", name="Explorer").click()
+    explorer = popup.value
+    expect(explorer.locator("#library .item")).to_have_count(len(plan.entries))
+    explorer.locator('[data-name="acknowledge"]').click()
+    expect(explorer.locator(".card strong")).to_have_text(["Start", "Nod the shade", "Finish"])
+    expect(explorer.locator("#inspector")).to_be_hidden()
+    explorer.get_by_role("button", name="Pause animation").click()
+    expect(explorer.locator(".arrow i").first).to_have_css("animation-play-state", "paused")
+    explorer.locator(".connection").click()
+    expect(explorer.locator("#intro h1")).to_have_text("Follow object")
+    expect(explorer.locator(".related")).to_contain_text("Detect objects")
+    explorer.get_by_role("button", name="Play animation").click()
+    explorer.locator('[data-name="dance_gangnam"]').click()
+    explorer.locator("#preview .child").click()
+    expect(explorer.locator(".trail")).to_contain_text("Dance gangnam / Neutral")
+    expect(explorer.locator(".related")).to_contain_text("Dance stayin alive")
+    explorer.locator(".trail a").click()
+    explorer.locator("#technical > summary").click()
+    expect(explorer.locator(".stage[aria-current]")).to_have_text("Preparing")
+    expect(explorer.locator("#inspector")).to_contain_text("not_neutral")
+    explorer.locator('[data-name="follow_object"]').click()
+    expect(explorer.locator("#inspector")).to_be_hidden()
+    expect(explorer.locator(".related")).to_contain_text("Acknowledge")
+    expect(explorer.locator("#inspector")).not_to_contain_text("Event schemas")
+    explorer.locator("#usage-tab").click()
+    explorer.get_by_role("button", name="Unused").click()
+    expect(explorer.locator("#usage")).to_contain_text("postconditions")
+    expect(explorer.locator(".feature:not(.unused)")).to_have_count(0)
+    explorer.close()
+
+
 def main():
     height = 48
 
@@ -109,6 +142,7 @@ def main():
                     with page.expect_response(url + "state", timeout=15000):
                         page.goto(f"http://127.0.0.1:{http.server_port}/")
                     expect(page.locator("#health")).to_contain_text("Ready")
+                    check_explorer(page, plan)
                     check_viewer(page.frame_locator("iframe"), embedded=True)
                     page.get_by_role("button", name="Toggle behaviors").click()
                     expect(page.locator("#sidebar")).to_be_hidden()
@@ -139,6 +173,8 @@ def main():
                     check_aim(sim, .35, .45)
                     page.get_by_role("button", name="Stop", exact=True).click()
                     expect(page.locator("#recent")).to_contain_text("Cancelled")
+                    page.locator('#actions [data-name="neutral"] .launch').click()
+                    expect(sim.locator("#motion")).to_have_text("Neutral")
                     assert not errors, errors
                     browser.close()
         print("Read-only simulator, camera preview, service and controller passed")

@@ -7,7 +7,18 @@ from unittest.mock import Mock, patch
 
 from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.adapters.discovery import connector
+from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.runtime.controller import Runtime
+from behavior_controllers.runtime.sdk_capability_handler import SDKCapabilityHandler
+from behavior_controllers.schema.behavior import Behavior
+from behavior_controllers.schema.composition import Call
+from behavior_controllers.schema.dependencies import DependencyCheck
+
+
+PARK = Behavior(
+    "park", "finite", SDKCapabilityHandler,
+    dependencies=(DependencyCheck("operations", "park", "parked.v1", "empty.v1", "write"),),
+)
 
 
 def adapter(name):
@@ -33,12 +44,12 @@ def provider():
 
 @patch("behavior_controllers.adapters.discovery.entry_points")
 class DeploymentTests(unittest.TestCase):
-    def test_unrelated_robot_can_run_a_published_operation(self, discover):
+    def test_unrelated_robot_can_run_a_declared_behavior(self, discover):
         device = provider()
         ep = adapter("cart_driver")
         discover.return_value = [ep]
         ep.load.return_value.return_value = [device]
-        with TemporaryDirectory() as folder:
+        with TemporaryDirectory() as folder, patch.dict(CATALOG, {"park": PARK}):
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
             path.write_text("- park", encoding="utf8")
@@ -73,17 +84,32 @@ class DeploymentTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
-    def test_direct_operations_preserve_read_claims(self):
+    def test_published_operation_cannot_be_enabled_or_called_without_a_declaration(self):
+        device = provider()
+        with self.assertRaisesRegex(ValueError, "park: unknown behavior"):
+            plan_for("cart", ["park"], [device])
+        parent = Behavior("finish", "finite", body=Call("park"))
+        with patch.dict(CATALOG, {"finish": parent}), self.assertRaisesRegex(ValueError, "Unavailable child park"):
+            plan_for("cart", ["finish"], [device])
+        device.open.assert_not_called()
+
+    def test_declared_operations_preserve_read_claims(self):
         device = provider()
         operations = device.describe.return_value["operations"]
         operations["locate"] = {"input": "empty.v1", "output": "position.v1",
                                 "parameters": {"type": "object"}, "claims": {"odometry": "read"}}
-        plan, _ = plan_for("cart", ["locate"], [device])
-        self.assertEqual(plan.entries["locate"].claims, {"odometry": "read"})
-        operations["locate"]["claims"].clear()
-        with self.assertRaisesRegex(ValueError, "incompatible schema or access"):
-            plan_for("cart", ["locate"], [device])
+        locate = Behavior(
+            "locate", "finite", SDKCapabilityHandler,
+            dependencies=(DependencyCheck("operations", "locate", "position.v1", "empty.v1", "read"),),
+        )
+        with patch.dict(CATALOG, {"locate": locate}):
+            plan, _ = plan_for("cart", ["locate"], [device])
+            self.assertEqual(plan.entries["locate"].claims, {"odometry": "read"})
+            operations["locate"]["claims"].clear()
+            with self.assertRaisesRegex(ValueError, "incompatible schema or access"):
+                plan_for("cart", ["locate"], [device])
 
+    @patch.dict(CATALOG, {"park": PARK})
     def test_state_stream_is_optional_unique_and_read_only(self):
         device = provider()
         streams = device.describe.return_value["streams"]

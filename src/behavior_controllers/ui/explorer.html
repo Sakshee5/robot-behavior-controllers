@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Behavior explorer</title>
+  <link rel="icon" href="data:,">
+  <style>/* style */</style>
+</head>
+<body>
+  <header>
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M7 5h18l5 11-5 11H7L2 16zM7 16h5l3-6 3 12 3-6h4"/>
+    </svg>
+    <strong>Behavior explorer</strong>
+    <nav aria-label="View">
+      <a href="#flow" id="flow-tab">Flow</a>
+      <a href="#usage" id="usage-tab">Contract usage</a>
+    </nav>
+    <code id="profile"></code>
+  </header>
+  <main id="flow">
+    <aside>
+      <h2>Behaviors <span id="count"></span></h2>
+      <input id="filter" type="search" placeholder="Find a behavior" aria-label="Find a behavior">
+      <nav id="library" aria-label="Behaviors"></nav>
+    </aside>
+    <section id="diagram" aria-label="Behavior flow">
+      <div id="intro"></div>
+      <section class="canvas" aria-label="Flow preview">
+        <div class="toolbar">
+          <h2>Flow preview</h2>
+          <button id="motion" type="button"></button>
+        </div>
+        <div id="preview"></div>
+      </section>
+      <details id="technical">
+        <summary>Technical details</summary>
+        <nav id="phases" aria-label="Lifecycle phases"></nav>
+        <section id="inspector" aria-label="Phase details" aria-live="polite"></section>
+      </details>
+    </section>
+  </main>
+  <main id="usage" hidden></main>
+  <script type="application/json" id="catalog"><!-- catalog --></script>
+  <script>/* script */</script>
+</body>
+</html>

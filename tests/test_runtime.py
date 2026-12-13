@@ -82,17 +82,16 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 visualizations({"robot": {"visualizations": invalid}}, {})
 
-    def test_sdk_operation_presentation(self):
+    def test_behavior_owns_its_presentation(self):
         lamp = robot_adapter("lamp_noodle")
         manifest = lamp.describe()
-        display = {"title": "Nod once", "group": "Motion", "icon": "activity"}
-        manifest["operations"]["nod"]["presentation"] = display
+        manifest["operations"]["neutral"]["presentation"] = {"title": "Adapter title"}
         with patch.object(lamp, "describe", return_value=manifest):
-            plan, _ = plan_for("lamp_noodle", ["nod"], [lamp])
-            self.assertEqual(plan.describe()["behaviors"]["nod"]["presentation"], display)
-            display["title"] = " "
-            with self.assertRaisesRegex(ValueError, "presentation"):
-                plan_for("lamp_noodle", ["nod"], [lamp])
+            plan, _ = plan_for("lamp_noodle", ["neutral"], [lamp])
+            self.assertIs(plan.entries["neutral"].spec, CATALOG["neutral"])
+        invalid = replace(CATALOG["neutral"], presentation={"title": " "})
+        with self.assertRaisesRegex(ValueError, "presentation"):
+            self.plan(["neutral"], catalog={"neutral": invalid})
 
     def test_default_detector_and_model_override(self):
         robot = "lamp_noodle"
@@ -121,20 +120,21 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(entry.claims[check.name], check.access)
 
     def test_shared_camera_and_exclusive_dance_claims(self):
-        plan, factory = local_plan(names=["aim_light_at", "dance_gangnam", "nod"])
-        self.assertEqual(plan.entries["aim_light_at"].claims, {"camera.rgb": "read", "lamp.motion": "write"})
+        plan, factory = local_plan()
+        self.assertEqual(plan.entries["follow_object"].claims, {"camera.rgb": "read", "lamp.motion": "write"})
         robot = plan.providers["robot"].robot
         with Runtime(plan, factory) as rt:
             dance = rt.start("dance_gangnam")
             for resource in ("lamp.motion", "lamp.led", "audio.output"):
                 self.assertEqual(rt.resources.snapshot()[resource], {dance["run_id"]: "write"})
-            self.assertEqual(rt.start("nod")["reason"], "resource_busy")
+            self.assertEqual(rt.start("acknowledge")["reason"], "resource_busy")
             rt.cancel(dance["run_id"])
             robot.speaker.play.return_value.cancel.assert_called_once()
-            self.assertFalse(any(rt.resources.snapshot().values()))
+            for resource in ("lamp.motion", "lamp.led", "audio.output"):
+                self.assertFalse(rt.resources.snapshot()[resource])
 
     def test_already_neutral_skips_reset_and_returns_the_dance_result(self):
-        plan, model = local_plan(names=["dance_uptown_funk"])
+        plan, model = local_plan(names=["dance_uptown_funk", "neutral"])
         robot = plan.providers["robot"].robot
         now = 100.
         robot.body.clock = lambda: now
@@ -155,7 +155,7 @@ class ProfileTests(unittest.TestCase):
             self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_cancelling_neutral_move_never_starts_the_dance(self):
-        plan, model = local_plan(names=["dance_gangnam", "nod"])
+        plan, model = local_plan(names=["dance_gangnam", "neutral", "acknowledge"])
         robot = plan.providers["robot"].robot
         now = 100.
         robot.body.clock = lambda: now
@@ -168,7 +168,7 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(child["name"], "neutral")
             self.assertEqual(child["parent_run_id"], run["run_id"])
             self.assertEqual(robot.state()["motion"], "neutral")
-            self.assertEqual(rt.start("nod")["reason"], "resource_busy")
+            self.assertEqual(rt.start("acknowledge")["reason"], "resource_busy")
             self.assertEqual(rt.cancel(run["run_id"])["status"], "CANCELLED")
             self.assertEqual(rt.get(child_id)["status"], "CANCELLED")
             now += 3
@@ -178,7 +178,7 @@ class ProfileTests(unittest.TestCase):
             self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_dance_requires_verified_neutral_after_motion_completes(self):
-        plan, model = local_plan(names=["dance_stayin_alive"])
+        plan, model = local_plan(names=["dance_stayin_alive", "neutral"])
         robot = plan.providers["robot"].robot
         with Runtime(plan, model) as rt:
             with patch.object(rt.sessions["robot"], "latest", return_value=(0, {"is_neutral": False})):
@@ -262,17 +262,9 @@ class ProfileTests(unittest.TestCase):
                     self.assertEqual(rt.start("acknowledge")["status"], "RUNNING")
                     state = rt.sessions["robot"].latest("lamp.state")[1]
                     self.assertEqual(state["motion"], "nod")
-                names = ["nod", "blink", "dance_gangnam", "set_light"]
-                with patch("behavior_controllers.__main__.profile", return_value=("lamp_noodle", names)):
-                    plan, factory = build(LAPTOP, robot_port=port, adapter="lamp")
-                with Runtime(plan, factory) as rt:
-                    light = rt.start("set_light", {"brightness": .2})
-                    self.assertEqual(light["status"], "SUCCESS")
-                    self.assertEqual(rt.start("blink")["status"], "RUNNING")
-                    self.assertEqual(rt.start("nod")["status"], "RUNNING")
                     self.assertEqual(rt.start("dance_gangnam")["reason"], "resource_busy")
-                    with self.assertRaises(ValueError):
-                        rt.start("spin")
+                    with self.assertRaisesRegex(ValueError, "Unavailable explicit behavior: nod"):
+                        rt.start("nod")
             finally:
                 host.shutdown()
                 worker.join()
@@ -318,27 +310,28 @@ class ProfileTests(unittest.TestCase):
 
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
-            names = list(CATALOG)
-            self.assertCountEqual(names, profile(LAPTOP)[1])
+            _, names = profile(LAPTOP)
+            self.assertCountEqual(names, CATALOG)
             a, _ = local_plan(names=names)
             b, _ = local_plan(names=reversed(names))
             self.assertEqual(a.describe(), b.describe())
             json.dumps(a.describe())
             opened.assert_not_called()
 
-    def test_only_declared_sdk_children_are_included_and_stay_private(self):
-        plan, factory = local_plan(names=["dance_gangnam"])
-        self.assertEqual(set(plan.entries), {"dance_gangnam", "neutral"})
-        spec = plan.describe()["behaviors"]["dance_gangnam"]
-        self.assertEqual(spec["setup"]["steps"][0]["name"], "neutral")
-        self.assertEqual(spec["preconditions"], [{"reason": "not_neutral"}])
-        with Runtime(plan, factory) as rt:
-            with self.assertRaisesRegex(ValueError, "Unavailable explicit"):
-                rt.start("neutral")
-            with self.assertRaisesRegex(ValueError, "Unavailable scheduled"):
-                rt.triggers.schedule("neutral")
-        with Runtime(*local_plan(names=["neutral"])) as rt:
-            self.assertEqual(rt.start("neutral")["status"], "SUCCESS")
+    def test_dance_requires_neutral_in_the_profile(self):
+        with self.assertRaisesRegex(ValueError, "Unavailable child neutral"):
+            local_plan(names=["dance_gangnam"])
+
+    def test_laptop_neutral_can_run_independently_and_on_schedule(self):
+        with Runtime(*local_plan()) as rt:
+            run = rt.start("neutral")
+            self.assertIsNone(run["parent_run_id"])
+            self.assertEqual(run["status"], "SUCCESS")
+            task = rt.triggers.schedule("neutral", interval_s=60)
+            rt.tick()
+            scheduled = rt.get(rt.triggers.describe(task["schedule_id"])["last_run_id"])
+            self.assertEqual(scheduled["trigger"], "scheduled")
+            self.assertEqual(scheduled["status"], "SUCCESS")
 
     def test_acknowledge_alone_never_opens_camera_or_moves_at_startup(self):
         plan, factory = local_plan(names=["acknowledge"])
@@ -493,16 +486,19 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.rt.cancel(run), self.rt.cancel(run))
 
     def test_hold_resume_and_loss(self):
-        run = self.follow()["run_id"]
+        started = self.follow()
+        run = started["run_id"]
+        follower = self.rt.active[run].handler
         self.now += .5
         self.rt.tick()
-        self.assertNotIn("hold", self.rt.get(run)["events"])
+        self.assertIsNotNone(follower.operation)
         self.now += .01
         self.rt.tick()
-        self.assertIn("hold", self.rt.get(run)["events"])
+        self.assertIsNone(follower.operation)
         self.scene([self.bottle])
         self.rt.tick()
-        self.assertIn("resume", self.rt.get(run)["events"])
+        self.assertIsNotNone(follower.operation)
+        self.assertEqual(self.rt.get(run)["events"], started["events"])
         nod = self.rt.start("acknowledge")["run_id"]
         self.now += 1
         self.rt.tick()

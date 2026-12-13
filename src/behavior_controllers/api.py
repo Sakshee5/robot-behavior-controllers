@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from .explorer import render
 from .runtime.validation import validate_payload
 
 UI = Path(__file__).parent / "ui"
@@ -47,6 +48,8 @@ class Handler(BaseHTTPRequestHandler):
         rt = self.server.runtime
         if path == "/":
             return self.send_data((UI / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/explorer":
+            return self.send_data(render(rt.plan).encode(), "text/html; charset=utf-8")
         if path in ("/studio.css", "/studio.js", "/arguments.js", "/views.js"):
             mime = "text/css" if path.endswith(".css") else "text/javascript"
             return self.send_data((UI / path[1:]).read_bytes(), mime + "; charset=utf-8")

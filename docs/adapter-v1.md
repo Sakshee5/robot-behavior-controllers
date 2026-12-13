@@ -83,7 +83,7 @@ Add `"controls": ["reset_view"]` to an embed to show a reset button. The viewer 
 
 ### Behavior labels
 
-An operation or controller behavior may declare `presentation`, for example `{"title": "Nod once", "group": "Motion", "icon": "activity"}`. Each key is optional and takes a nonempty string. By default the dashboard formats the behavior name, groups it under **Actions** and uses a generic icon. The argument schema determines whether a click starts the action or opens a form.
+A controller behavior may declare `presentation`, for example `{"title": "Nod once", "group": "Motion", "icon": "activity"}`. Each key is optional and takes a nonempty string. By default the dashboard formats the behavior name, groups it under **Actions** and uses a generic icon. The behavior's argument schema determines whether a click starts the action or opens a form.
 
 ## Lamp deployment
 
@@ -109,9 +109,9 @@ The laptop profile uses top-level `capabilities: all` to publish commands mapped
 
 Image aiming checks the active frame dimensions and uses stored calibration. Each dance plays the SDK's bundled WAV and the matching body score. Its handle tracks completion and cancellation across all three outputs.
 
-An operation with a public `parameters` schema and resource claims can be listed by name in a controller profile, for example `nod` or `set_light`. A direct behavior acquires the adapter's read and write claims, forwards its arguments and polls the resulting handle. An explicit controller spec takes precedence over the direct wrapper.
+Controller profiles select [registered behaviors](../src/behavior_controllers/behaviors/__init__.py). To expose one operation as a behavior, follow the [neutral declaration](../src/behavior_controllers/behaviors/neutral/behavior.py). The controller checks its dependency against the manifest and acquires the operation's resource claims. The shared handler forwards the behavior's validated arguments and polls the resulting handle.
 
-The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls `neutral` as a private child when needed. A precondition checks `lamp.state` before playback. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
+The laptop profile exposes `neutral` as a standalone behavior. The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls the same behavior as a child when needed. A precondition checks `lamp.state` before playback. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
 
 A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 

@@ -10,7 +10,6 @@ from .behaviors import CATALOG
 from .behaviors.detect_objects.model import Yolo26
 from .runtime.controller import Runtime
 from .runtime.dependency_resolver import profile, resolve
-from .runtime.sdk_capability_handler import with_capabilities
 
 DEFAULT_MODEL = Path("assets/models/yolo26s.onnx")
 
@@ -30,8 +29,7 @@ def plan_for(robot, names, providers, model=None):
         model = DEFAULT_MODEL
         if not model.is_file():
             raise ValueError(f"Detection needs {model.as_posix()} or --model PATH. See README.md for setup.")
-    catalog = with_capabilities(CATALOG, providers, names)
-    plan = resolve(robot, names, catalog, providers, {"model": lambda check: Path(model).is_file()})
+    plan = resolve(robot, names, CATALOG, providers, {"model": lambda check: Path(model).is_file()})
     return plan, lambda: Yolo26(model)
 
 
