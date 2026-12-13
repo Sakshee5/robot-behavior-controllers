@@ -2,6 +2,8 @@
 
 Run `uv run noodle` in [robot_lamp_sdk](https://github.com/Sakshee5/robot-lamp-sdk) for the 3D lamp, live webcam preview and interactive Python prompt. The controller is optional.
 
+See [How the controller communicates with robots](docs/communication.md) for the path from Python to the lamp, how ROS 2 or Zenoh adapters could fit, and what changes as you add robots.
+
 ## Run coordinated behaviors
 
 The controller installs independently of any robot SDK. For the lamp deployment, keep the two checkouts beside each other. Install the viewer once with `npm.cmd --prefix sim ci --ignore-scripts` in the SDK. In the controller checkout, install the lamp adapter into the project environment.

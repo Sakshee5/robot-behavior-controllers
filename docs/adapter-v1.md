@@ -1,5 +1,7 @@
 # Robot adapter v1
 
+For a walkthrough of a command, a camera read and alternative transports, see [How the controller communicates with robots](communication.md).
+
 An adapter tells the controller which streams it can read and which operations it can start. Version 1 defines the Python methods and JSON description for that exchange. The adapter owns the public names, schemas, resource claims and translation to native calls. A third-party SDK can keep its existing API and packaging.
 
 See [Python protocols](../src/behavior_controllers/runtime/provider.py), [validation and resolution](../src/behavior_controllers/runtime/resolve.py) and [compatibility tests](../tests/test_runtime.py).
