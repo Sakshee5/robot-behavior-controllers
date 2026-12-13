@@ -11,7 +11,7 @@ Keep the two checkouts beside each other. Install the viewer once with `npm.cmd 
 | robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and opens the read-only simulator. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all four built-in behaviors. Its detector uses the YOLO26n ONNX export at `assets/models/yolo26n.onnx` or the path supplied with `--model PATH`. The model is local and ignored by Git. Only the controller needs this file.
+The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all four built-in behaviors. Its detector uses the YOLO26n ONNX export at `assets/models/yolo26n.onnx` or the path supplied with `--model PATH`. The model is local and ignored by Git. Only the controller needs this file.
 
 Open [Behavior controls](http://127.0.0.1:8765/) to follow a visible object, capture a frame or run **Acknowledge**. Stop each process with Ctrl+C in its own terminal.
 
