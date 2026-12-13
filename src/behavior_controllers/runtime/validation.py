@@ -91,8 +91,6 @@ def validate_spec(spec, catalog):
         raise ValueError("Invalid behavior presentation")
     if not spec.name or spec.execution not in {"immediate", "finite", "ongoing"}:
         raise ValueError("Invalid name or execution type")
-    if type(spec.version) is not int or spec.version < 1:
-        raise ValueError("Invalid version")
     if (spec.handler is None) == (spec.composition is None):
         raise ValueError("Specify exactly one handler or composition")
     if spec.execution == "immediate" and spec.composition is not None:
@@ -103,8 +101,6 @@ def validate_spec(spec, catalog):
         raise ValueError("Invalid concurrency policy")
     if type(spec.max_instances) is not int or spec.max_instances < 1:
         raise ValueError("Invalid instance count")
-    if type(spec.resources.priority) is not int:
-        raise ValueError("Invalid priority")
     for value in (spec.acquisition_timeout_s, spec.cleanup_timeout_s, spec.recovery_timeout_s):
         duration(value)
     if spec.timeout_s is not None:
@@ -125,12 +121,22 @@ def validate_spec(spec, catalog):
     if spec.launch:
         if spec.triggers != (LAUNCH,) or spec.execution != "ongoing" or spec.max_instances != 1:
             raise ValueError("Launch services must be singleton ongoing workers")
-        if spec.concurrency_policy != "reject" or spec.resources.interruptible_by:
+        if spec.concurrency_policy != "reject":
             raise ValueError("Launch services cannot accept duplicates or be interrupted")
         duration(spec.ready_timeout_s)
         validate_payload(spec.arguments, {}, defaults=True)
     elif spec.ready_timeout_s is not None or spec.provides:
         raise ValueError("Live producers and readiness require launch")
+    if spec.delegates and (not spec.launch or len(set(spec.delegates)) != len(spec.delegates)
+                           or not all(isinstance(n, str) and n for n in spec.delegates)):
+        raise ValueError("Expected distinct delegated behavior names on a launch service")
+    if spec.listens and (not spec.handler or spec.execution != "ongoing"):
+        raise ValueError("Active listeners require an ongoing handler")
+    for index, listener in enumerate(spec.listens):
+        if listener.kind != "event" or not listener.event or listener in spec.listens[:index]:
+            raise ValueError("Invalid or duplicate listener")
+        if listener.source and (listener.source not in catalog or listener.event not in catalog[listener.source].emits):
+            raise ValueError(f"Invalid event listener {listener.event}")
     for index, trigger in enumerate(spec.triggers):
         if trigger in spec.triggers[:index]:
             raise ValueError("Duplicate trigger")

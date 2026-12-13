@@ -1,3 +1,3 @@
-from .behavior import SPEC, Acknowledge
+from .behavior import SPEC
 
-__all__ = ["SPEC", "Acknowledge"]
+__all__ = ["SPEC"]

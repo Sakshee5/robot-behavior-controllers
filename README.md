@@ -35,11 +35,23 @@ The launcher automatically loads the sole installed adapter. If several are inst
 | robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all eight [declared behaviors](src/behavior_controllers/behaviors/__init__.py). Select **Neutral** to return the lamp to its resting pose when motion is free. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
+The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables 25 [behaviors](src/behavior_controllers/behaviors/__init__.py) by default. **Neutral** can interrupt a gesture, dance or follow to return to rest. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
 
 Open [Behavior studio](http://127.0.0.1:8765/). Use the sidebar button to show or hide behaviors. Press **/** to search. Actions with a play icon run immediately. A name ending in **…** opens a form with suggested arguments. A separate **…** button changes optional arguments for a single run.
 
 Drag the simulator to orbit, scroll to zoom and double-click to reset the view. Expand the simulator or camera for a closer look. Open a **Behavior trace** entry to inspect its trigger, resource claims and elapsed time at each event. Captured frames can be reopened from recent runs. Each dance moves the lamp to neutral if needed, then starts the choreography, lights and music together. Use **Stop** on the active run to cancel all three. Stop each process with Ctrl+C in its own terminal.
+
+## Automatic behaviors and voice
+
+Object detection, face detection and the idle scheduler start with the laptop profile. A sustained frontal face can trigger one greeting. After a minute of free motion, the lamp can move briefly on its own. See [Noodle behavior routes](docs/noodle-behavior-migration.md) for the interaction rules.
+
+Voice is an optional fourth launch service. Install the extra with `uv sync --inexact --extra voice` and set `OPENAI_API_KEY` in the controller environment. Keep the SDK command unchanged. To enable live voice, use the following controller command.
+
+```powershell
+uv run --inexact --extra voice behaviors serve lamp_noodle/laptop --enable voice
+```
+
+Enabling voice sends microphone audio to OpenAI after the live connection opens, including while a dance owns the speaker. It also sends encounter notices, tool definitions and action results. Camera frames stay local. Stop the controller to end the conversation. The transport uses the original Noodle live session protocol and requires access to its configured models. Add `--enable voice` to the offline Explorer command to inspect the configuration without connecting.
 
 ## Explore a behavior
 
@@ -56,11 +68,11 @@ Open `build/behavior-explorer.html`. The export includes available Python predic
 - Follow the arrows in **Flow preview** to see the main steps. The animation illustrates their order. It runs independently of the robot and you can pause it.
 - In **Dance gangnam**, select **Neutral** under **Get ready** to follow the child behavior. Use the breadcrumb to return. Open **Technical details** to inspect individual lifecycle phases, checks and implementation details.
 - Links below the flow show related behaviors. **Follow object** needs **Detect objects** to be ready and can lend motion control to **Acknowledge**. These behaviors run separately.
-- **Contract usage** opens on **In use** and counts each feature once per resolved behavior, including private children and defaults. **Overrides** hides default features. **Available** shows the full checklist and **Unused** shows only zero counts. The loans row counts participating behaviors, so one lender and one borrower count as two. A child trigger grants permission, while **Called by** shows actual declarations. A handler's Python checks and `close()` hook do not count as declared postconditions or cleanup steps. Review notes flag unmatched interruption permissions and events without subscribers. They do not fail profile validation.
+- **Contract usage** opens on **In use** and counts each feature once per resolved behavior, including private children and defaults. **Overrides** hides default features. **Available** shows the full checklist and **Unused** shows only zero counts. The loans row counts participating behaviors, so one lender and one borrower count as two. A child trigger grants permission, while **Called by** shows actual declarations. A handler's Python checks and `close()` hook do not count as declared postconditions or cleanup steps. Review notes flag events without subscribers. The resolver rejects invalid interruption rules.
 
 ## Profiles
 
-Use the same `<robot>/<config>` in both commands. The lamp adapter reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for enabled behaviors and optional [loan rules](docs/behavior-contract.md#resource-ownership-and-concurrency). A different robot or filename fails discovery. Explicit YAML paths work too.
+Use the same `<robot>/<config>` in both commands. The lamp adapter reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for enabled behaviors and optional [loan and interruption rules](docs/behavior-contract.md#resource-ownership-and-concurrency). A different robot or filename fails discovery. Explicit YAML paths work too.
 
 Behavior Studio displays the active profile, its behaviors, resource ownership and run traces. The adapter can [publish optional views](docs/adapter-v1.md#dashboard-discovery) such as a static diagram, interactive CAD model or camera preview. With no views the trace fills the workspace.
 
@@ -88,7 +100,7 @@ The actions and state responses share a `catalog_id` for each controller instanc
 | GET /api/v1/schedules | List active timers and their last run IDs |
 | POST /api/v1/actions/cancel_schedule | Stop future starts by schedule_id |
 
-The laptop profile allows direct starts for all seven Studio actions. Only `neutral` also allows child calls, which the dances use during setup. The controller starts `detect_objects` at launch. No laptop behavior accepts schedules. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) to enable scheduling for a behavior.
+The laptop profile exposes 21 Studio actions. Only `neutral` also allows child calls, which the dances use during setup. Timers can start `blink` and `pulse`. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) to enable scheduling for a behavior.
 
 ```powershell
 $body = '{"name":"follow_object","arguments":{"object":"bottle"}}'

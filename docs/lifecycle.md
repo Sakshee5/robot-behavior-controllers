@@ -24,10 +24,10 @@ Think of each trigger as a different way to press Play.
 | `explicit` | You, through Studio or an API client. This is the default. | Press **Dance gangnam**. |
 | `child` | A parent behavior that calls this one and waits for it. | The dance calls **Neutral**. |
 | `launch` | The controller when the profile starts. | **Detect objects** starts once and stays available to other behaviors. |
-| `scheduled` | A timer, once or repeatedly. | A possible extension could capture a frame every minute. |
-| `event` | A named event starts an independent run with the event data as its arguments. | A possible extension could nod when a detector announces a new object. |
+| `scheduled` | A timer, once or repeatedly. | A timer can start **Blink** or **Pulse**. |
+| `event` | A named event starts an independent run with the event data as its arguments. | A face alert can start **Greet person**. |
 
-The laptop profile uses the first three. **Neutral** accepts both `explicit` and `child`, so you can run it yourself or let a dance call it. A `launch` service has one instance and accepts no other triggers. Other behaviors can run alongside it.
+The laptop profile uses all five. **Neutral** accepts both `explicit` and `child`, so you can run it yourself or let a dance call it. A `launch` service has one instance and accepts no other triggers. Other behaviors can run alongside it.
 
 ## Execution type
 
@@ -131,9 +131,9 @@ Follow a bottle to see how data moves between behaviors.
 
 **Same behavior twice?** The default is one instance. At capacity, `reject` refuses a duplicate, `reuse` shares an equivalent run, `replace` cancels the old run and `queue` waits in order. Raising `max_instances` allows multiple instances if their resources permit it. Ask to follow the same bottle twice and `reuse` gives you the same run ID.
 
-**Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits one loan from Follow to Acknowledge. Explorer counts both participants under `loans`. The lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
+**Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits a loan from Follow to Acknowledge. Explorer counts both participants under `loans`. The lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
 
-Other options include waiting for the resource (`wait`) or interrupting the owner. Interruption cancels the owner and requires matching `interrupts` and `interruptible_by` permissions plus higher `priority`. Without an applicable policy a busy resource can block the request with `resource_busy`.
+Other options include waiting for the resource (`wait`) or interrupting the owner. Interruption cancels the owner and requires a directional `interrupts` rule in the controller profile. Automatic starts need the rule to include `automatic: true`. Without an applicable policy a busy resource can block the request with `resource_busy`.
 
 ## Read a run in Studio
 

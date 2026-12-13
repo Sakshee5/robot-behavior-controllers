@@ -1,7 +1,8 @@
 """Compile a controller profile against adapter manifests without opening devices."""
 
 import re
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from jsonschema.exceptions import SchemaError
 from ..adapters.discovery import inventory, visualizations
 from ..adapters.protocols import Provider
 from ..schema.behavior import Behavior
-from ..schema.resources import Loan
+from ..schema.resources import Interrupt, Loan
 from ..schema.triggers import CHILD
 from .validation import describe, validate_spec
 
@@ -21,9 +22,10 @@ class Profile:
     robot: str
     names: tuple[str, ...]
     loans: tuple[Loan, ...] = ()
+    interrupts: tuple[Interrupt, ...] = ()
 
 
-def profile(path):
+def profile(path, *, enable=()):
     path = Path(path)
     if len(path.parts) == 2 and path.suffix in ("", ".yaml") and not path.is_file():
         path = Path("profiles") / path.with_suffix(".yaml")
@@ -33,21 +35,45 @@ def profile(path):
     data = yaml.safe_load(path.read_text(encoding="utf8"))
     if isinstance(data, list):
         data = {"behaviors": data}
-    if not isinstance(data, dict) or set(data) - {"behaviors", "loans"}:
-        raise ValueError("Expected behaviors and optional loans")
-    names = data.get("behaviors")
-    if not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names):
-        raise ValueError("Expected a nonempty list of behavior names")
+    if not isinstance(data, dict):
+        raise ValueError("Expected a behavior profile")
+    options = data.pop("options", {})
+    if not isinstance(options, dict) or set(enable) - options.keys():
+        raise ValueError("Unknown profile option")
+    names, loans, interrupts = [], [], []
+    for group in [data, *(options[key] for key in enable)]:
+        if not isinstance(group, dict) or set(group) - {"behaviors", "loans", "interrupts"}:
+            raise ValueError("Expected behaviors, loans and interrupts")
+        names.extend(_names(group.get("behaviors")))
+        for rule in _rules(group, "loans", {"lender", "borrower"}):
+            for borrower in _names(rule["borrower"], single=True):
+                loans.append(Loan(rule["lender"], borrower))
+        for rule in _rules(group, "interrupts", {"requester", "owner"}, {"automatic"}):
+            for requester in _names(rule["requester"], single=True):
+                for owner in _names(rule["owner"], single=True):
+                    interrupts.append(Interrupt(requester, owner, rule.get("automatic", False)))
     if len(names) != len(set(names)):
         raise ValueError("Duplicate behavior")
-    loans = data.get("loans", [])
-    if not isinstance(loans, list) or any(
-        not isinstance(rule, dict) or set(rule) != {"lender", "borrower"}
-        or not all(isinstance(v, str) and v for v in rule.values())
-        for rule in loans
-    ):
-        raise ValueError("Expected a list of loans with lender and borrower names")
-    return Profile(robot, tuple(sorted(names)), tuple(Loan(**rule) for rule in loans))
+    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts))
+
+
+def _rules(group, field, required, optional=frozenset()):
+    rules = group.get(field, [])
+    if not isinstance(rules, list):
+        raise ValueError(f"Invalid {field} list")
+    for rule in rules:
+        if (not isinstance(rule, dict) or not required <= rule.keys() <= required | optional
+                or "lender" in rule and not isinstance(rule["lender"], str)):
+            raise ValueError(f"Invalid {field} rule")
+        yield rule
+
+
+def _names(values, *, single=False):
+    if single and isinstance(values, str):
+        values = [values]
+    if not isinstance(values, list) or not values or not all(isinstance(n, str) and n for n in values):
+        raise ValueError("Expected a nonempty list of behavior names")
+    return values
 
 
 @dataclass
@@ -59,10 +85,14 @@ class ResolvedBehavior:
     children: set = field(default_factory=set)
     lends_to: set[str] = field(default_factory=set)
     borrows_from: set[str] = field(default_factory=set)
+    interrupts: dict[str, bool] = field(default_factory=dict)
+    interruptible_by: set[str] = field(default_factory=set)
 
     def describe(self):
         data = describe(self.spec)
         data["resources"].update(lends_to=sorted(self.lends_to), borrows_from=sorted(self.borrows_from))
+        data["resources"].update(interrupts=sorted(self.interrupts), interruptible_by=sorted(self.interruptible_by),
+                                 automatic_interrupts=sorted(k for k, auto in self.interrupts.items() if auto))
         return dict(data, claims=self.claims, ports=self.ports)
 
 
@@ -107,7 +137,25 @@ def resolve_loans(entries, loans):
         borrower.borrows_from.add(loan.lender)
 
 
-def resolve(robot, names, catalog, adapters, checks=None, *, loans=()):
+def resolve_interrupts(entries, rules):
+    for rule in rules:
+        requester, owner = entries.get(rule.requester), entries.get(rule.owner)
+        prefix = f"Interrupt {rule.requester} -> {rule.owner}"
+        if (not requester or not owner or requester is owner or owner.spec.launch
+                or any(e.spec.triggers == (CHILD,) for e in (requester, owner))):
+            raise ValueError(f"{prefix}: expected distinct roots and a non-launch owner")
+        if type(rule.automatic) is not bool or rule.owner in requester.interrupts:
+            raise ValueError(f"{prefix}: invalid or duplicate rule")
+        if rule.owner in requester.borrows_from:
+            raise ValueError(f"{prefix}: cannot also borrow from this owner")
+        shared = requester.claims.keys() & owner.claims.keys()
+        if not any("write" in (requester.claims[k], owner.claims[k]) for k in shared):
+            raise ValueError(f"{prefix}: no conflicting claim")
+        requester.interrupts[rule.owner] = rule.automatic
+        owner.interruptible_by.add(rule.requester)
+
+
+def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=()):
     names = set(names)
     manifests, providers, ports = inventory(robot, adapters)
     views = visualizations(manifests, providers)
@@ -122,6 +170,13 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=()):
     entries, errors = {}, []
     # Only follow private children that an enabled behavior actually calls.
     available = {n: spec for n, spec in catalog.items() if n in names or spec.triggers == (CHILD,)}
+    # Same-name SDK wrappers may use the adapter's exact public argument schema.
+    for name, spec in available.items():
+        if spec.arguments is None:
+            port = ports.get(name)
+            if not port or port[1] != "operations" or not isinstance(port[2].get("parameters"), dict):
+                raise ValueError(f"{name}: missing operation parameters")
+            available[name] = replace(spec, arguments=deepcopy(port[2]["parameters"]))
     pending = sorted(names, reverse=True)
     while pending:
         name = pending.pop()
@@ -130,7 +185,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=()):
         if name not in catalog:
             errors.append(f"{name}: unknown behavior")
             continue
-        spec = catalog[name]
+        spec = available[name]
         if spec.name != name:
             errors.append(f"{name}: invalid identity")
         entry = entries[name] = ResolvedBehavior(spec)
@@ -189,4 +244,5 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=()):
                 if entry.claims.get(resource) != "write":
                     entry.claims[resource] = mode
     resolve_loans(entries, loans)
+    resolve_interrupts(entries, interrupts)
     return ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)

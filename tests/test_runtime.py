@@ -62,6 +62,7 @@ def local_plan(robot="lamp_noodle", names=None):
     plan, _ = plan_for(
         robot, deployment.names if deployment else names, [robot_adapter(robot)],
         model=Path(__file__), loans=deployment.loans if deployment else (),
+        interrupts=deployment.interrupts if deployment else (),
     )
     return plan, detector
 
@@ -275,8 +276,9 @@ class ProfileTests(unittest.TestCase):
                     state = rt.sessions["robot"].latest("lamp.state")[1]
                     self.assertEqual(state["motion"], "nod")
                     self.assertEqual(rt.start("dance_gangnam")["reason"], "resource_busy")
-                    with self.assertRaisesRegex(ValueError, "Unavailable explicit behavior: nod"):
-                        rt.start("nod")
+                    self.assertEqual(rt.start("nod")["reason"], "resource_busy")
+                    with self.assertRaisesRegex(ValueError, "Unavailable explicit behavior: idle_shift"):
+                        rt.start("idle_shift")
             finally:
                 host.shutdown()
                 worker.join()
@@ -323,7 +325,7 @@ class ProfileTests(unittest.TestCase):
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
             names = profile(LAPTOP).names
-            self.assertCountEqual(names, CATALOG)
+            self.assertCountEqual(profile(LAPTOP, enable=["voice"]).names, CATALOG)
             a, _ = local_plan(names=names)
             b, _ = local_plan(names=reversed(names))
             self.assertEqual(a.describe(), b.describe())
@@ -336,12 +338,22 @@ class ProfileTests(unittest.TestCase):
 
     def test_laptop_start_permissions(self):
         with Runtime(*local_plan()) as rt:
-            expected = {"neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,)}
+            from behavior_controllers.schema.triggers import on_event
+            expected = {
+                "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
+                "scheduler": (LAUNCH,), "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
+                "greet_person": (EXPLICIT, on_event("face_alert", source="detect_face")),
+                "blink": (EXPLICIT, SCHEDULED), "pulse": (EXPLICIT, SCHEDULED),
+            }
             for name, entry in rt.plan.entries.items():
                 with self.subTest(name=name):
                     self.assertEqual(entry.spec.triggers, expected.get(name, (EXPLICIT,)))
-                    with self.assertRaisesRegex(ValueError, "Unavailable scheduled behavior"):
-                        rt.triggers.schedule(name)
+                    if name in ("blink", "pulse"):
+                        task = rt.triggers.schedule(name)
+                        rt.triggers.cancel(task["schedule_id"])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Unavailable scheduled behavior"):
+                            rt.triggers.schedule(name)
             self.assertFalse(rt.triggers.schedules)
             run = rt.start("neutral")
             self.assertIsNone(run["parent_run_id"])
@@ -415,6 +427,8 @@ class RunTests(unittest.TestCase):
         plan.providers["robot"].robot.camera.clock = lambda: self.now
         self.rt = Runtime(plan, model, clock=lambda: self.now)
         self.enter_runtime()
+        self.faces = self.rt.by_name("detect_face").handler
+        self.faces.close()
         self.detector = self.rt.by_name("detect_objects").handler
         self.detector.stop.set()
         self.detector.thread.join()
@@ -427,6 +441,7 @@ class RunTests(unittest.TestCase):
         self.addCleanup(self.rt.close)
 
     def scene(self, boxes):
+        self.faces.output = replace(self.faces.output, timestamp=self.now)
         self.detector.tracks.update(self.now, 1.5, boxes)
 
     def follow(self):
@@ -483,7 +498,7 @@ class RunTests(unittest.TestCase):
         run = self.follow()["run_id"]
         self.assertEqual(self.follow()["run_id"], run)
         self.assertEqual(self.rt.start("capture_frame")["result"]["mime_type"], "image/png")
-        self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 2)
+        self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 3)
         self.assertNotIn("camera.session", self.rt.resources.snapshot())
         bad = self.rt.start("follow_object", {"object": "book"})
         self.assertEqual(bad["reason"], "target_unavailable")
@@ -494,6 +509,7 @@ class RunTests(unittest.TestCase):
             self.now += .1
             self.scene([self.bottle])
             self.rt.tick()
+        self.assertTrue(self.rt.ready)
         self.assertEqual(self.rt.get(nod)["result"]["cycles"], 3)
         self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {run: "write"})
         self.assertIn("returned", self.rt.get(run)["events"])
@@ -529,7 +545,7 @@ class RunTests(unittest.TestCase):
         for age in (.21, -.01):
             source.clock = lambda age=age: self.now - age
             self.assertEqual(self.rt.start("capture_frame")["reason"], "stale_frame")
-            self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 1)
+            self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 2)
 
     def test_failed_borrower_start_restores_motion(self):
         run = self.follow()["run_id"]

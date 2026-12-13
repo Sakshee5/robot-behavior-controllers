@@ -10,12 +10,14 @@ The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines
 
 | Fields | Contract |
 |---|---|
-| `name`, `description`, `version` | Unique catalog name, human-readable description and positive integer version |
+| `name`, `description` | Unique catalog name and human-readable description |
 | `execution` | The default is `finite`. An `immediate` behavior must return a result on its first poll. Use `finite` for tasks expected to finish and `ongoing` for work that usually runs until stopped. |
 | `handler` or `composition` | Choose one implementation. A handler class implements custom logic. A composition runs a tree of child steps during `RUNNING`. Immediate behaviors require a handler. |
 | `triggers` | Defaults to `(EXPLICIT,)` for direct starts from Studio or another API client. Child calls, schedules and events require opt-in. Launch services use `(LAUNCH,)` alone. |
 | `dependencies` | Adapter schema checks, live producers and deployment checks |
 | `arguments`, `result_schema`, `emits` | JSON Schema objects for input, final result and each named event payload. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. |
+| `listens` | Event selectors that deliver to an active ongoing handler through `ctx.observations()` |
+| `delegates` | Allowlist of behaviors a launch service can request as independent roots through `ctx.request()` |
 | `configuration` | Handler constants, including thresholds and counts. Treat these as read-only. |
 | `provides`, `ready_timeout_s` | Live output schema ID and bounded startup wait for a launch service |
 | `resources`, `concurrency_policy`, `max_instances` | Resource arbitration, duplicate handling and per-name capacity |
@@ -88,9 +90,18 @@ loans:
     borrower: acknowledge
 ```
 
-A plain list of behavior names still works and grants no loans. Both endpoints must be distinct enabled roots with at least one common write claim. The lender must implement `lend`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection. Move old Python loan permissions out of `ResourcePolicy` and into each profile that needs them.
+Interruption permissions also live in the deployment. Each rule defines the direction once. A requester or owner can be a name or a list. Lists expand into pairs. An option group added with `--enable NAME` extends the same profile before validation.
 
-Python callers can use `deployment = profile(path)` followed by `plan_for(deployment.robot, deployment.names, providers, loans=deployment.loans)`. The CLI and offline Explorer already do this.
+```yaml
+behaviors: [blink, pulse, set_light]
+interrupts:
+  - requester: set_light
+    owner: [blink, pulse]
+```
+
+A plain list of behavior names still works and grants no loans or interruptions. Both endpoints must be distinct enabled roots with at least one common write claim. The lender must implement `lend`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection. Move old Python loan permissions out of `ResourcePolicy` and into each profile that needs them.
+
+Python callers can use `deployment = profile(path)` followed by `plan_for(deployment.robot, deployment.names, providers, loans=deployment.loans, interrupts=deployment.interrupts)`. The CLI and offline Explorer already do this.
 
 The adapter manifest determines reads and writes. The resolver reserves the union of all possible child claims, including conditional, cleanup and recovery paths. Writes dominate reads. This can hold an unused resource for the duration of a run. It also prevents a child from competing with its own parent. The resource endpoint shows root reservations. The receipt tree shows which children are active.
 
@@ -98,7 +109,8 @@ The adapter manifest determines reads and writes. The resolver reserves the unio
 - The default conflict response is `resource_busy`. Set `ResourcePolicy(wait=True)` to wait up to the acquisition deadline.
 - Only active handler owners with no current children lend writes. An already borrowed resource cannot be lent again. The manager checks all conflicts first, then calls each lender with `lend(frozenset_of_resources, True)`. If any call fails it reverses those calls before changing ownership. The rollback hook must tolerate partial preparation. A failed rollback faults the controller.
 - A borrower can receive multiple resources from multiple peers. Return callbacks use `False`. A lender whose run has ended receives no return. Track the outstanding set if separate borrowers can use different outputs.
-- Interruption needs `interrupts` on the requester, `interruptible_by` on the owner and a strictly higher numeric priority. It cancels the owner and waits for release. Launch workers cannot be interrupted. A permitted loan takes precedence.
+- A profile interruption cancels the whole conflicting root and waits for release. Launch owners, self-pairs, private children, duplicate pairs, nonconflicting pairs and a simultaneous loan and interruption in the same direction fail resolution. Explorer derives both ends from the rule. This supersedes Python interruption lists and numeric priority.
+- Direct and user-requested delegated starts can use loans, replacement and interruptions. Events, scheduled runs and volunteered requests can only interrupt on rules with `automatic: true`. They cannot borrow or replace. The laptop grants this exception for gestures that displace idle motion.
 - The instance limit defaults to one. `reject` refuses duplicates, `reuse` shares an equivalent active root as identified by `prepare`, `replace` cancels an older root, and `queue` waits in arrival order. Set `max_instances` above one to admit more runs when their claims allow it. Child runs never adopt an unrelated run. Child-only declarations can reject or queue duplicates and cannot set root resource policies. A behavior that also accepts root starts can use those policies for its root runs. Launch services are singletons and cannot accept duplicate starts or be interrupted.
 
-See [resource tests](../tests/test_resources.py) for loans, rollback, priority and delegation.
+See [resource tests](../tests/test_resources.py) for loans, rollback, interruption and delegation.

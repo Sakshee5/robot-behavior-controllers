@@ -215,6 +215,9 @@ function renderRun(parent, run, expanded) {
   const identity = add(info,'p', label(run.trigger) + ' · Run ');
   const id = add(identity,'code', run.run_id.slice(0,8));
   id.title = run.run_id;
+  if (run.source_run_id) identity.append(' · Source ' + run.source_run_id.slice(0,8));
+  if (run.trigger_event) identity.append(' · ' + label(run.trigger_event));
+  if (run.call_id) identity.append(' · Call ' + run.call_id);
   if (run.parent_run_id) identity.append(' · Parent ' + run.parent_run_id.slice(0,8));
   if (run.child_run_ids.length) add(info,'p','Children · ' + run.child_run_ids.map(x => x.slice(0,8)).join(', '));
   const claims = Object.entries(catalog.behaviors[run.name]?.claims || {});

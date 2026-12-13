@@ -103,7 +103,9 @@ The laptop profile uses top-level `capabilities: all` to publish commands mapped
 |---|---|---|
 | `aim_light_at` | `camera.rgb` | `lamp.motion` |
 | `capture_frame` | `camera.rgb` | None |
-| `audio.output` | None | `audio.output` |
+| `audio.output`, `audio.stream` | None | `audio.output` |
+| `greet_image` | `camera.rgb` | `lamp.motion`, `lamp.led` |
+| `idle_shift` | None | `lamp.motion` |
 | All three dances | None | `lamp.motion`, `lamp.led`, `audio.output` |
 | `stop` | None | Motion, LEDs and the configured speaker |
 
@@ -136,8 +138,12 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 | `bgr8.v1` | Read-only H × W × 3 uint8 NumPy image in OpenCV BGR order |
 | `aligned-rgbd.v1` | `camera.rgbd` returns a BGR image and aligned H × W float32 depth in metres from one synchronized frameset |
 | `xyz-metres.v1` | `camera.pointcloud` returns H × W × 3 float32 XYZ in metres in the aligned camera frame |
+| `idle-shift.v1` | Optional `duration_s` from 1 to 30 seconds. Omit it for one pattern. |
+| `audio-stream.v1` | Appendable speaker handle. `append(samples)` enqueues mono float32 audio at the manifest rate, `flush()` discards pending output and `cancel()` stops the stream. |
 | `mono-f32.v1` | `audio.input` returns the latest mono float32 block. `audio.output` accepts a samples field containing a mono array in [−1, 1] and returns `empty.v1` on completion. Both descriptors include sample_rate in Hz. |
 | `timestamped-png.v1` | PNG with `data_base64`, `mime_type`, source `aspect` and the camera's monotonic capture `timestamp` in seconds |
+
+When `audio.input` advertises `ordered: true`, call `session.read_since("audio.input", None)` to establish a cursor. Subsequent calls return the next cursor and blocks in order. The lamp retains 25 blocks and reports a buffer overrun for an expired cursor. Ordinary `latest()` readers remain independent.
 
 The detector's `object-tracks.v1` is a behavior output. Its immutable scene carries timestamp, image aspect and tracks with IDs, normalized boxes and last seen times. It is checked as a producer dependency. SDKs do not need to implement detection.
 

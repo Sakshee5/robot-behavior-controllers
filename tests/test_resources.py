@@ -11,7 +11,7 @@ from behavior_controllers.runtime.handler import BehaviorHandler
 from behavior_controllers.schema.behavior import Behavior
 from behavior_controllers.schema.composition import Call, parallel
 from behavior_controllers.schema.dependencies import DependencyCheck
-from behavior_controllers.schema.resources import Loan, ResourcePolicy
+from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy
 from behavior_controllers.schema.triggers import CHILD, EXPLICIT
 
 
@@ -38,7 +38,7 @@ def writer(name, *keys, triggers=(EXPLICIT,), **policy):
 
 
 class ResourceTests(unittest.TestCase):
-    def runtime(self, *specs, loans=()):
+    def runtime(self, *specs, loans=(), interrupts=()):
         self.now = 0
         catalog = {spec.name: spec for spec in specs}
         ops = {
@@ -60,7 +60,7 @@ class ResourceTests(unittest.TestCase):
             "streams": {},
         }
         device.open.return_value = nullcontext(device)
-        plan = resolve("resources", catalog, catalog, [device], loans=loans)
+        plan = resolve("resources", catalog, catalog, [device], loans=loans, interrupts=interrupts)
         runtime = Runtime(plan, None, clock=lambda: self.now)
         runtime.transfers = []
         runtime.__enter__()
@@ -94,6 +94,27 @@ class ResourceTests(unittest.TestCase):
         plain = self.runtime(first, other)
         plain.start("first")
         self.assertEqual(plain.start("other")["reason"], "resource_busy")
+
+    def test_interruption_rules_are_directional_and_profile_owned(self):
+        low, high = writer("low", "a"), writer("high", "a")
+        rule = Interrupt("high", "low")
+        for specs, rules, reason in (
+            ((low,), (rule,), "distinct roots"),
+            ((low, high), (rule, rule), "duplicate"),
+            ((low, writer("high", "b")), (rule,), "no conflicting"),
+            ((low, high), (Interrupt("low", "low"),), "distinct roots"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                self.runtime(*specs, interrupts=rules)
+        with self.assertRaisesRegex(ValueError, "also borrow"):
+            self.runtime(low, high, loans=(Loan("low", "high"),), interrupts=(rule,))
+        rt = self.runtime(low, high, interrupts=(rule,))
+        descriptions = rt.plan.describe()["behaviors"]
+        self.assertEqual(descriptions["low"]["resources"]["interruptible_by"], ["high"])
+        self.assertEqual(descriptions["high"]["resources"]["interrupts"], ["low"])
+        self.assertNotIn("version", descriptions["high"])
+        rt.start("high")
+        self.assertEqual(rt.start("low")["reason"], "resource_busy")
 
     def test_multiple_loans_and_return(self):
         rt = self.runtime(
@@ -159,9 +180,10 @@ class ResourceTests(unittest.TestCase):
 
     def test_wait_timeout_and_authorized_preemption(self):
         rt = self.runtime(
-            writer("low", "a", interruptible_by=("high",)),
-            writer("high", "a", interrupts=("low",), priority=4),
+            writer("low", "a"),
+            writer("high", "a"),
             writer("wait", "a", wait=True),
+            interrupts=(Interrupt("high", "low"),),
         )
         low = rt.start("low")
         other = rt.start("wait")

@@ -1,13 +1,56 @@
 behaviors:
   - acknowledge
+  - aim_light_at
+  - blink
   - capture_frame
+  - curious
   - dance_gangnam
   - dance_stayin_alive
   - dance_uptown_funk
+  - detect_face
   - detect_objects
+  - droop
+  - excited
   - follow_object
+  - greet_person
+  - idle_motion
+  - locate_face
+  - move_joints
   - neutral
+  - nod
+  - pulse
+  - scheduler
+  - set_light
+  - shy
+  - spin
+  - stand
 
 loans:
   - lender: follow_object
-    borrower: acknowledge
+    borrower: &gestures [acknowledge, curious, excited, greet_person, nod, shy, spin]
+  - lender: follow_object
+    borrower: &dances [dance_gangnam, dance_stayin_alive, dance_uptown_funk]
+
+interrupts:
+  - requester: *gestures
+    owner: idle_motion
+    automatic: true
+  - requester: *dances
+    owner: [idle_motion, greet_person]
+  - requester: &direct [aim_light_at, move_joints, neutral, stand, droop]
+    owner: [idle_motion, follow_object]
+  - requester: *direct
+    owner: *gestures
+  - requester: *direct
+    owner: *dances
+  - requester: follow_object
+    owner: idle_motion
+  - requester: set_light
+    owner: [blink, pulse]
+
+options:
+  voice:
+    behaviors: [voice_session]
+    loans:
+      - lender: voice_session
+        borrower: *dances

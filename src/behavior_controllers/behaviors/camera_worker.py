@@ -1,0 +1,42 @@
+"""Sample a shared camera off the controller thread and propagate worker failures."""
+
+from threading import Event, Thread
+
+from ..runtime.handler import BehaviorHandler
+from ..schema.lifecycle import BehaviorFailure
+
+
+class CameraWorker(BehaviorHandler):
+    def start(self):
+        self.stop = Event()
+        self.error = None
+        self.thread = Thread(target=self._sample, daemon=True, name=self.ctx.run.name)
+        self.thread.start()
+
+    def _sample(self):
+        try:
+            model = self.model()
+            while not self.stop.is_set():
+                stamp, frame = self.ctx.latest("camera.rgb")
+                if stamp > self.output.timestamp:
+                    self.process(model, stamp, frame)
+                self.stop.wait(self.configuration["interval_s"])
+        except Exception as exc:  # noqa: BLE001 - report on the controller thread
+            self.error = exc
+
+    def ready(self):
+        stamp = self.output.timestamp
+        return 0 <= self.ctx.clock() - stamp <= self.configuration["max_scene_age_s"]
+
+    def poll(self):
+        if self.error:
+            raise BehaviorFailure("detector_failed", str(self.error))
+        if self.output.timestamp != float("-inf") and not self.ready():
+            raise BehaviorFailure("detector_stalled")
+
+    def close(self):
+        self.stop.set()
+        if self.thread.ident is not None:
+            self.thread.join(timeout=2)
+            if self.thread.is_alive():
+                raise BehaviorFailure("worker_shutdown_timeout")

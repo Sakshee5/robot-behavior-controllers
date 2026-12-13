@@ -182,6 +182,12 @@ function actionText(s) {
     return ["camera", "Take a snapshot", "Check that the frame is fresh", "Return a PNG image"];
   if (s.name === "follow_object" && config.lost_s)
     return ["target", "Aim the light", "Track the selected object", "On request or after losing the target for " + seconds(config.lost_s)];
+  if (s.name === "detect_face")
+    return ["detect", "Watch for a face", "Emit one alert per encounter", "At shutdown or on error"];
+  if (s.name === "voice_session")
+    return ["step", "Listen and respond", "Keep listening during speaker loans", "At shutdown or on error"];
+  if (s.name === "scheduler")
+    return ["step", "Watch free motion", "Request one movement per idle period", "At shutdown"];
   if (s.name === "detect_objects" && config.interval_s)
     return ["detect", "Scan frames", "Update object tracks as frames arrive", "At shutdown or on error"];
   if (s.name === "neutral")
@@ -208,15 +214,19 @@ function related(s, child) {
     if (other.dependencies.some(d => d.kind === "ready" && d.name === s.name))
       connect(other.name, "Needs this behavior to be ready");
   if (!child) {
-    const control = s.claims["lamp.motion"] === "write" ? "motion control" : "control";
+    const control = name => keys(s.claims)
+      .filter(k => s.claims[k] === "write" && entries[name].claims[k] === "write").join(", ");
     for (const name of s.resources.lends_to)
-      connect(name, "Can borrow " + control + ", then return it", "running");
+      connect(name, "Can borrow " + control(name) + ", then return it", "running");
     for (const name of s.resources.borrows_from)
-      connect(name, "Can lend " + control + " while this runs", "suspended");
+      connect(name, "Can lend " + control(name) + " while this runs", "suspended");
   }
   for (const [name, field] of s.callers) connect(name, "Calls this during " + field, stepPhase[field]);
   for (const [event, names] of Object.entries(s.listeners))
-    for (const name of names) connect(name, "Listens for “" + event + "”");
+    for (const name of names) {
+      const listens = entries[name].listens.some(t => t.event === event && (!t.source || t.source === s.name));
+      connect(name, (listens ? "Receives while active" : "Starts") + " on “" + event + "”");
+    }
   if (links.childElementCount > 1) links.prepend(heading("Connected behaviors"));
   return links;
 }
@@ -327,6 +337,8 @@ function inspectPhase(s, path, child, stages) {
       ongoing: "Work usually continues until stopped."};
     add(note(execution[s.execution]));
     if (s.invariants.length) add(row("Invariants", reasons(s.invariants)), note("Checked on entry, on active ticks and before accepting the result."));
+    for (const t of s.listens) add(row("Listens while active", (t.source || "Any source") + " → " + t.event));
+    for (const n of s.delegates) if (Object.hasOwn(entries, n)) add(row("Can request", peer(n)));
     if (s.provides) add(row("Provides", code(s.provides)));
     if (s.ready_timeout_s) add(row("Ready within", seconds(s.ready_timeout_s)));
     for (const [event, listeners] of Object.entries(s.listeners)) {
@@ -350,7 +362,7 @@ function inspectPhase(s, path, child, stages) {
       row("Cancelled", s.ready_timeout_s ? "Profile shutdown" : child ? "Stopped by parent or sibling" : "A stop with a clean exit"));
     if (s.ready_timeout_s) add(note("Termination of a launch worker faults the controller."));
   }
-  add(heading("Behavior"), row("Name", code(s.name + " · v" + s.version)));
+  add(heading("Behavior"), row("Name", code(s.name)));
   for (const [key, value] of Object.entries(s.configuration)) add(row(key, code(JSON.stringify(value))));
   if (s.predicates.length) add(fold("View predicates", el("div", "", ...s.predicates.map(p =>
     el("div", "", code(p.reason), smallLabel(p.location), el("pre", "", p.code))))));
@@ -363,7 +375,10 @@ function inspectPhase(s, path, child, stages) {
   for (const [name, field] of s.callers) add(row(field, peer(name, stepPhase[field])));
   if (!child) {
     for (const key of ["lends_to", "borrows_from", "interrupts", "interruptible_by"]) {
-      for (const name of s.resources[key]) add(row(key.replaceAll("_", " "), peer(name)));
+      for (const name of s.resources[key]) {
+        const auto = key === "interrupts" && s.resources.automatic_interrupts.includes(name);
+        add(row(key.replaceAll("_", " ") + (auto ? " (including automatic)" : ""), peer(name)));
+      }
     }
   }
   const {features, listeners, callers, steps, predicates, ...declaration} = s;
@@ -407,6 +422,8 @@ const groups = {
     "custom arguments": "The arguments field defines what you can pass when starting a run. For example, tell follow_object to track a bottle.",
     configuration: "Settings the behavior reuses across runs. For example, acknowledge is configured to nod three times.",
     "result constraints": "The controller checks the final result against result_schema. For example, acknowledge must return the number of completed nods in an integer field called cycles.",
+    listens: "Deliver observations to this active run without starting another one.",
+    delegates: "Request independently admitted runs and track their receipts.",
     emits: "A behavior sends a notification when something happens. For example, a person_detected event could trigger a greeting.",
     provides: "Other behaviors can read the latest data whenever they need it. For example, follow_object reads object positions from detect_objects.",
   },
@@ -425,9 +442,8 @@ const groups = {
   "Resource policy": {
     loans: "Behaviors that lend or borrow a resource under this profile. For example, follow_object lends motion to acknowledge while the lamp nods.",
     wait: "If a required resource is busy, wait for it to become available until the acquisition deadline.",
-    interrupts: "This behavior can cancel a lower-priority run to take a resource if that run allows the interruption.",
-    interruptible_by: "This behavior allows the listed higher-priority behaviors to cancel it when they need a resource it holds.",
-    priority: "A higher number gives a behavior precedence when interrupting another run. Both behaviors must also allow the interruption.",
+    interrupts: "The profile permits this requester to interrupt specific owners.",
+    interruptible_by: "The profile permits these requesters to take over a conflicting resource.",
   },
 };
 
@@ -481,15 +497,6 @@ function review(s) {
   const mention = label => notes.push(el("p", "", peer(s.name), "  " + label));
   for (const [event, listeners] of Object.entries(s.listeners)) {
     if (!listeners.length) mention("emits “" + event + "” with no subscribing behavior.");
-  }
-  for (const [a, b] of [["interrupts", "interruptible_by"], ["interruptible_by", "interrupts"]]) {
-    for (const name of s.resources[a]) {
-      const other = entries[name];
-      if (!Object.hasOwn(entries, name) || !other.resources[b].includes(s.name))
-        mention(a + " names " + name + " without a matching " + b + " declaration.");
-      else if (a === "interrupts" && (other.ready_timeout_s || s.resources.priority <= other.resources.priority))
-        mention("cannot interrupt " + name + " under the launch and priority rules.");
-    }
   }
   return notes;
 }

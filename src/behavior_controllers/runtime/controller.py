@@ -1,5 +1,6 @@
 """A single serialized event loop. Producers write immutable observations only."""
 
+import logging
 from collections import OrderedDict
 from contextlib import ExitStack
 from pathlib import Path
@@ -15,6 +16,7 @@ from .behavior_context import BehaviorContext
 from .behavior_run import BehaviorRun
 from .handler import BehaviorHandler
 from .lifecycle import abort_exit, advance, work
+from .requests import Requests
 from .resource_manager import ResourceManager
 from .scheduler import Scheduler
 from .validation import validate_payload
@@ -29,7 +31,8 @@ class Runtime:
         self.clock = clock
         self.stack = ExitStack()
         self.sessions = {}
-        self.resources = ResourceManager()
+        self.resources = ResourceManager(clock)
+        self.requests = Requests(self)
         self.max_depth = max_depth
         self.health = Health.READY
         self.triggers = Scheduler(self)
@@ -91,6 +94,7 @@ class Runtime:
     def close(self):
         self.ready = False
         self.triggers.schedules.clear()
+        self.requests.dispatch()
         try:
             # Keep launch workers available until dependent exit routines finish.
             for run in reversed(list(self.active.values())):
@@ -115,6 +119,8 @@ class Runtime:
         if not self.fault or health == Health.ASSISTANCE_REQUIRED:
             self.health = health
             self.fault = f"{run.name}: {run.fields['reason']}"
+            if run.fields["reason"] != "shutdown":
+                logging.getLogger(__name__).error("%s (%s)", self.fault, run.fields.get("detail", health.value))
 
     def by_name(self, name):
         return next((r for r in self.active.values() if r.name == name), None)
@@ -153,8 +159,9 @@ class Runtime:
         run = self.spawn(name, {} if arguments is None else arguments, "explicit")
         return run.receipt()
 
-    def spawn(self, name, arguments, trigger, parent=None, event_path=()):
+    def spawn(self, name, arguments, trigger, parent=None, event_path=(), origin=None):
         run = BehaviorRun(self, self.plan.entries[name], arguments, trigger, parent)
+        run.origin = origin or {}
         run.event_path = (*(parent.event_path if parent else event_path), name)
         if parent:
             parent.child_ids.append(run.id)
@@ -197,7 +204,7 @@ class Runtime:
         if len(peers) < run.spec.max_instances:
             return True
         policy = run.spec.concurrency_policy
-        if policy == "replace" and not run.parent and not peers[0].parent:
+        if policy == "replace" and run.requested and not run.parent and not peers[0].parent:
             peers[0].cancel("replaced")
             return False
         if policy == "queue":
@@ -210,6 +217,7 @@ class Runtime:
                 self.advance(run)
         if self.ready:
             self.triggers.dispatch()
+        self.requests.dispatch()
 
     def complete(self, run):
         if run.acquired:

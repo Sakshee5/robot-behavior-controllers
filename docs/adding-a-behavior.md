@@ -22,6 +22,8 @@ SPEC = playback_behavior("excited", description="Express excitement.")
 
 This creates an ordinary `finite` behavior with direct starts, a single instance and the SDK forwarding handler. It checks for `empty.v1` input, `playback.v1` output and write access. Pass `dependencies=(check,)` for extra checks. See [dance](../src/behavior_controllers/behaviors/dance/behavior.py) for a family that shares setup and preconditions.
 
+Use `playback_behavior("set_light", input="light.v1")` for pass-through arguments. The helper sets `arguments=None` so the resolver copies the same-named operation's published parameters. Supply a custom schema for different behavior inputs and translate them in a handler.
+
 For a custom handler, use `playback("nod")` as a dependency or `playback("aim_light_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 
 ## Add a handler using the existing lifecycle
@@ -152,13 +154,19 @@ Import the trigger constants and factories from [schema/triggers.py](../src/beha
 
 An emitted event starts an independent root on a controller dispatch pass. It does not keep the producer alive. Its payload must satisfy the producer's event schema and is validated again against the receiver's input schema. Delivery is queued to avoid recursive calls. When a general subscription and a source-specific subscription both match, the receiver gets one start attempt per event. A behavior name already in the causal path is skipped, and the queue holds at most 1,024 pending events. Receipt entries such as `acquiring` and `returned` are diagnostics. Only `ctx.emit` publishes an event.
 
+### Receive observations and request work
+
+An ongoing handler can declare `listens=(on_event("face_alert"),)` separately from its start triggers. Drain `self.ctx.observations()` in `poll()`, including during suspension. The inbox retains 64 recent observations. Each includes an event name, source, source run ID, capture time, payload and causal path. One matching observation is delivered per active run. Queued observations expire with the run.
+
+A launch service declares `delegates` as an allowlist. `self.ctx.commands()` intersects it with enabled explicit behaviors. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id, requested=False)`. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. An equivalent reused run remains under the original caller's control. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
+
 ### Schedule via HTTP
 
-The laptop profile has no schedulable behaviors. To try this example, import `EXPLICIT` and `SCHEDULED` from `...schema.triggers` in `capture_frame/behavior.py`, set `triggers=(EXPLICIT, SCHEDULED)` on its declaration and restart the controller. The following request creates a timer for a frame capture after five seconds and then every thirty seconds. Omit `interval_s` for a one-shot timer.
+The laptop profile supports blink and pulse. This example requests two blinks after five seconds and then every thirty seconds. Omit `interval_s` for a one-shot timer.
 
 ```powershell
 $api = 'http://127.0.0.1:8765/api/v1'
-$task = Invoke-RestMethod -Method Post -Uri "$api/actions/schedule_behavior" -ContentType application/json -Body '{"name":"capture_frame","arguments":{},"delay_s":5,"interval_s":30}'
+$task = Invoke-RestMethod -Method Post -Uri "$api/actions/schedule_behavior" -ContentType application/json -Body '{"name":"blink","arguments":{"cycles":2},"delay_s":5,"interval_s":30}'
 Invoke-RestMethod -Uri "$api/schedules"
 $body = @{schedule_id=$task.schedule_id} | ConvertTo-Json
 Invoke-RestMethod -Method Post -Uri "$api/actions/cancel_schedule" -ContentType application/json -Body $body
