@@ -1,6 +1,7 @@
 import json
 import unittest
 from dataclasses import replace
+from importlib.util import find_spec
 from pathlib import Path
 from threading import Thread
 from urllib.error import HTTPError
@@ -10,10 +11,13 @@ from time import monotonic
 
 import numpy as np
 
-from robot_lamp_sdk import Calibration
+if find_spec("robot_lamp_sdk") is None:
+    raise unittest.SkipTest("Lamp integration tests require the optional lamp adapter")
+
+from robot_lamp_sdk import Calibration, Robot
 from robot_lamp_sdk.audio import Microphone, Speaker
-from robot_lamp_sdk.camera import RealSense
-from robot_lamp_sdk.adapter import AudioAdapter, CameraAdapter
+from robot_lamp_sdk.camera import Camera, RealSense
+from robot_lamp_sdk.adapter import RobotAdapter, load_profile
 from robot_lamp_sdk.adapter.service import server
 from robot_lamp_sdk.adapter import LampAdapter
 
@@ -30,10 +34,12 @@ PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
 
 
-def camera_adapter(robot):
-    source = MagicMock(clock=monotonic)
-    source.latest_frame.side_effect = lambda: (source.clock(), np.zeros((24, 32, 3), np.uint8))
-    return CameraAdapter(robot, source=source, resources=["camera.rgb"])
+def robot_adapter(name, **options):
+    source = MagicMock(spec=["open", "latest_frame", "clock"], clock=monotonic)
+    source.latest_frame.side_effect = lambda: (source.clock(), np.zeros((24, 36, 3), np.uint8))
+    speaker = MagicMock(sample_rate=48000)
+    speaker.play.return_value.poll.return_value = {"status": "running"}
+    return RobotAdapter(name, robot=Robot(camera=source, speaker=speaker, **options))
 
 
 def detector():
@@ -43,18 +49,14 @@ def detector():
 def local_plan(robot="lamp_noodle", names=None):
     if names is None:
         _, names = profile(LAPTOP)
-    plan, _ = plan_for(robot, names, [LampAdapter(robot), camera_adapter(robot)], model=Path(__file__))
+    plan, _ = plan_for(robot, names, [robot_adapter(robot)], model=Path(__file__))
     return plan, detector
 
 
 class ProfileTests(unittest.TestCase):
     def test_hardware_streams_and_playback_resolve_without_opening_devices(self):
-        providers = [
-            CameraAdapter("lamp_test", source=RealSense(rgbd=True, pointcloud=True),
-                          resources=["camera.rgb", "camera.rgbd", "camera.pointcloud"]),
-            AudioAdapter("lamp_test", "audio.input", Microphone()),
-            AudioAdapter("lamp_test", "audio.output", Speaker()),
-        ]
+        sdk = Robot(camera=RealSense(rgbd=True, pointcloud=True), microphone=Microphone(), speaker=Speaker())
+        providers = [RobotAdapter("lamp_test", robot=sdk)]
         checks = (
             Check("streams", "camera.rgb", "bgr8.v1", access="read"),
             Check("streams", "camera.rgbd", "aligned-rgbd.v1", access="read"),
@@ -64,23 +66,70 @@ class ProfileTests(unittest.TestCase):
         )
         spec = replace(CATALOG["acknowledge"], name="devices", startup_dependency_checks=checks)
         entry = self.plan(["devices"], providers, {"devices": spec}).entries["devices"]
-        self.assertEqual(entry.ports["camera.rgbd"], "camera")
+        self.assertEqual(entry.ports["camera.rgbd"], "robot")
         for check in checks:
             self.assertEqual(entry.claims[check.name], check.access)
 
+    def test_shared_camera_and_exclusive_dance_claims(self):
+        plan, factory = local_plan(names=["aim_light_at", "dance_gangnam", "nod"])
+        self.assertEqual(plan.entries["aim_light_at"].claims, {"camera.rgb": "read", "lamp.motion": "write"})
+        robot = plan.providers["robot"].robot
+        with Runtime(plan, factory) as rt:
+            dance = rt.start("dance_gangnam")
+            for resource in ("lamp.motion", "lamp.led", "audio.output"):
+                self.assertEqual(rt.board.snapshot()[resource], {dance["run_id"]: "write"})
+            self.assertEqual(rt.start("nod")["reason"], "resource_busy")
+            rt.cancel(dance["run_id"])
+            robot.speaker.play.return_value.cancel.assert_called_once()
+            self.assertFalse(any(rt.board.snapshot().values()))
+
+    def test_laptop_dances_play_and_cancel_through_the_service(self):
+        driver = MagicMock()
+
+        def frame():
+            return monotonic(), np.zeros((24, 32, 3), np.uint8)
+
+        with patch.object(Camera, "open"), patch.object(Camera, "latest_frame", side_effect=frame), \
+                patch.object(Microphone, "open"), patch("robot_lamp_sdk.audio.speaker._driver", return_value=driver):
+            name, providers = load_profile("lamp_noodle/laptop")
+            with server(name, providers, 0, config="laptop") as host:
+                worker = Thread(target=host.serve_forever, args=(.01,))
+                worker.start()
+                try:
+                    plan, _ = build(LAPTOP, adapter="lamp", model=Path(__file__), robot_port=host.server_address[1])
+                    with Runtime(plan, detector) as rt:
+                        for dance in ("dance_gangnam", "dance_stayin_alive", "dance_uptown_funk"):
+                            with self.subTest(action=dance):
+                                driver.reset_mock()
+                                run = rt.start(dance)
+                                self.assertEqual(run["status"], "RUNNING")
+                                driver.OutputStream.assert_called_once()
+                                data = np.zeros((24000, 1), np.float32)
+                                driver.OutputStream.call_args.kwargs["callback"](data, len(data), None, None)
+                                self.assertTrue(np.any(data))
+                                state = rt.sessions["robot"].latest("lamp.state")[1]
+                                self.assertEqual(state["motion"], dance)
+                                self.assertEqual(state["light_effect"], dance)
+                                rt.cancel(run["run_id"])
+                                driver.OutputStream.return_value.abort.assert_called_once()
+                                self.assertFalse(rt.board.snapshot()["audio.output"])
+                finally:
+                    host.shutdown()
+                    worker.join()
+
     def test_unified_robot_service(self):
-        providers = [LampAdapter("lamp_noodle"), camera_adapter("lamp_noodle")]
+        providers = [robot_adapter("lamp_noodle")]
         with server("lamp_noodle", providers, 0, config="laptop") as host:
             worker = Thread(target=host.serve_forever, args=(.01,))
             worker.start()
             port = host.server_address[1]
             try:
-                with patch.object(Path, "read_text", return_value="- acknowledge"):
-                    with self.assertRaisesRegex(RuntimeError, "namespace mismatch"):
-                        build("lamp_pepper/laptop", robot_port=port)
-                    with self.assertRaisesRegex(RuntimeError, "Profile mismatch"):
-                        build("lamp_noodle/other", robot_port=port)
-                plan, _ = build("lamp_noodle/laptop", robot_port=port, model=Path(__file__))
+                for path, robot, error in [("lamp_pepper/laptop", "lamp_pepper", "namespace mismatch"),
+                                           ("lamp_noodle/other", "lamp_noodle", "Profile mismatch")]:
+                    with patch("behavior_controllers.__main__.profile", return_value=(robot, ["acknowledge"])):
+                        with self.assertRaisesRegex(RuntimeError, error):
+                            build(path, robot_port=port, adapter="lamp")
+                plan, _ = build("lamp_noodle/laptop", robot_port=port, model=Path(__file__), adapter="lamp")
                 with Runtime(plan, detector) as rt:
                     self.assertTrue(rt.ready)
                     self.assertEqual(rt.start("capture_frame")["result"]["mime_type"], "image/png")
@@ -88,10 +137,11 @@ class ProfileTests(unittest.TestCase):
                     run = rt.start("follow_object", {"object": "bottle"})
                     self.assertEqual(run["status"], "RUNNING")
                     self.assertEqual(rt.start("acknowledge")["status"], "RUNNING")
-                    state = rt.sessions["lamp"].latest("lamp.state")[1]
+                    state = rt.sessions["robot"].latest("lamp.state")[1]
                     self.assertEqual(state["motion"], "nod")
-                with patch.object(Path, "read_text", return_value="- nod\n- blink\n- dance_gangnam\n- set_light"):
-                    plan, factory = build(LAPTOP, robot_port=port)
+                names = ["nod", "blink", "dance_gangnam", "set_light"]
+                with patch("behavior_controllers.__main__.profile", return_value=("lamp_noodle", names)):
+                    plan, factory = build(LAPTOP, robot_port=port, adapter="lamp")
                 with Runtime(plan, factory) as rt:
                     light = rt.start("set_light", {"brightness": .2})
                     self.assertEqual(light["status"], "SUCCESS")
@@ -106,7 +156,7 @@ class ProfileTests(unittest.TestCase):
 
     def plan(self, names, adapters=None, catalog=CATALOG):
         return resolve("lamp_test", names, catalog,
-                       adapters or [LampAdapter("lamp_test"), camera_adapter("lamp_test")],
+                       adapters or [robot_adapter("lamp_test")],
                        {"model": lambda c: True})
 
     def test_missing_dependencies(self):
@@ -116,7 +166,7 @@ class ProfileTests(unittest.TestCase):
             self.plan(["detect_objects"], [LampAdapter("lamp_test")])
         with self.assertRaisesRegex(ValueError, "aim_light_at"):
             self.plan(["follow_object", "detect_objects"], [
-                camera_adapter("lamp_test"), LampAdapter("lamp_test", calibration=None)])
+                robot_adapter("lamp_test", calibration=None)])
 
     def test_inventory(self):
         lamp = LampAdapter("lamp_test")
@@ -144,7 +194,7 @@ class ProfileTests(unittest.TestCase):
             self.plan(["detect_objects"], catalog={"detect_objects": loop})
 
     def test_manifest_only_and_order_invariance(self):
-        with patch.object(CameraAdapter, "open") as opened:
+        with patch.object(RobotAdapter, "open") as opened:
             a = self.plan(CATALOG)
             b = self.plan(reversed(list(CATALOG)))
             self.assertEqual(a.describe(), b.describe())
@@ -152,11 +202,13 @@ class ProfileTests(unittest.TestCase):
             opened.assert_not_called()
 
     def test_acknowledge_alone_never_opens_camera_or_moves_at_startup(self):
-        with patch.object(CameraAdapter, "open") as camera, patch("robot_lamp_sdk.body.lamp.Lamp.execute") as op:
-            with Runtime(*local_plan(names=["acknowledge"])) as rt:
-                self.assertTrue(rt.ready)
-                camera.assert_not_called()
-                op.assert_not_called()
+        plan, factory = local_plan(names=["acknowledge"])
+        sdk = plan.providers["robot"].robot
+        with patch.object(sdk, "start") as op, Runtime(plan, factory) as rt:
+            self.assertTrue(rt.ready)
+            sdk.camera.open.assert_not_called()
+            sdk.speaker.open.assert_not_called()
+            op.assert_not_called()
 
     def test_lock_is_per_robot(self):
         with Runtime(*local_plan()):
@@ -208,8 +260,8 @@ class RunTests(unittest.TestCase):
     def setUp(self):
         self.now = 100.
         plan, model = local_plan()
-        plan.providers["lamp"].lamp.clock = lambda: self.now
-        plan.providers["camera"].camera.clock = lambda: self.now
+        plan.providers["robot"].robot.body.clock = lambda: self.now
+        plan.providers["robot"].robot.camera.clock = lambda: self.now
         self.rt = Runtime(plan, model, clock=lambda: self.now)
         self.enter_runtime()
         self.detector = self.rt.by_name("detect_objects").handler
@@ -272,7 +324,7 @@ class RunTests(unittest.TestCase):
         self.assertFalse(self.rt.board.snapshot()["lamp.motion"])
 
     def test_stale_frame_release(self):
-        source = self.rt.plan.providers["camera"].camera
+        source = self.rt.plan.providers["robot"].robot.camera
         for age in (.21, -.01):
             source.clock = lambda: self.now - age
             self.assertEqual(self.rt.start("capture_frame")["reason"], "stale_frame")
@@ -280,12 +332,12 @@ class RunTests(unittest.TestCase):
 
     def test_failed_borrower_start_restores_motion(self):
         run = self.follow()["run_id"]
-        with patch.object(self.rt.sessions["lamp"], "start", side_effect=RuntimeError("driver")):
+        with patch.object(self.rt.sessions["robot"], "start", side_effect=RuntimeError("driver")):
             self.assertEqual(self.rt.start("acknowledge")["reason"], "execution_failed")
         self.assertEqual(self.rt.board.snapshot()["lamp.motion"], {run: "write"})
 
     def test_unreachable_follow_fails_with_sdk_reason_and_releases_motion(self):
-        lamp = self.rt.plan.providers["lamp"].lamp
+        lamp = self.rt.plan.providers["robot"].robot.body
         lamp.calibration = Calibration(position=(-.12, 0, .725), distance_m=.03)
         result = self.follow()
         self.assertEqual(result["status"], "FAILED")
@@ -317,14 +369,14 @@ class HttpTests(unittest.TestCase):
                 for path in ["/", "/api/v1/actions"]:
                     with urlopen(base+path, timeout=3) as response:
                         self.assertTrue(response.read())
-                lamp = rt.sessions["lamp"]
+                lamp = rt.sessions["robot"]
                 with patch.object(lamp, "latest", wraps=lamp.latest) as read:
                     with urlopen(base+"/api/v1/state?pose=0", timeout=3) as response:
                         self.assertIsNone(json.load(response)["state"])
-                    read.assert_not_called()
+                    self.assertNotIn(("lamp.state",), [c.args for c in read.call_args_list])
                     with urlopen(base+"/api/v1/state", timeout=3) as response:
                         self.assertIn("joints_deg", json.load(response)["state"])
-                    read.assert_called_once_with("lamp.state")
+                    self.assertEqual([c.args for c in read.call_args_list].count(("lamp.state",)), 1)
                 req = Request(base+"/api/v1/actions/run_behavior",
                               b'{"name":"follow_object","arguments":{"object":"book"}}',
                               {"Content-Type": "application/json"})

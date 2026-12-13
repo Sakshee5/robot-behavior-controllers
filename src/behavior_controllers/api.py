@@ -50,8 +50,10 @@ class Handler(BaseHTTPRequestHandler):
             rt.tick()
             state = None
             include_pose = parse_qs(url.query).get("pose") != ["0"]
-            if include_pose and "lamp" in rt.sessions and "lamp.state" in rt.plan.manifests["lamp"]["streams"]:
-                state = rt.sessions["lamp"].latest("lamp.state")[1]
+            if include_pose and rt.plan.state_stream:
+                provider, stream = rt.plan.state_stream
+                if provider in rt.sessions:
+                    state = rt.sessions[provider].latest(stream)[1]
             return self.send_data(dict(robot_id=rt.plan.robot, ready=rt.ready, fault=rt.fault,
                                        state=state, resources=rt.board.snapshot(),
                                        active=[r.receipt() for r in rt.active.values()],

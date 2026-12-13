@@ -34,6 +34,10 @@ def running(host):
 
 def check_viewer(page):
     expect(page.locator("#preview")).to_be_visible()
+    expect(page.locator("figure.live figcaption")).to_have_text("camera_preview")
+    expect(page.locator("#connection")).to_have_text("Live")
+    expect(page.locator("#motion")).to_be_visible()
+    expect(page.locator("#light")).to_be_visible()
     expect(page.locator("button, input, select, meter, aside, ol")).to_have_count(0)
     expect(page.locator("canvas")).to_be_visible()
     expect(page.locator("#error")).to_be_hidden()
@@ -73,19 +77,25 @@ def main():
             with page.expect_response(url + "state", timeout=15000):
                 page.goto(url)
             check_viewer(page)
-            sdk.execute("set_light", {"brightness": .42})
+            expect(page.locator("#motion")).to_have_text("Neutral")
+            sdk.execute("set_light", {"brightness": .42, "color": "#ffaa77"})
             with page.expect_response(url + "state") as response:
                 page.wait_for_timeout(100)
             assert response.value.json()["led"]["brightness"] == .42
+            expect(page.locator("#light")).to_have_text("LED 42%")
+            expect(page.locator("#light")).to_have_css("--led", "#ffaa77")
             with patch.object(sdk.body, "clock", return_value=monotonic()) as clock:
                 receipt = sdk.execute("aim_light_at", dict(x=.5, y=.5, aspect=4/3))
                 expect(page.locator("#aim-state")).to_have_text("Aiming…")
+                expect(page.locator("#motion")).to_have_text("aim_light_at")
                 spot = page.locator("#beam-spot").bounding_box()
                 marker = page.locator("#aim-marker").bounding_box()
                 assert spot["y"] + spot["height"]/2 > marker["y"] + marker["height"]/2 + 10
                 clock.return_value += receipt["duration_s"]
                 check_aim(page, .5, .5)
+                expect(page.locator("#motion")).to_have_text("Holding pose")
             sdk.execute("set_light", {"brightness": 0})
+            expect(page.locator("#light")).to_have_text("LED 0%")
             expect(page.locator("#beam-spot")).to_be_hidden()
             expect(page.locator("#aim-marker")).to_be_visible()
             sdk.execute("set_light", {"brightness": .7})

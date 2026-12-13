@@ -66,7 +66,6 @@ class Follow(Handler):
 
 SPEC = Behavior("follow_object", Follow, (
     Check("ready", "detect_objects", "object-tracks.v1"),
-    Check("streams", "camera.rgb", "bgr8.v1", access="read"),
     Check("operations", "aim_light_at", "playback.v1", "image-point.v1", "write"),
 ), "ongoing", arguments={"object": "required string", "side": "left|right", "track_id": "positive int"},
     rules={"fresh_s": .5, "lost_s": TRACK_RETENTION_S, "deadband": .015, "ambiguity_dx": .02},

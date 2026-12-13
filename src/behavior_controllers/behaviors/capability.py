@@ -27,6 +27,8 @@ def with_capabilities(catalog, providers):
         for name, op in provider.describe()["operations"].items():
             if "parameters" not in op or name in result:
                 continue
-            check = Check("operations", name, op["output"], op["input"], "write")
+            # The resolver retains the individual claims, including mixed reads and writes.
+            access = "write" if "write" in op["claims"].values() else "read"
+            check = Check("operations", name, op["output"], op["input"], access)
             result[name] = Behavior(name, Capability, (check,), "finite", arguments=op["parameters"])
     return result

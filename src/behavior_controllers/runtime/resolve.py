@@ -1,4 +1,4 @@
-"""Compile a list of behavior names against SDK manifests without opening devices."""
+"""Compile a list of behavior names against adapter manifests without opening devices."""
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -46,6 +46,7 @@ class Plan:
     entries: dict[str, Resolved]
     order: tuple
     manifests: dict
+    state_stream: tuple[str, str] | None = None
 
     def describe(self):
         return {"robot_id": self.robot, "providers": self.manifests,
@@ -59,9 +60,9 @@ def inventory(robot, adapters):
         m = provider.describe()
         json.dumps(m, allow_nan=False)
         if not isinstance(m, dict) or not {"provider", "resources", "operations", "streams"} <= m.keys():
-            raise ValueError("Incomplete SDK manifest")
+            raise ValueError("Incomplete adapter manifest")
         if type(m.get("version")) is not int or m.get("version") != 1 or m.get("robot_id") != robot:
-            raise ValueError(f"{robot}: incompatible SDK version or robot ID")
+            raise ValueError(f"{robot}: incompatible adapter version or robot ID")
         name = m["provider"]
         if not isinstance(name, str) or not name or name in providers:
             raise ValueError(f"Invalid or duplicate provider {name}")
@@ -93,6 +94,14 @@ def inventory(robot, adapters):
 def resolve(robot, names, catalog, adapters, checks=None):
     names = tuple(names)
     manifests, providers, ports = inventory(robot, adapters)
+    state_stream = None
+    for stream, (provider, kind, info) in ports.items():
+        if kind == "streams" and info.get("role") == "state":
+            if state_stream is not None:
+                raise ValueError("Multiple robot state streams")
+            if set(info["claims"].values()) != {"read"}:
+                raise ValueError(f"{stream}: robot state requires shared read access")
+            state_stream = (provider, stream)
     entries, errors = {}, []
     for name in sorted(names):
         if name not in catalog:
@@ -117,7 +126,7 @@ def resolve(robot, names, catalog, adapters, checks=None):
                     entry.dependencies.add(target)
             elif check.kind in ("operations", "streams"):
                 if target not in ports:
-                    errors.append(f"{prefix}: SDK interface missing")
+                    errors.append(f"{prefix}: adapter interface missing")
                     continue
                 key, kind, info = ports[target]
                 if (kind != check.kind or info["output"] != check.output
@@ -138,4 +147,4 @@ def resolve(robot, names, catalog, adapters, checks=None):
         order = tuple(TopologicalSorter({n: sorted(e.dependencies) for n, e in entries.items()}).static_order())
     except CycleError as exc:
         raise ValueError(f"Cyclic launch dependencies: {exc.args[1]}") from exc
-    return Plan(robot, providers, entries, order, manifests)
+    return Plan(robot, providers, entries, order, manifests, state_stream)

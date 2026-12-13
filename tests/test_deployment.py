@@ -1,0 +1,98 @@
+"""Exercise deployment without any hardware SDK installed."""
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from behavior_controllers.__main__ import build, connector, plan_for
+from behavior_controllers.runtime.controller import Runtime
+
+
+def adapter(name):
+    ep = Mock()
+    ep.name = name
+    return ep
+
+
+def provider():
+    device = Mock()
+    device.describe.return_value = {
+        "version": 1, "robot_id": "cart", "provider": "drive",
+        "resources": ["wheels", "odometry"],
+        "streams": {"position": {"output": "position.v1", "role": "state",
+                                 "claims": {"odometry": "read"}}},
+        "operations": {"park": {"input": "empty.v1", "output": "parked.v1",
+                                "parameters": {"type": "object"}, "claims": {"wheels": "write"}}},
+    }
+    device.open.return_value = nullcontext(device)
+    device.start.return_value.poll.return_value = {"status": "completed", "result": {"parked": True}}
+    return device
+
+
+@patch("behavior_controllers.__main__.entry_points")
+class DeploymentTests(unittest.TestCase):
+    def test_unrelated_robot_can_run_a_published_operation(self, discover):
+        device = provider()
+        ep = adapter("cart_driver")
+        discover.return_value = [ep]
+        ep.load.return_value.return_value = [device]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text("- park", encoding="utf8")
+            plan, factory = build(path, robot_port=9000)
+        discover.assert_called_once_with(group="behavior_controllers.adapters")
+        ep.load.return_value.assert_called_once_with("cart", 9000, config="office")
+        device.open.assert_not_called()
+        self.assertEqual(plan.entries["park"].claims, {"wheels": "write"})
+        self.assertEqual(plan.state_stream, ("drive", "position"))
+        with Runtime(plan, factory) as runtime:
+            self.assertEqual(runtime.start("park")["result"], {"parked": True})
+        device.start.assert_called_once_with("park", {})
+
+    def test_selection_loads_only_the_requested_adapter(self, discover):
+        one, two = adapter("one"), adapter("two")
+        discover.return_value = [one, two]
+        with self.assertRaisesRegex(ValueError, "--adapter"):
+            connector()
+        with self.assertRaisesRegex(ValueError, "Unknown adapter"):
+            connector("missing")
+        self.assertIs(connector("two"), two.load.return_value)
+        one.load.assert_not_called()
+        two.load.assert_called_once_with()
+
+    def test_missing_and_duplicate_registrations(self, discover):
+        discover.return_value = []
+        with self.assertRaisesRegex(ValueError, "No robot adapter installed"):
+            connector()
+        discover.return_value = [adapter("same"), adapter("same")]
+        with self.assertRaisesRegex(ValueError, "Multiple installed"):
+            connector("same")
+
+
+class ManifestTests(unittest.TestCase):
+    def test_direct_operations_preserve_read_claims(self):
+        device = provider()
+        operations = device.describe.return_value["operations"]
+        operations["locate"] = {"input": "empty.v1", "output": "position.v1",
+                                "parameters": {"type": "object"}, "claims": {"odometry": "read"}}
+        plan, _ = plan_for("cart", ["locate"], [device])
+        self.assertEqual(plan.entries["locate"].claims, {"odometry": "read"})
+        operations["locate"]["claims"].clear()
+        with self.assertRaisesRegex(ValueError, "incompatible schema or access"):
+            plan_for("cart", ["locate"], [device])
+
+    def test_state_stream_is_optional_unique_and_read_only(self):
+        device = provider()
+        streams = device.describe.return_value["streams"]
+        streams["other"] = streams["position"]
+        with self.assertRaisesRegex(ValueError, "Multiple robot state"):
+            plan_for("cart", ["park"], [device])
+        del streams["other"]
+        streams["position"]["claims"]["odometry"] = "write"
+        with self.assertRaisesRegex(ValueError, "shared read"):
+            plan_for("cart", ["park"], [device])
+        streams.clear()
+        plan, _ = plan_for("cart", ["park"], [device])
+        self.assertIsNone(plan.state_stream)

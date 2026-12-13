@@ -1,18 +1,31 @@
 # Robot adapter v1
 
-An adapter tells the controller which streams it can read and which operations it can start. Version 1 defines the Python methods and JSON description for that exchange. One robot service provides the body, camera and audio on the same computer. The controller still sees a Python session and operation handles. The SDKs have no dependency on this repo.
+An adapter tells the controller which streams it can read and which operations it can start. Version 1 defines the Python methods and JSON description for that exchange. The adapter owns the public names, schemas, resource claims and translation to native calls. A third-party SDK can keep its existing API and packaging.
 
 See [Python protocols](../src/behavior_controllers/runtime/provider.py), [validation and resolution](../src/behavior_controllers/runtime/resolve.py) and [compatibility tests](../tests/test_runtime.py).
 
+## Registering an adapter
+
+Install an adapter package in the controller environment. Register a connector in the adapter package's `pyproject.toml`. For example, an adapter for an existing cart SDK could use the following entry point.
+
+```toml
+[project.entry-points."behavior_controllers.adapters"]
+cart = "cart_adapter:connect"
+```
+
+The launcher calls `connect(robot_id, port, config=profile_name)` and expects a list of providers. The robot ID comes from the profile directory and the config from the filename stem. The port defaults to 8764. An in-process adapter can ignore the port. Keep device initialization in `provider.open()` for in-process providers.
+
+With one installed adapter, `uv run behaviors check cart/office` selects it automatically. With several, use `uv run behaviors check cart/office --adapter cart`. The launcher loads only the selected entry point. A missing or ambiguous selection fails before discovery. Applications that already have providers can pass them directly to `plan_for`.
+
 ## Identity and discovery
 
-A deployment supplies one robot ID. A provider implements `describe()` without opening devices or starting operations. Example from the camera adapter:
+A deployment supplies one robot ID. A provider implements `describe()` without opening devices or starting operations. A camera-only deployment can publish a single stream and a snapshot operation.
 
 ```json
 {
   "version": 1,
   "robot_id": "lamp_noodle",
-  "provider": "camera",
+  "provider": "robot",
   "resources": ["camera.rgb"],
   "streams": {
     "camera.rgb": {
@@ -34,26 +47,39 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 - All names are local to a robot. A client can display `lamp_noodle/camera.rgb`. A profile chooses its robot from its parent folder. The YAML contains behavior names only.
 - Resources identify contention. Stream names identify data. Operation names identify calls. Reads share across behaviors. A write excludes readers and other writers. Multiple interfaces can refer to the same resource. Merge claims for one invocation and take the stronger access. A run must acquire all its claims before starting an operation.
 - Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
+- Optionally mark one shared read stream per robot with `"role": "state"`. Its payload must be JSON serializable. The state API reads it only if the provider is already open and the request allows pose data. Otherwise the API returns `null` for state.
 
-## Robot namespaces
+## Lamp deployment
 
-The SDK's `adapter/resources.py` lists selectable resources. Each device in `adapter/profiles/lamp_noodle/laptop.yaml` declares a `resources` list. The service exposes only the named resources. For example, a RealSense entry with `resources: [camera.rgb]` starts only color capture. Omit a device to leave it closed.
+The lamp adapter's `adapter/resources.py` lists selectable resources. Each device in `adapter/profiles/lamp_noodle/laptop.yaml` declares a `resources` list. The service exposes only the named resources. For example, a RealSense entry with `resources: [camera.rgb]` starts only color capture. Omit a device to leave it closed.
 
 Both processes take the robot ID from the parent folder and the config from the YAML filename stem. Use the same short name in both terminals, for example `lamp_noodle/laptop`. The controller sends the robot ID and config on every request. The service rejects mismatches. Discovery includes the simulator URL. The processes share the monotonic clock on one computer. This identity check does not authenticate local clients.
 
-The controller opens a connection per required provider. All providers in a profile share one SDK `Robot`. Multiple clients may read samples. For snapshots, `session.start("capture_frame", {})` returns a handle to a PNG and its original capture timestamp. The controller checks the image age upon receipt, including encoding and transfer time. It rejects future timestamps and frames older than 200 ms. Only consumers that need raw pixels, such as the detector, read `camera.rgb` directly.
+The lamp deployment exposes one `robot` provider with a single inventory for the entire SDK `Robot`. The controller uses one connection for all its streams and operations. Multiple clients may read samples. For snapshots, `session.start("capture_frame", {})` returns a handle to a PNG and its original capture timestamp. The controller checks the image age upon receipt, including encoding and transfer time. It rejects future timestamps and frames older than 200 ms. Only consumers that need raw pixels, such as the detector, read `camera.rgb` directly.
 
 Starting new audio replaces any previous playback. Disconnecting cancels only outputs still playing from that client. The service releases finished operations and retains up to 128 uncollected final states per connection. Older uncollected handles expire. Once the client has read a final state, the handle caches it locally.
 
 ## Robot capabilities
 
-The laptop robot profile uses `capabilities: all` to publish the native lamp catalog. Profiles can also list allowed capabilities individually. The SDK derives write claims from each capability's motion and lighting tracks. An operation with a public `parameters` schema can be listed by name in a controller profile, for example `nod` or `set_light`. A direct behavior forwards its arguments and polls the resulting handle. Composed behaviors such as `acknowledge` can invoke published operations without exposing each operation separately as a behavior.
+The laptop profile uses top-level `capabilities: all` to publish commands mapped in the lamp adapter's `ROBOT_OPERATIONS` when their resources are available. An explicit list can mix camera, speaker and body commands. The adapter rejects an explicit operation with missing prerequisites. Streams such as `audio.input` and `camera.rgb` share the same manifest.
+
+| Operation | Reads | Writes |
+|---|---|---|
+| `aim_light_at` | `camera.rgb` | `lamp.motion` |
+| `capture_frame` | `camera.rgb` | None |
+| `audio.output` | None | `audio.output` |
+| All three dances | None | `lamp.motion`, `lamp.led`, `audio.output` |
+| `stop` | None | Motion, LEDs and the configured speaker |
+
+Image aiming checks the active frame dimensions and uses stored calibration. Each dance plays the SDK's bundled WAV and the matching body score. Its handle tracks completion and cancellation across all three outputs.
+
+An operation with a public `parameters` schema and resource claims can be listed by name in a controller profile, for example `nod` or `set_light`. A direct behavior acquires the adapter's read and write claims, forwards its arguments and polls the resulting handle. Composed behaviors such as `acknowledge` can invoke published operations without exposing each operation separately as a behavior.
 
 A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 
 ## Session and operation lifecycle
 
-1. `provider.open()` is a context manager. Enter once per required provider after static validation. Return only when the device is usable, or raise an exception with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
+1. `provider.open()` is a context manager. Enter once per required provider after static validation. The lamp service opens selected devices at startup. Its in-process adapter opens each device on first use. Report failures with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
 2. `session.latest(stream)` returns `(observed_at, payload)`. Use monotonic seconds in the controller clock domain. Callers treat samples as read-only. Never silently replace a missing sample with an empty success. Multiple readers use the same session.
 3. `session.start(name, arguments)` validates inputs and returns a handle. `handle.poll()` reports a dictionary with `status` and `result`. Status is `running`, `completed` or `cancelled`. Successful completion makes the result available. Immediate operations are complete on first poll. Report device errors by raising an exception. `cancel()` is idempotent and affects only that handle.
 4. The controller arbitrates resource claims among its behaviors. A direct SDK command bypasses the controller and replaces the affected outputs, even across clients. A partially interrupted action remains running while its other outputs play, then reports `cancelled`. Background readers can call `latest` concurrently. No provider is allowed to move the body merely to validate an interface.
@@ -63,7 +89,7 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 | Schema ID | Meaning |
 |---|---|
 | `empty.v1` | Empty argument object |
-| `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. Only advertise this operation when calibrated. The simulator uses a fixed plane in the lamp base frame. |
+| `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. Only advertise this operation with a calibrated RGB camera. The simulator uses a fixed plane in the lamp base frame. |
 | `joint-targets.v1` | Joint names and target angles in degrees in a joints object, with optional duration_s |
 | `greeting-target.v1` | A target object with base-frame x, y and z in metres |
 | `light.v1` | At least one of brightness from 0 to 1 and color as #RRGGBB |
@@ -79,4 +105,4 @@ The detector's `object-tracks.v1` is a behavior output. Its immutable scene carr
 
 ## Adding another provider
 
-Implement the three protocols, declare only supported operations and expose explicit claims. Register the provider in the deployment launcher and pass it to the generic resolver. Test missing calibration, incorrect IDs, simultaneous claims, cancellation on shutdown and wrong schema IDs. The SDK can keep its native API. New behavior declarations depend only on the public provider interfaces.
+Implement the three protocols, declare only supported operations and expose explicit claims. Return the provider from the adapter's connector. Test missing calibration, incorrect IDs, simultaneous claims, cancellation on shutdown and wrong schema IDs. See the [deployment tests](../tests/test_deployment.py) for an example that uses no lamp SDK.
