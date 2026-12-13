@@ -1,0 +1,166 @@
+# Adding a new behavior
+
+Start with the [contract and lifecycle](behavior-contract.md) for the field definitions, execution phases and failure model. The [adapter guide](adapter-v1.md) lists the lamp's operation schemas and resources.
+
+## Choose the smallest implementation
+
+| Goal | Implementation |
+|---|---|
+| Expose a single published operation with parameters | Add its name to the controller profile. The [capability wrapper](../src/behavior_controllers/behaviors/capability.py) supplies a handler. |
+| Combine existing behaviors | Define a `body` using [composition steps](../src/behavior_controllers/schema/composition.py). |
+| React to live data, keep state or issue several commands | Implement a [BehaviorHandler](../src/behavior_controllers/runtime/handler.py). |
+| Add hardware support | Publish the operation or stream through the adapter before declaring its controller dependency. |
+
+## Add a handler using the existing lifecycle
+
+This example reads the lamp's neutral flag and returns it. It also publishes a named event for other behaviors. Save it as `src/behavior_controllers/behaviors/read_neutral.py`.
+
+```python
+from ..runtime.handler import BehaviorHandler
+from ..schema.behavior import Behavior
+from ..schema.dependencies import DependencyCheck
+
+STATE = {
+    "type": "object",
+    "properties": {"neutral": {"type": "boolean"}},
+    "required": ["neutral"],
+    "additionalProperties": False,
+}
+
+
+class ReadNeutral(BehaviorHandler):
+    def poll(self):
+        timestamp, state = self.ctx.latest("lamp.state")
+        result = {"neutral": state["is_neutral"]}
+        self.ctx.emit("pose_checked", result)
+        return result
+
+
+SPEC = Behavior(
+    name="read_neutral",
+    description="Read the lamp's current neutral flag.",
+    execution="immediate",
+    handler=ReadNeutral,
+    dependencies=(
+        DependencyCheck("streams", "lamp.state", "lamp-state.v1", access="read"),
+    ),
+    result_schema=STATE,
+    emits={"pose_checked": STATE},
+)
+```
+
+1. Import the module in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and include it in the tuple used to build `CATALOG`. A simple behavior fits in one module. Keep a larger behavior and its helpers together like [detect_objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py).
+2. Add `- read_neutral` to [the controller profile](../profiles/lamp_noodle/laptop.yaml). Enable every child and launch dependency too. The lamp adapter already publishes `lamp.state` in this deployment.
+3. With the robot service running, use the following commands from the controller checkout. Stop the previous controller before running the readiness or serve commands.
+
+```powershell
+uv run behaviors check lamp_noodle/laptop
+uv run behaviors ready lamp_noodle/laptop
+uv run behaviors serve lamp_noodle/laptop
+```
+
+4. In a second terminal, start the behavior and inspect the receipt.
+
+```powershell
+$api = 'http://127.0.0.1:8765/api/v1'
+$run = Invoke-RestMethod -Method Post -Uri "$api/actions/run_behavior" -ContentType application/json -Body '{"name":"read_neutral"}'
+$run.result
+Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
+```
+
+5. Add deterministic tests for the result, invalid arguments, a missing stream, and a failing read. Check that resources return on failure. For long-running work, test cancellation and timeouts with a fake clock.
+
+### Handler rules
+
+Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a declared operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and handles and call the base method as needed. A start failure may leave initialization incomplete.
+
+For live data, declare a launch producer's `provides` schema ID and expose an `output` property. The consumer declares `DependencyCheck("ready", "detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object.py) for argument validation, target selection, loan handling and hold/resume events. Keep worker-thread observations immutable. Emit controller events from the controller thread.
+
+## Compose existing behaviors
+
+The optional [dance_from_neutral](../src/behavior_controllers/behaviors/dance_from_neutral.py) example is already registered. Enable it by adding `neutral` and `dance_from_neutral` to the laptop profile, which already enables `dance_gangnam`. The original three dance buttons retain their direct SDK semantics. The composite can move the lamp back to neutral after you press Stop.
+
+```mermaid
+flowchart LR
+    A[Reserve motion, LEDs, audio and state] --> B{Already neutral?}
+    B -->|No| C[Call neutral]
+    B -->|Yes| D[Check neutral flag]
+    C --> D
+    D -->|Pass| E[Call dance_gangnam]
+    D -->|Fail| F[Cleanup]
+    E -->|Success, failure or stop| F
+    F --> G[Call neutral if needed]
+    G --> H{Verified neutral?}
+    H -->|Yes| I[Release claims]
+    H -->|No| J[Recover and recheck]
+```
+
+A condition only observes state. A setup or cleanup action can change it. A child uses the same contract as any other behavior and can itself compose more children. The default maximum child depth is 16, with the root at zero. Override `Runtime(..., max_depth=...)` to adjust it. The resolver rejects cycles even in a conditional branch.
+
+```python
+from ..schema.behavior import Behavior
+from ..schema.composition import Call, parallel, retry, sequence
+
+SPEC = Behavior(
+    name="greet_and_capture",
+    execution="finite",
+    body=sequence(
+        parallel(Call("acknowledge"), Call("blink", optional=True)),
+        retry(Call("capture_frame"), attempts=2),
+    ),
+    timeout_s=15,
+)
+```
+
+Enable all three child names in the same profile. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
+
+| Step | Completion and result |
+|---|---|
+| `Call(name, arguments)` | Wait for its receipt and return its result. Use `forward_arguments=True` to forward parent input, then override individual keys with the call's arguments. |
+| `sequence(*steps)` | Execute in order and return the final result. A required failure stops the sequence. |
+| `parallel(*steps)` | Drive branches together. Return an object with `results` in declaration order. Cancel siblings on required failure. |
+| `race(*steps)` | First success wins. Cancel the remaining branches and wait for their cleanup. Fail when all fail. |
+| `when(condition, step)` | Evaluate once, skip with an empty result if false. |
+| `fallback(*steps)` | Try alternatives in order until one succeeds. |
+| `retry(step, attempts=n)` | Up to n total attempts, yielding to the controller between retries. |
+| `loop(step, while_true=condition, limit=n)` | Check the condition each time, execute at most n times, return the last result or an empty object. |
+
+Call `retry` only for operations where repeating a partial attempt is acceptable. Each attempt has a distinct child ID. Cancellation drains descendants before releasing parent resources. A failed child is recorded under `cause`. The [lifecycle tests](../tests/test_lifecycle.py) cover nested causes and cancellation.
+
+## Choose triggers
+
+Import the trigger constants and factories from [schema/triggers.py](../src/behavior_controllers/schema/triggers.py). Supplying a tuple replaces the default triggers.
+
+| Declaration | Effect |
+|---|---|
+| `(EXPLICIT, SCHEDULED, CHILD)` | Default. HTTP start, API schedules and calls by parents. |
+| `(CHILD,)` | Private to compositions. |
+| `(LAUNCH,)` | Singleton ongoing service. Supply a positive `ready_timeout_s`. Override `ready()` to test worker readiness. |
+| `(EXPLICIT, periodic(15))` | Allow direct starts and automatically run every 15 seconds while the profile is active. |
+| `(on_event("pose_checked", source="read_neutral"),)` | Receive the example handler's payload as the argument object. Set the receiver's `arguments` schema to accept it. Omit source to accept any producer of that name. |
+
+An emitted event starts an independent root on a controller dispatch pass. It does not keep the producer alive. Its payload must satisfy the producer's event schema and is validated again against the receiver's input schema. Delivery is queued to avoid recursive calls. A behavior name already in the causal path is skipped, and the queue holds at most 1,024 pending events. Receipt entries such as `acquiring` and `returned` are diagnostics. Only `ctx.emit` publishes an event.
+
+### Schedule via HTTP
+
+This example schedules a frame capture after five seconds and then every thirty seconds. Omit `interval_s` for a one-shot timer.
+
+```powershell
+$api = 'http://127.0.0.1:8765/api/v1'
+$task = Invoke-RestMethod -Method Post -Uri "$api/actions/schedule_behavior" -ContentType application/json -Body '{"name":"capture_frame","arguments":{},"delay_s":5,"interval_s":30}'
+Invoke-RestMethod -Uri "$api/schedules"
+$body = @{schedule_id=$task.schedule_id} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$api/actions/cancel_schedule" -ContentType application/json -Body $body
+```
+
+Schedules use relative seconds, are held in memory and disappear on shutdown. Missed intervals coalesce into one start. One-shot entries disappear when fired. Cancelling a schedule stops future starts. Use `cancel_run` separately for an active invocation.
+
+## Extending the behavior contract itself
+
+A new handler, condition, configuration value or composed behavior normally needs no framework changes. Change the contract when multiple behaviors need a new shared guarantee.
+
+1. Define the field or type under [schema](../src/behavior_controllers/schema/). Use an explicit unit, a meaningful default and a stable public name. Decide how existing declarations migrate.
+2. In [validation.py](../src/behavior_controllers/runtime/validation.py) reject unsupported combinations and describe the public data without leaking callbacks. In [dependency_resolver.py](../src/behavior_controllers/runtime/dependency_resolver.py) include any new child edges and physical claims before cycle detection and startup.
+3. Implement enforcement in the module that owns it. Use [lifecycle.py](../src/behavior_controllers/runtime/lifecycle.py) for phase transitions, [composition.py](../src/behavior_controllers/runtime/composition.py) for child policies, [resource_manager.py](../src/behavior_controllers/runtime/resource_manager.py) for grants or [scheduler.py](../src/behavior_controllers/runtime/scheduler.py) for triggers.
+4. Define outcomes on validation failure, cancellation, timeout and cleanup failure. Update receipts, [HTTP routes](../src/behavior_controllers/api.py), the dashboard and this documentation in the same change.
+5. Test the declaration through `resolve`, inspect the JSON plan and run the behavior with mocks. Add a negative test that would fail if the field were silently ignored. Run `uv run --inexact python -m unittest discover -s tests -v` and, for dashboard changes, `uv run --inexact --with playwright python scripts/browser_smoke.py`.

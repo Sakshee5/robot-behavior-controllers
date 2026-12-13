@@ -1,4 +1,5 @@
 """Loopback control API. A single event loop serializes commands and ticks."""
+
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -43,9 +44,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data((UI / "index.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/api/v1/actions":
             provider = next(iter(rt.plan.providers.values()), None)
-            return self.send_data(dict(rt.plan.describe(), viewer_url=getattr(provider, "viewer_url", None)))
+            return self.send_data(
+                dict(rt.plan.describe(), viewer_url=getattr(provider, "viewer_url", None))
+            )
         if path == "/api/v1/resources":
-            return self.send_data(rt.board.snapshot())
+            return self.send_data(rt.resources.snapshot())
+        if path == "/api/v1/schedules":
+            return self.send_data([rt.triggers.describe(k) for k in rt.triggers.schedules])
         if path == "/api/v1/state":
             rt.tick()
             state = None
@@ -54,12 +59,33 @@ class Handler(BaseHTTPRequestHandler):
                 provider, stream = rt.plan.state_stream
                 if provider in rt.sessions:
                     state = rt.sessions[provider].latest(stream)[1]
-            return self.send_data(dict(robot_id=rt.plan.robot, ready=rt.ready, fault=rt.fault,
-                                       state=state, resources=rt.board.snapshot(),
-                                       active=[r.receipt() for r in rt.active.values()],
-                                       history=[{k: r[k] for k in ("name", "reason", "detail", "cleanup_error",
-                                                                  "return_error") if k in r}
-                                                for r in reversed(rt.history.values())][:12]))
+            return self.send_data(
+                {
+                    "robot_id": rt.plan.robot,
+                    "ready": rt.ready,
+                    "health": rt.health,
+                    "fault": rt.fault,
+                    "state": state,
+                    "resources": rt.resources.snapshot(),
+                    "active": [r.receipt() for r in rt.active.values()],
+                    "history": [
+                        {
+                            k: r[k]
+                            for k in (
+                                "name",
+                                "reason",
+                                "detail",
+                                "category",
+                                "run_id",
+                                "status",
+                                "parent_run_id",
+                            )
+                            if k in r
+                        }
+                        for r in reversed(rt.history.values())
+                    ][:12],
+                }
+            )
         if path.startswith("/api/v1/runs/"):
             try:
                 return self.send_data(rt.get(path.split("/")[-1]))
@@ -78,10 +104,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Invalid request size")
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
-                raise ValueError("Expected JSON object")
+                raise TypeError("Expected JSON object")
             rt = self.server.runtime
             if self.path == "/api/v1/actions/run_behavior":
                 receipt = rt.start(body["name"], body.get("arguments"))
+            elif self.path == "/api/v1/actions/schedule_behavior":
+                if not rt.ready:
+                    raise RuntimeError(rt.fault or "Profile not running")
+                receipt = rt.triggers.schedule(
+                    body["name"], body.get("arguments"), body.get("delay_s", 0), body.get("interval_s")
+                )
+            elif self.path == "/api/v1/actions/cancel_schedule":
+                receipt = rt.triggers.cancel(body["schedule_id"])
             elif self.path == "/api/v1/actions/cancel_run":
                 receipt = rt.cancel(body["run_id"])
             else:
@@ -96,4 +130,4 @@ class Handler(BaseHTTPRequestHandler):
 def serve(runtime, port):
     with Server(runtime, port) as server:
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
-        server.serve_forever(poll_interval=.02)
+        server.serve_forever(poll_interval=0.02)

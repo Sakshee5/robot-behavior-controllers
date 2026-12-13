@@ -1,14 +1,18 @@
 """Allow explicitly listed robot skills to run alongside composed behaviors."""
-from .schema.contract import Behavior, Check, Handler
+
+from ..runtime.handler import BehaviorHandler
+from ..schema.behavior import Behavior
+from ..schema.dependencies import DependencyCheck
 
 
-class Capability(Handler):
+class Capability(BehaviorHandler):
     def __init__(self, context, spec):
         super().__init__(context, spec)
         self.name = spec.name
 
     def prepare(self, arguments):
         self.arguments = arguments
+        return arguments
 
     def start(self):
         self.operation = self.ctx.start(self.name, self.arguments)
@@ -29,6 +33,13 @@ def with_capabilities(catalog, providers):
                 continue
             # The resolver retains the individual claims, including mixed reads and writes.
             access = "write" if "write" in op["claims"].values() else "read"
-            check = Check("operations", name, op["output"], op["input"], access)
-            result[name] = Behavior(name, Capability, (check,), "finite", arguments=op["parameters"])
+            check = DependencyCheck("operations", name, op["output"], op["input"], access)
+            result[name] = Behavior(
+                name,
+                "finite",
+                Capability,
+                dependencies=(check,),
+                arguments=op["parameters"],
+                description=op.get("description", ""),
+            )
     return result

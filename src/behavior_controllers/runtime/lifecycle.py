@@ -1,0 +1,169 @@
+"""Drive one invocation through admission, work, cleanup and bounded recovery."""
+
+from ..schema.lifecycle import BehaviorFailure, Health, Outcome, Phase
+from ..schema.lifecycle import FailureCategory as Category
+from .composition import execute, stop_children
+from .validation import validate_payload
+
+
+def check(conditions, handler):
+    for condition in conditions:
+        if not condition.test(handler):
+            raise BehaviorFailure(condition.reason)
+
+
+def acquire(run):
+    runtime = run.runtime
+    run.transition(Phase.ACQUIRING)
+    run.category = Category.RESOURCE
+    while True:
+        if runtime.fault and not run.parent:
+            raise BehaviorFailure("controller_fault", runtime.fault, category=Category.DEPENDENCY)
+        if runtime.clock() - run.started_at >= run.spec.acquisition_timeout_s:
+            raise BehaviorFailure("acquisition_timeout", category=Category.TIMEOUT)
+        if not runtime.admit(run):
+            yield
+            continue
+        try:
+            runtime.resources.acquire(run)
+            run.acquired = True
+            return
+        except BehaviorFailure as exc:
+            waiting = exc.reason == "resource_busy" and run.spec.resources.wait
+            if exc.reason == "interrupt_pending" or waiting:
+                yield
+            else:
+                raise
+
+
+def work(run):
+    yield from acquire(run)
+    spec = run.spec
+    run.transition(Phase.PREPARING)
+    run.category = Category.PRECONDITION
+    yield from execute(run, spec.setup)
+    check(spec.preconditions, run.handler)
+    run.transition(Phase.RUNNING)
+    run.category = Category.INVARIANT
+    check(spec.invariants, run.handler)
+    run.category = Category.EXECUTION
+    if spec.body is not None:
+        result = yield from execute(run, spec.body)
+    else:
+        run.handler.start()
+        while True:
+            result = run.handler.poll()
+            if result is not None:
+                break
+            if spec.execution == "immediate":
+                raise BehaviorFailure("immediate_result_missing")
+            yield
+    run.category = Category.INVARIANT
+    check(spec.invariants, run.handler)
+    run.category = Category.POSTCONDITION
+    return validate_payload(spec.result_schema, result)
+
+
+def guard(run):
+    if run.spec.timeout_s is not None and run.runtime.clock() - run.started_at >= run.spec.timeout_s:
+        raise BehaviorFailure("execution_timeout", category=Category.TIMEOUT)
+    for name in run.entry.dependencies:
+        worker = run.runtime.by_name(name)
+        if worker is None or worker.phase not in (Phase.RUNNING, Phase.SUSPENDED):
+            raise BehaviorFailure("dependency_failed", name, category=Category.DEPENDENCY)
+    if run.phase in (Phase.RUNNING, Phase.SUSPENDED):
+        run.category = Category.INVARIANT
+        check(run.spec.invariants, run.handler)
+        run.category = Category.EXECUTION
+
+
+def finish(run):
+    """Postconditions apply to all acquired exits, including cancellation."""
+    spec = run.spec
+    run.transition(Phase.FINALIZING)
+    run.exit_deadline = run.runtime.clock() + spec.cleanup_timeout_s
+    failures = yield from stop_children(run.children)
+    if failures:
+        run.fail(BehaviorFailure("child_cleanup_failed", cause=failures[0]), Category.CLEANUP)
+    try:
+        run.close_handler()
+    except Exception as exc:  # noqa: BLE001 - continue with declared cleanup after driver errors
+        run.fail(exc, Category.CLEANUP)
+        run.runtime.fault_run(run)
+    try:
+        yield from execute(run, spec.cleanup)
+    except Exception as exc:  # noqa: BLE001 - always drain children and verify postconditions
+        run.fail(exc, Category.CLEANUP)
+        run.runtime.fault_run(run)
+        yield from stop_children(run.children)
+    try:
+        check(spec.postconditions, run.handler)
+    except Exception as exc:  # noqa: BLE001 - an unreadable state also requires recovery
+        run.fail(exc, Category.POSTCONDITION)
+        if spec.recovery is None:
+            run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
+            return
+        run.transition(Phase.RECOVERING)
+        run.exit_deadline = run.runtime.clock() + spec.recovery_timeout_s
+        try:
+            yield from execute(run, spec.recovery)
+            check(spec.postconditions, run.handler)
+            run.fields["recovered"] = True
+            if not run.runtime.fault:
+                run.runtime.health = Health.DEGRADED
+        except Exception as recovery_error:  # noqa: BLE001 - escalate any unresolved recovery
+            run.fail(recovery_error, Category.RECOVERY)
+            run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
+            yield from stop_children(run.children)
+
+
+def abort_exit(run, reason):
+    """Last resort when a cleanup tree exceeds its budget. Never start more work."""
+    for child in list(run.children.values()):
+        abort_exit(child, reason)
+    run.driver.close()
+    run.fail(BehaviorFailure(reason), Category.TIMEOUT)
+    if run.acquired:
+        try:
+            run.close_handler()
+        except Exception as exc:  # noqa: BLE001 - preserve the deadline fault even if closing fails
+            run.fail(exc, Category.CLEANUP)
+    run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
+    run.runtime.complete(run)
+
+
+def advance(run):
+    if run.phase == Phase.TERMINATED:
+        return
+    if run.phase not in (Phase.FINALIZING, Phase.RECOVERING):
+        try:
+            if run.cancel_reason:
+                run.outcome = Outcome.CANCELLED
+                run.fields = {"reason": run.cancel_reason}
+            else:
+                guard(run)
+                next(run.driver)
+                return
+        except StopIteration as done:
+            run.outcome = Outcome.SUCCESS
+            run.fields = {"reason": "completed", "result": done.value}
+        except Exception as exc:  # noqa: BLE001 - handler failures must enter finalization
+            run.fail(exc, run.category)
+            if run.fields["category"] == Category.CLEANUP:
+                run.runtime.fault_run(run)
+        run.driver.close()
+        if not run.acquired:
+            run.runtime.complete(run)
+            return
+        run.driver = finish(run)
+    elif run.runtime.clock() >= run.exit_deadline:
+        abort_exit(run, "recovery_timeout" if run.phase == Phase.RECOVERING else "cleanup_timeout")
+        return
+    try:
+        next(run.driver)
+    except StopIteration:
+        run.runtime.complete(run)
+    except Exception as exc:  # noqa: BLE001 - last resort to release reservations on exit
+        run.fail(exc, Category.CLEANUP)
+        run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
+        run.runtime.complete(run)

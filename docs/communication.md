@@ -74,7 +74,7 @@ Raw frames and audio use binary buffers. [Capture frame](../src/behavior_control
 
 The [launcher](../src/behavior_controllers/__main__.py) loads one installed Python plugin from the `behavior_controllers.adapters` entry point group. The lamp registers `lamp = "robot_lamp_sdk.adapter:connect"`. Loading a plugin selects Python code. That code decides whether to open a socket, subscribe to messages or call an SDK in memory.
 
-The launcher calls `connect(robot_id, port, config=profile_name)` and receives a list of providers. An adapter that has no use for the port can ignore it. The [Python protocols](../src/behavior_controllers/runtime/provider.py) define what each provider must offer.
+The launcher calls `connect(robot_id, port, config=profile_name)` and receives a list of providers. An adapter that has no use for the port can ignore it. The [Python protocols](../src/behavior_controllers/adapters/protocols.py) define what each provider must offer.
 
 | Controller call | What the adapter provides |
 | --- | --- |
@@ -104,9 +104,9 @@ For commands, publishing a message alone doesn't establish that motion finished.
 
 | Goal | What to do |
 | --- | --- |
-| Reuse a behavior on a new robot | [Register an adapter](adapter-v1.md#registering-an-adapter) and enable compatible behaviors in the robot's profile. The [resolver](../src/behavior_controllers/runtime/resolve.py) checks names, schema IDs and access before opening sessions. The adapter must also preserve units and meaning. |
+| Reuse a behavior on a new robot | [Register an adapter](adapter-v1.md#registering-an-adapter) and enable compatible behaviors in the robot's profile. The [resolver](../src/behavior_controllers/runtime/dependency_resolver.py) checks names, schema IDs and access before opening sessions. The adapter must also preserve units and meaning. |
 | Add sensors or separate SDKs to one robot | One connector can return several providers. Give each a unique provider ID and keep stream and operation names unambiguous. Use the same resource name when two operations contend for the same hardware. |
-| Run more behaviors together | Share read access and reuse producer outputs such as object tracks. The [resource manager](../src/behavior_controllers/runtime/resources.py) coordinates writes within one runtime. For example, `acknowledge` can borrow motion while detection continues. |
+| Run more behaviors together | Share read access and reuse producer outputs such as object tracks. The [resource manager](../src/behavior_controllers/runtime/resource_manager.py) coordinates writes within one runtime. For example, `acknowledge` can borrow motion while detection continues. |
 | Run multiple independent robots | Use a separate controller runtime and robot ID per robot. For local lamp deployments, assign distinct service and dashboard ports and separate devices. Fleet-wide scheduling and shared resource ownership would need another coordination layer. |
 | Increase sensor throughput | The lamp client serializes requests on one connection. A large frame can delay a motion command. Measure frame age and command latency before splitting data and control traffic or moving detection closer to the camera. |
 | Connect across machines | The lamp service binds to loopback and assumes a shared monotonic clock. Robot and profile checks provide no authentication. A distributed adapter needs a plan for access control, clock conversion, timeouts and commands left running after a disconnect. |

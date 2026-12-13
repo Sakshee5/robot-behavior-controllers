@@ -4,6 +4,8 @@ Run `uv run noodle` in [robot_lamp_sdk](https://github.com/Sakshee5/robot-lamp-s
 
 See [How the controller communicates with robots](docs/communication.md) for the path from Python to the lamp, how ROS 2 or Zenoh adapters could fit, and what changes as you add robots.
 
+See [the behavior contract and lifecycle](docs/behavior-contract.md) for the run state diagram, outcomes, resource ownership and recovery. [Adding a new behavior](docs/adding-a-behavior.md) covers writing handlers, composing children, triggering runs and extending the schema.
+
 ## Run coordinated behaviors
 
 The controller installs independently of any robot SDK. For the lamp deployment, keep the two checkouts beside each other. Install the viewer once with `npm.cmd --prefix sim ci --ignore-scripts` in the SDK. In the controller checkout, install the lamp adapter into the project environment.
@@ -48,7 +50,10 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_beh
 | GET /api/v1/resources | Owners per local resource |
 | POST /api/v1/actions/run_behavior | Start an explicit behavior by name with optional arguments |
 | GET /api/v1/runs/{run_id} | Live or retained receipt |
-| POST /api/v1/actions/cancel_run | End a run by run_id |
+| POST /api/v1/actions/cancel_run | Request cancellation of a root by run_id |
+| POST /api/v1/actions/schedule_behavior | Schedule one or more starts using delay_s and optional interval_s |
+| GET /api/v1/schedules | List active timers and their last run IDs |
+| POST /api/v1/actions/cancel_schedule | Stop future starts by schedule_id |
 
 ```powershell
 $body = '{"name":"follow_object","arguments":{"object":"bottle"}}'
@@ -59,18 +64,15 @@ Tracked requests return HTTP 200. Inspect status and terminal reason. A new targ
 
 ## Where to extend it
 
-1. To connect a new robot, [register an adapter](docs/adapter-v1.md#registering-an-adapter) that implements the [provider protocols](src/behavior_controllers/runtime/provider.py). The adapter can wrap an unchanged third-party SDK.
-2. Declare a [behavior](src/behavior_controllers/behaviors/schema/contract.py) with startup_dependency_checks, argument metadata, start mode and rules. Implement its handler next to its declaration. For example, see [capture](src/behavior_controllers/behaviors/capture_frame.py) and [follow](src/behavior_controllers/behaviors/follow_object.py).
-3. Register it in the [catalog](src/behavior_controllers/behaviors/__init__.py) and list it in an instance's YAML. The [resolver](src/behavior_controllers/runtime/resolve.py) validates enabled dependencies and derives physical claims. A ready dependency must be a listed launch service with the expected output. A declared dependency only requires inclusion. Pass a named check evaluator to resolve for additional checks.
-4. Test startup failure and cleanup as well as success. Use the HTTP API for new behaviors. The starter dashboard has a target field for object following and buttons for explicit behaviors.
-
-This version supports explicit requests, launch workers, single-resource loans, shared reads and a same-machine hardware service. Event and schedule triggers, complex replacement policies, voice behaviors, cross-machine transports and the full offline explorer remain future work.
+- [Add a behavior](docs/adding-a-behavior.md) or enable an existing SDK operation by name.
+- [Register an adapter](docs/adapter-v1.md#registering-an-adapter) that implements the [provider protocols](src/behavior_controllers/adapters/protocols.py).
+- [Read the contract](docs/behavior-contract.md) before changing arbitration or execution. Successful cancellation returns `CANCELLED`. A run in `FINALIZING` can still own resources. The optional `dance_from_neutral` example demonstrates setup and restoration without changing the seven default behaviors.
 
 ## Verification
 
 ```powershell
-uv run python -m unittest discover -s tests -v
-uv run --with playwright python scripts/browser_smoke.py
+uv run --inexact python -m unittest discover -s tests -v
+uv run --inexact --with playwright python scripts/browser_smoke.py
 ```
 
 The deployment tests run without the lamp SDK. Install the lamp adapter as above to include the runtime integration tests and run the browser test. The browser test uses installed Chrome, temporary loopback servers and mock devices. Stop any other lamp_noodle controller first. Neither suite needs physical hardware.

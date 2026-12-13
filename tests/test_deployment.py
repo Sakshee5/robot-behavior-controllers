@@ -5,7 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from behavior_controllers.__main__ import build, connector, plan_for
+from behavior_controllers.__main__ import build, plan_for
+from behavior_controllers.adapters.discovery import connector
 from behavior_controllers.runtime.controller import Runtime
 
 
@@ -30,7 +31,7 @@ def provider():
     return device
 
 
-@patch("behavior_controllers.__main__.entry_points")
+@patch("behavior_controllers.adapters.discovery.entry_points")
 class DeploymentTests(unittest.TestCase):
     def test_unrelated_robot_can_run_a_published_operation(self, discover):
         device = provider()

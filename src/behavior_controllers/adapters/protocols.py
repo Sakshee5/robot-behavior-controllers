@@ -1,5 +1,7 @@
 """Controller-side structural interface. SDKs do not import the controller."""
-from typing import ContextManager, Protocol
+
+from contextlib import AbstractContextManager
+from typing import Protocol
 
 
 class Operation(Protocol):
@@ -14,4 +16,4 @@ class Session(Protocol):
 
 class Provider(Protocol):
     def describe(self) -> dict: ...
-    def open(self) -> ContextManager[Session]: ...
+    def open(self) -> AbstractContextManager[Session]: ...

@@ -79,10 +79,9 @@ def main():
             check_viewer(page)
             expect(page.locator("#motion")).to_have_text("Neutral")
             sdk.execute("set_light", {"brightness": .42, "color": "#ffaa77"})
-            with page.expect_response(url + "state") as response:
-                page.wait_for_timeout(100)
-            assert response.value.json()["led"]["brightness"] == .42
+            # A state request sent before set_light may still be in flight.
             expect(page.locator("#light")).to_have_text("LED 42%")
+            assert page.request.get(url + "state").json()["led"]["brightness"] == .42
             expect(page.locator("#light")).to_have_css("--led", "#ffaa77")
             with patch.object(sdk.body, "clock", return_value=monotonic()) as clock:
                 receipt = sdk.execute("aim_light_at", dict(x=.5, y=.5, aspect=4/3))

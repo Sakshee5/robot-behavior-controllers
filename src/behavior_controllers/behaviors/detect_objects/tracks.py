@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from itertools import count
 from math import hypot, inf
 
-from ..schema.contract import TRACK_RETENTION_S
+TRACK_RETENTION_S = 1.0
 
 
 @dataclass(frozen=True)

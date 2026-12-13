@@ -4,10 +4,10 @@ from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
 from threading import Thread
+from time import monotonic
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from unittest.mock import MagicMock, Mock, patch
-from time import monotonic
 
 import numpy as np
 
@@ -15,20 +15,19 @@ if find_spec("robot_lamp_sdk") is None:
     raise unittest.SkipTest("Lamp integration tests require the optional lamp adapter")
 
 from robot_lamp_sdk import Calibration, Robot
+from robot_lamp_sdk.adapter import LampAdapter, RobotAdapter, load_profile
+from robot_lamp_sdk.adapter.service import server
 from robot_lamp_sdk.audio import Microphone, Speaker
 from robot_lamp_sdk.camera import Camera, RealSense
-from robot_lamp_sdk.adapter import RobotAdapter, load_profile
-from robot_lamp_sdk.adapter.service import server
-from robot_lamp_sdk.adapter import LampAdapter
 
 from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
-from behavior_controllers.behaviors.schema.contract import Check
 from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.runtime.resolve import profile, resolve
-
+from behavior_controllers.runtime.dependency_resolver import profile, resolve
+from behavior_controllers.schema.dependencies import DependencyCheck
+from behavior_controllers.schema.triggers import Trigger
 
 PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
@@ -58,13 +57,13 @@ class ProfileTests(unittest.TestCase):
         sdk = Robot(camera=RealSense(rgbd=True, pointcloud=True), microphone=Microphone(), speaker=Speaker())
         providers = [RobotAdapter("lamp_test", robot=sdk)]
         checks = (
-            Check("streams", "camera.rgb", "bgr8.v1", access="read"),
-            Check("streams", "camera.rgbd", "aligned-rgbd.v1", access="read"),
-            Check("streams", "camera.pointcloud", "xyz-metres.v1", access="read"),
-            Check("streams", "audio.input", "mono-f32.v1", access="read"),
-            Check("operations", "audio.output", "empty.v1", "mono-f32.v1", "write"),
+            DependencyCheck("streams", "camera.rgb", "bgr8.v1", access="read"),
+            DependencyCheck("streams", "camera.rgbd", "aligned-rgbd.v1", access="read"),
+            DependencyCheck("streams", "camera.pointcloud", "xyz-metres.v1", access="read"),
+            DependencyCheck("streams", "audio.input", "mono-f32.v1", access="read"),
+            DependencyCheck("operations", "audio.output", "empty.v1", "mono-f32.v1", "write"),
         )
-        spec = replace(CATALOG["acknowledge"], name="devices", startup_dependency_checks=checks)
+        spec = replace(CATALOG["acknowledge"], name="devices", dependencies=checks)
         entry = self.plan(["devices"], providers, {"devices": spec}).entries["devices"]
         self.assertEqual(entry.ports["camera.rgbd"], "robot")
         for check in checks:
@@ -77,11 +76,32 @@ class ProfileTests(unittest.TestCase):
         with Runtime(plan, factory) as rt:
             dance = rt.start("dance_gangnam")
             for resource in ("lamp.motion", "lamp.led", "audio.output"):
-                self.assertEqual(rt.board.snapshot()[resource], {dance["run_id"]: "write"})
+                self.assertEqual(rt.resources.snapshot()[resource], {dance["run_id"]: "write"})
             self.assertEqual(rt.start("nod")["reason"], "resource_busy")
             rt.cancel(dance["run_id"])
             robot.speaker.play.return_value.cancel.assert_called_once()
-            self.assertFalse(any(rt.board.snapshot().values()))
+            self.assertFalse(any(rt.resources.snapshot().values()))
+
+    def test_nested_dance_restores_neutral_after_cancel(self):
+        plan, model = local_plan(names=["dance_from_neutral", "neutral", "dance_gangnam", "nod"])
+        robot = plan.providers["robot"].robot
+        now = 100.
+        robot.body.clock = lambda: now
+        with Runtime(plan, model, clock=lambda: now) as rt:
+            run = rt.start("dance_from_neutral")
+            self.assertEqual(rt.get(run["child_run_ids"][0])["name"], "dance_gangnam")
+            now += .5
+            self.assertFalse(robot.body.state()["is_neutral"])
+            cancelling = rt.cancel(run["run_id"])
+            self.assertEqual(cancelling["phase"], "FINALIZING")
+            self.assertEqual(rt.start("nod")["reason"], "resource_busy")
+            now += 3
+            rt.tick()
+            final = rt.get(run["run_id"])
+            self.assertEqual(final["status"], "CANCELLED")
+            self.assertEqual(rt.get(final["child_run_ids"][-1])["name"], "neutral")
+            self.assertTrue(robot.body.state()["is_neutral"])
+            self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_laptop_dances_play_and_cancel_through_the_service(self):
         driver = MagicMock()
@@ -112,7 +132,7 @@ class ProfileTests(unittest.TestCase):
                                 self.assertEqual(state["light_effect"], dance)
                                 rt.cancel(run["run_id"])
                                 driver.OutputStream.return_value.abort.assert_called_once()
-                                self.assertFalse(rt.board.snapshot()["audio.output"])
+                                self.assertFalse(rt.resources.snapshot()["audio.output"])
                 finally:
                     host.shutdown()
                     worker.join()
@@ -126,14 +146,16 @@ class ProfileTests(unittest.TestCase):
             try:
                 for path, robot, error in [("lamp_pepper/laptop", "lamp_pepper", "namespace mismatch"),
                                            ("lamp_noodle/other", "lamp_noodle", "Profile mismatch")]:
-                    with patch("behavior_controllers.__main__.profile", return_value=(robot, ["acknowledge"])):
-                        with self.assertRaisesRegex(RuntimeError, error):
-                            build(path, robot_port=port, adapter="lamp")
+                    with (
+                        patch("behavior_controllers.__main__.profile", return_value=(robot, ["acknowledge"])),
+                        self.assertRaisesRegex(RuntimeError, error),
+                    ):
+                        build(path, robot_port=port, adapter="lamp")
                 plan, _ = build("lamp_noodle/laptop", robot_port=port, model=Path(__file__), adapter="lamp")
                 with Runtime(plan, detector) as rt:
                     self.assertTrue(rt.ready)
                     self.assertEqual(rt.start("capture_frame")["result"]["mime_type"], "image/png")
-                    self.assertIn("camera.rgb", rt.board.snapshot())
+                    self.assertIn("camera.rgb", rt.resources.snapshot())
                     run = rt.start("follow_object", {"object": "bottle"})
                     self.assertEqual(run["status"], "RUNNING")
                     self.assertEqual(rt.start("acknowledge")["status"], "RUNNING")
@@ -185,18 +207,19 @@ class ProfileTests(unittest.TestCase):
 
     def test_custom_check_and_cycle(self):
         a = replace(CATALOG["acknowledge"], name="custom",
-                    startup_dependency_checks=(Check("custom", "present"),))
+                    dependencies=(DependencyCheck("custom", "present"),))
         plan = resolve("lamp_test", ["custom"], {"custom": a}, [], {"custom": lambda c: True})
         self.assertIn("custom", plan.describe()["behaviors"])
         loop = replace(CATALOG["detect_objects"],
-                       startup_dependency_checks=(Check("ready", "detect_objects", "object-tracks.v1"),))
+                       dependencies=(DependencyCheck("ready", "detect_objects", "object-tracks.v1"),))
         with self.assertRaisesRegex(ValueError, "Cyclic"):
             self.plan(["detect_objects"], catalog={"detect_objects": loop})
 
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
-            a = self.plan(CATALOG)
-            b = self.plan(reversed(list(CATALOG)))
+            names = list(CATALOG.keys() - {"dance_from_neutral"})
+            a = self.plan(names)
+            b = self.plan(reversed(names))
             self.assertEqual(a.describe(), b.describe())
             json.dumps(a.describe())
             opened.assert_not_called()
@@ -212,9 +235,11 @@ class ProfileTests(unittest.TestCase):
 
     def test_lock_is_per_robot(self):
         with Runtime(*local_plan()):
-            with self.assertRaisesRegex(RuntimeError, "profile_already_active"):
-                with Runtime(*local_plan(names=["acknowledge"])):
-                    self.fail()
+            with (
+                self.assertRaisesRegex(RuntimeError, "profile_already_active"),
+                Runtime(*local_plan(names=["acknowledge"])),
+            ):
+                self.fail()
             with Runtime(*local_plan("lamp_pepper")) as other:
                 self.assertTrue(other.ready)
         with Runtime(*local_plan(names=["acknowledge"])):
@@ -229,19 +254,23 @@ class ProfileTests(unittest.TestCase):
 
     def test_startup_failure_closes_sessions_and_releases_lock(self):
         plan, factory = local_plan()
-        with self.assertRaisesRegex(RuntimeError, "bad model"):
-            with Runtime(plan, Mock(side_effect=ValueError("bad model"))):
-                self.fail()
+        with (
+            self.assertRaisesRegex(RuntimeError, "bad model"),
+            Runtime(plan, Mock(side_effect=ValueError("bad model"))),
+        ):
+            self.fail()
         with Runtime(plan, factory):
             pass
 
     def test_bad_manifest_and_unknown_mode(self):
         lamp = LampAdapter("lamp_test")
-        with patch.object(lamp, "describe", return_value={"version": 1}):
-            with self.assertRaisesRegex(ValueError, "manifest"):
-                self.plan(["acknowledge"], [lamp])
-        bad = replace(CATALOG["acknowledge"], start="unknown")
-        with self.assertRaisesRegex(ValueError, "start mode"):
+        with (
+            patch.object(lamp, "describe", return_value={"version": 1}),
+            self.assertRaisesRegex(ValueError, "manifest"),
+        ):
+            self.plan(["acknowledge"], [lamp])
+        bad = replace(CATALOG["acknowledge"], triggers=(Trigger("unknown"),))
+        with self.assertRaisesRegex(ValueError, "trigger"):
             self.plan(["acknowledge"], catalog={"acknowledge": bad})
 
     def test_timeout(self):
@@ -249,9 +278,8 @@ class ProfileTests(unittest.TestCase):
         with patch.object(CATALOG["detect_objects"].handler, "_sample", lambda self: self.stop.wait(2)):
             entry = plan.entries["detect_objects"]
             entry.spec = replace(entry.spec, ready_timeout_s=.03)
-            with self.assertRaisesRegex(RuntimeError, "timeout"):
-                with Runtime(plan, factory):
-                    self.fail()
+            with self.assertRaisesRegex(RuntimeError, "timeout"), Runtime(plan, factory):
+                self.fail()
         with Runtime(*local_plan()):
             pass
 
@@ -285,19 +313,19 @@ class RunTests(unittest.TestCase):
         run = self.follow()["run_id"]
         self.assertEqual(self.follow()["run_id"], run)
         self.assertEqual(self.rt.start("capture_frame")["result"]["mime_type"], "image/png")
-        self.assertEqual(len(self.rt.board.snapshot()["camera.rgb"]), 2)
-        self.assertNotIn("camera.session", self.rt.board.snapshot())
+        self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 2)
+        self.assertNotIn("camera.session", self.rt.resources.snapshot())
         bad = self.rt.start("follow_object", {"object": "book"})
         self.assertEqual(bad["reason"], "target_unavailable")
         nod = self.rt.start("acknowledge")["run_id"]
-        self.assertEqual(self.rt.board.snapshot()["lamp.motion"], {nod: "write"})
+        self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {nod: "write"})
         self.assertEqual(self.rt.start("acknowledge")["reason"], "already_running")
         for _ in range(100):
             self.now += .1
             self.scene([self.bottle])
             self.rt.tick()
         self.assertEqual(self.rt.get(nod)["result"]["cycles"], 3)
-        self.assertEqual(self.rt.board.snapshot()["lamp.motion"], {run: "write"})
+        self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {run: "write"})
         self.assertIn("returned", self.rt.get(run)["events"])
         self.assertEqual(self.rt.cancel(run), self.rt.cancel(run))
 
@@ -319,22 +347,22 @@ class RunTests(unittest.TestCase):
         self.now += .01
         self.rt.tick()
         self.assertEqual(self.rt.get(run)["reason"], "target_lost")
-        self.assertEqual(self.rt.board.snapshot()["lamp.motion"], {nod: "write"})
+        self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {nod: "write"})
         self.rt.cancel(nod)
-        self.assertFalse(self.rt.board.snapshot()["lamp.motion"])
+        self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
 
     def test_stale_frame_release(self):
         source = self.rt.plan.providers["robot"].robot.camera
         for age in (.21, -.01):
-            source.clock = lambda: self.now - age
+            source.clock = lambda age=age: self.now - age
             self.assertEqual(self.rt.start("capture_frame")["reason"], "stale_frame")
-            self.assertEqual(len(self.rt.board.snapshot()["camera.rgb"]), 1)
+            self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 1)
 
     def test_failed_borrower_start_restores_motion(self):
         run = self.follow()["run_id"]
         with patch.object(self.rt.sessions["robot"], "start", side_effect=RuntimeError("driver")):
             self.assertEqual(self.rt.start("acknowledge")["reason"], "execution_failed")
-        self.assertEqual(self.rt.board.snapshot()["lamp.motion"], {run: "write"})
+        self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {run: "write"})
 
     def test_unreachable_follow_fails_with_sdk_reason_and_releases_motion(self):
         lamp = self.rt.plan.providers["robot"].robot.body
@@ -344,7 +372,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(result["reason"], "execution_failed")
         self.assertIn("aim_light_at", result["detail"])
         self.assertIn("Unreachable", result["detail"])
-        self.assertFalse(self.rt.board.snapshot()["lamp.motion"])
+        self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
         self.assertIsNone(lamp.state()["motion"])
 
     def test_detector_failure(self):
@@ -369,6 +397,19 @@ class HttpTests(unittest.TestCase):
                 for path in ["/", "/api/v1/actions"]:
                     with urlopen(base+path, timeout=3) as response:
                         self.assertTrue(response.read())
+                def post(action, body):
+                    request = Request(base + "/api/v1/actions/" + action, json.dumps(body).encode(),
+                                      {"Content-Type": "application/json"})
+                    with urlopen(request, timeout=3) as response:
+                        return json.load(response)
+
+                task = post("schedule_behavior", {"name": "capture_frame", "interval_s": 30})
+                with urlopen(base + "/api/v1/schedules", timeout=3) as response:
+                    scheduled = json.load(response)[0]
+                self.assertEqual(scheduled["schedule_id"], task["schedule_id"])
+                self.assertEqual(rt.get(scheduled["last_run_id"])["status"], "SUCCESS")
+                post("cancel_schedule", {"schedule_id": task["schedule_id"]})
+                self.assertFalse(rt.triggers.schedules)
                 lamp = rt.sessions["robot"]
                 with patch.object(lamp, "latest", wraps=lamp.latest) as read:
                     with urlopen(base+"/api/v1/state?pose=0", timeout=3) as response:

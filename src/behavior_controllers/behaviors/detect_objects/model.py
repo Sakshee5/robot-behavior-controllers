@@ -8,8 +8,6 @@ import numpy as np
 
 from .tracks import Box
 
-
-
 # Zero-based YOLO class indices. The lamp calls COCO's cup class "mug".
 COCO_LABELS = (
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",

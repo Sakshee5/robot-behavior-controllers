@@ -1,32 +1,15 @@
 """Launch a behavior profile with an installed robot adapter."""
+
 import argparse
 import json
-from importlib.metadata import entry_points
 from pathlib import Path
 
+from .adapters.discovery import connector
 from .behaviors import CATALOG
 from .behaviors.capability import with_capabilities
 from .behaviors.detect_objects.model import Yolo26n
 from .runtime.controller import Runtime
-from .runtime.resolve import profile, resolve
-
-
-def connector(name=None):
-    """Load only the selected deployment's adapter."""
-    adapters = entry_points(group="behavior_controllers.adapters")
-    installed = sorted({ep.name for ep in adapters})
-    if not installed:
-        raise ValueError("No robot adapter installed. Install the adapter for this deployment.")
-    if name is None:
-        if len(installed) > 1:
-            raise ValueError("Select an adapter with --adapter: " + ", ".join(installed))
-        name = installed[0]
-    matches = [ep for ep in adapters if ep.name == name]
-    if not matches:
-        raise ValueError(f"Unknown adapter {name!r}. Installed: {', '.join(installed)}")
-    if len(matches) > 1:
-        raise ValueError(f"Multiple installed adapters named {name!r}")
-    return matches[0].load()
+from .runtime.dependency_resolver import profile, resolve
 
 
 def build(path, *, model=None, robot_port=8764, adapter=None):
@@ -42,8 +25,7 @@ def plan_for(robot, names, providers, model=None):
         if not model.is_file():
             raise ValueError("Detection needs assets/models/yolo26n.onnx or --model PATH")
     catalog = with_capabilities(CATALOG, providers)
-    plan = resolve(robot, names, catalog, providers,
-                   {"model": lambda check: Path(model).is_file()})
+    plan = resolve(robot, names, catalog, providers, {"model": lambda check: Path(model).is_file()})
     return plan, lambda: Yolo26n(model)
 
 
@@ -57,7 +39,9 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     try:
-        plan, factory = build(args.profile, model=args.model, robot_port=args.robot_port, adapter=args.adapter)
+        plan, factory = build(
+            args.profile, model=args.model, robot_port=args.robot_port, adapter=args.adapter
+        )
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))
             return
@@ -65,10 +49,11 @@ def main():
             print(f"READY {plan.robot} | {', '.join(plan.entries)}", flush=True)
             if args.command == "serve":
                 from .api import serve
+
                 serve(runtime, args.port)
     except KeyboardInterrupt:
         pass
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - CLI boundary for external adapter failures
         parser.exit(1, f"FAILED {exc}\n")
 
 

@@ -54,7 +54,7 @@ function item(tag, text, parent) {
 let recent;
 function outcome(receipt) {
   const summary = receipt.reason ?? receipt.status.toLowerCase();
-  const detail = receipt.cleanup_error || receipt.return_error || receipt.detail;
+  const detail = receipt.detail;
   return detail && detail !== summary ? summary+' · '+detail : summary;
 }
 function report(receipt) {
@@ -74,7 +74,7 @@ async function command(action, data) {
 const catalog = await api('actions');
 el('robot').textContent=catalog.robot_id;
 for (const [name, spec] of Object.entries(catalog.behaviors)) {
-  if (spec.start!=='explicit') continue;
+  if (!spec.triggers.some(t=>t.kind==='explicit')) continue;
   const target = name==='follow_object';
   const row = target ? item('div','',el('actions')) : el('actions');
   let input;
@@ -91,8 +91,8 @@ for (const [name, spec] of Object.entries(catalog.behaviors)) {
 let last;
 async function refresh() {
   try {
-    const {ready,fault,active,resources,history}=await api('state?pose=0');
-    el('health').textContent=ready?'● Ready':fault;
+    const {ready,health,fault,active,resources,history}=await api('state?pose=0');
+    el('health').textContent=ready?(health==='READY'?'● Ready':'● Degraded'):health+' · '+fault;
     const signature = JSON.stringify([active,resources,history]);
     if (last!==signature) {
       last=signature;
@@ -108,9 +108,10 @@ async function refresh() {
       for (const run of active) {
         const row=item('section','',el('runs'));
         item('span',run.name,row);
-        if (catalog.behaviors[run.name].start==='explicit') {
+        item('small',run.phase.toLowerCase(),row);
+        if (!run.parent_run_id && !catalog.launch.includes(run.name)) {
           item('button','Stop',row).onclick=()=>command('cancel_run',{run_id:run.run_id});
-        } else item('small','service',row);
+        } else item('small',run.parent_run_id?'child':'service',row);
       }
       for (const [key,owners] of Object.entries(resources)) {
         const row=item('section','',el('resources'));

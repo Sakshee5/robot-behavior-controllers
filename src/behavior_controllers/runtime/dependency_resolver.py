@@ -1,0 +1,137 @@
+"""Compile a list of behavior names against adapter manifests without opening devices."""
+
+import re
+from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
+
+import yaml
+from jsonschema.exceptions import SchemaError
+
+from ..adapters.discovery import inventory
+from ..adapters.protocols import Provider
+from ..schema.behavior import Behavior
+from .validation import describe, validate_spec
+
+
+def profile(path):
+    path = Path(path)
+    if len(path.parts) == 2 and path.suffix in ("", ".yaml") and not path.is_file():
+        path = Path("profiles") / path.with_suffix(".yaml")
+    robot = path.parent.name
+    if not re.fullmatch("[a-z][a-z0-9_]*", robot) or path.suffix != ".yaml":
+        raise ValueError("Expected <robot_id>/<name>.yaml")
+    names = yaml.safe_load(path.read_text(encoding="utf8"))
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        raise ValueError("Expected a nonempty list of behavior names")
+    if len(names) != len(set(names)):
+        raise ValueError("Duplicate behavior")
+    return robot, sorted(names)
+
+
+@dataclass
+class ResolvedBehavior:
+    spec: Behavior
+    claims: dict = field(default_factory=dict)
+    ports: dict = field(default_factory=dict)
+    dependencies: set = field(default_factory=set)
+
+    children: set = field(default_factory=set)
+
+    def describe(self):
+        data = describe(self.spec)
+        return dict(data, claims=self.claims, ports=self.ports)
+
+
+@dataclass
+class ExecutionPlan:
+    robot: str
+    providers: dict[str, Provider]
+    entries: dict[str, ResolvedBehavior]
+    order: tuple
+    manifests: dict
+    state_stream: tuple[str, str] | None = None
+
+    def describe(self):
+        return {
+            "robot_id": self.robot,
+            "providers": self.manifests,
+            "behaviors": {n: entry.describe() for n, entry in self.entries.items()},
+            "launch": [n for n in self.order if self.entries[n].spec.launch],
+        }
+
+
+def resolve(robot, names, catalog, adapters, checks=None):
+    names = tuple(names)
+    manifests, providers, ports = inventory(robot, adapters)
+    state_stream = None
+    for stream, (provider, kind, info) in ports.items():
+        if kind == "streams" and info.get("role") == "state":
+            if state_stream is not None:
+                raise ValueError("Multiple robot state streams")
+            if set(info["claims"].values()) != {"read"}:
+                raise ValueError(f"{stream}: robot state requires shared read access")
+            state_stream = (provider, stream)
+    entries, errors = {}, []
+    for name in sorted(names):
+        if name not in catalog:
+            errors.append(f"{name}: unknown behavior")
+            continue
+        spec = catalog[name]
+        if spec.name != name:
+            errors.append(f"{name}: invalid identity")
+        entry = entries[name] = ResolvedBehavior(spec)
+        try:
+            entry.children = validate_spec(spec, {n: catalog[n] for n in names if n in catalog})
+        except (TypeError, ValueError, SchemaError) as exc:
+            errors.append(f"{name}: {exc}")
+        for check in spec.dependencies:
+            target = check.name
+            prefix = f"{name} -> {target}"
+            if check.kind in ("ready", "declared"):
+                if target not in names or target not in catalog:
+                    errors.append(f"{prefix}: missing from profile")
+                elif check.kind == "ready":
+                    peer = catalog[target]
+                    if not peer.launch or not peer.provides or peer.provides != check.output:
+                        errors.append(f"{prefix}: incompatible launch producer")
+                    entry.dependencies.add(target)
+            elif check.kind in ("operations", "streams"):
+                if target not in ports:
+                    errors.append(f"{prefix}: adapter interface missing")
+                    continue
+                key, kind, info = ports[target]
+                if (
+                    kind != check.kind
+                    or info["output"] != check.output
+                    or info.get("input", "") != check.input
+                    or check.access
+                    and check.access not in info["claims"].values()
+                ):
+                    errors.append(f"{prefix}: incompatible schema or access")
+                entry.ports[target] = key
+                for resource, mode in info["claims"].items():
+                    if entry.claims.get(resource) != "write":
+                        entry.claims[resource] = mode
+            else:
+                evaluator = (checks or {}).get(check.kind)
+                if not evaluator or not evaluator(check):
+                    errors.append(f"{prefix}: failed {check.kind} check")
+    if errors:
+        raise ValueError("\n".join(errors))
+    try:
+        order = tuple(
+            TopologicalSorter(
+                {n: sorted(e.dependencies | e.children) for n, e in entries.items()}
+            ).static_order()
+        )
+    except CycleError as exc:
+        raise ValueError(f"Cyclic behavior dependencies: {exc.args[1]}") from exc
+    # Reserve the union once at the root, then delegate subsets to descendants.
+    for name in order:
+        entry = entries[name]
+        for child in sorted(entry.children):
+            for resource, mode in entries[child].claims.items():
+                if entry.claims.get(resource) != "write":
+                    entry.claims[resource] = mode
+    return ExecutionPlan(robot, providers, entries, order, manifests, state_stream)

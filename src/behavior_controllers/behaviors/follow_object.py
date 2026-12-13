@@ -1,28 +1,32 @@
 from math import hypot
 
-from .schema.contract import Behavior, Check, Failure, Handler, TRACK_RETENTION_S
+from ..runtime.handler import BehaviorHandler
+from ..schema.behavior import Behavior
+from ..schema.dependencies import DependencyCheck
+from ..schema.lifecycle import BehaviorFailure
+from ..schema.resources import ResourcePolicy
+from .detect_objects.tracks import TRACK_RETENTION_S
 
 
-class Follow(Handler):
+class Follow(BehaviorHandler):
     def prepare(self, arguments):
         label = arguments.get("object")
         side = arguments.get("side")
         track_id = arguments.get("track_id")
-        if (not isinstance(label, str) or not label.strip() or side not in (None, "left", "right")
-                or arguments.keys() - {"object", "side", "track_id"}
-                or track_id is not None and (side or type(track_id) is not int or track_id < 1)):
-            raise ValueError("Expected object and optionally side or positive track_id")
         scene = self.ctx.output("detect_objects")
-        if not 0 <= self.ctx.clock() - scene.timestamp <= self.rules["fresh_s"]:
-            raise Failure("stale_detections")
-        matches = [t for t in scene.tracks if t.seen == scene.timestamp and t.box.label == label
-                   and (track_id is None or t.id == track_id)]
+        if not 0 <= self.ctx.clock() - scene.timestamp <= self.configuration["fresh_s"]:
+            raise BehaviorFailure("stale_detections")
+        matches = [
+            t
+            for t in scene.tracks
+            if t.seen == scene.timestamp and t.box.label == label and (track_id is None or t.id == track_id)
+        ]
         if not matches:
-            raise Failure("target_unavailable")
+            raise BehaviorFailure("target_unavailable")
         if len(matches) > 1:
             matches.sort(key=lambda t: t.box.x, reverse=side == "right")
-            if not side or abs(matches[0].box.x - matches[1].box.x) <= self.rules["ambiguity_dx"]:
-                raise Failure("ambiguous_target")
+            if not side or abs(matches[0].box.x - matches[1].box.x) <= self.configuration["ambiguity_dx"]:
+                raise BehaviorFailure("ambiguous_target")
         self.point = scene.target(matches[0])
         self.track_id = matches[0].id
         return self.track_id
@@ -36,7 +40,7 @@ class Follow(Handler):
         self.operation = self.ctx.start("aim_light_at", point)
         self.point = point
 
-    def lend(self, enabled):
+    def lend(self, resources, enabled):
         if enabled:
             self.close()
         self.lent = enabled
@@ -45,28 +49,49 @@ class Follow(Handler):
         scene = self.ctx.output("detect_objects")
         track = next((t for t in scene.tracks if t.id == self.track_id), None)
         now = self.ctx.clock()
-        if not track or now - track.seen > self.rules["lost_s"]:
-            raise Failure("target_lost")
+        if not track or now - track.seen > self.configuration["lost_s"]:
+            raise BehaviorFailure("target_lost")
         if self.lent:
             return
-        if track.seen != scene.timestamp or now - track.seen > self.rules["fresh_s"]:
+        if track.seen != scene.timestamp or now - track.seen > self.configuration["fresh_s"]:
             if self.operation is not None:
                 self.close()
-                self.ctx.event("hold")
+                self.ctx.emit("hold")
             return
         point = scene.target(track)
         if self.operation is None:
-            self.ctx.event("resume")
+            self.ctx.emit("resume")
             self.steer(point)
         else:
             self.ctx.finished(self.operation)
-            if hypot(point["x"]-self.point["x"], point["y"]-self.point["y"]) >= self.rules["deadband"]:
+            if (
+                hypot(point["x"] - self.point["x"], point["y"] - self.point["y"])
+                >= self.configuration["deadband"]
+            ):
                 self.steer(point)
 
 
-SPEC = Behavior("follow_object", Follow, (
-    Check("ready", "detect_objects", "object-tracks.v1"),
-    Check("operations", "aim_light_at", "playback.v1", "image-point.v1", "write"),
-), "ongoing", arguments={"object": "required string", "side": "left|right", "track_id": "positive int"},
-    rules={"fresh_s": .5, "lost_s": TRACK_RETENTION_S, "deadband": .015, "ambiguity_dx": .02},
-    lends=("acknowledge",), reuse=True)
+SPEC = Behavior(
+    "follow_object",
+    "ongoing",
+    Follow,
+    dependencies=(
+        DependencyCheck("ready", "detect_objects", "object-tracks.v1"),
+        DependencyCheck("operations", "aim_light_at", "playback.v1", "image-point.v1", "write"),
+    ),
+    arguments={
+        "type": "object",
+        "required": ["object"],
+        "additionalProperties": False,
+        "properties": {
+            "object": {"type": "string", "pattern": r"\S"},
+            "side": {"type": "string", "enum": ["left", "right"]},
+            "track_id": {"type": "integer", "minimum": 1},
+        },
+        "not": {"required": ["side", "track_id"]},
+    },
+    emits={"hold": {"type": "object"}, "resume": {"type": "object"}},
+    configuration={"fresh_s": 0.5, "lost_s": TRACK_RETENTION_S, "deadband": 0.015, "ambiguity_dx": 0.02},
+    resources=ResourcePolicy(lends_to=("acknowledge",)),
+    concurrency_policy="reuse",
+)

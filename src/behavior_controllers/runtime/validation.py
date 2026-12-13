@@ -1,0 +1,150 @@
+"""Reject invalid contracts before opening provider sessions."""
+
+import json
+import math
+from copy import deepcopy
+from dataclasses import fields, is_dataclass
+
+from jsonschema import Draft202012Validator
+
+from ..schema.composition import Call, Condition, Group
+from ..schema.triggers import CHILD, LAUNCH
+from .handler import BehaviorHandler
+
+
+def describe(value):
+    if isinstance(value, Condition):
+        return {"reason": value.reason}
+    if is_dataclass(value):
+        return {f.name: describe(getattr(value, f.name)) for f in fields(value) if f.name != "handler"}
+    if isinstance(value, tuple):
+        return [describe(x) for x in value]
+    return value
+
+
+def validate_payload(schema, data, *, defaults=False):
+    if not isinstance(data, dict):
+        raise TypeError("Expected JSON object")
+    json.dumps(data, allow_nan=False)
+    if defaults:
+        data = deepcopy(data)
+        for key, prop in schema.get("properties", {}).items():
+            if isinstance(prop, dict) and "default" in prop:
+                data.setdefault(key, deepcopy(prop["default"]))
+    error = next(Draft202012Validator(schema).iter_errors(data), None)
+    if error:
+        raise ValueError(f"{error.json_path}: {error.message}")
+    return data
+
+
+def duration(value, *, allow_zero=False):
+    if (
+        type(value) not in (int, float)
+        or not math.isfinite(value)
+        or value < 0
+        or (value == 0 and not allow_zero)
+    ):
+        raise ValueError(f"Invalid duration {value!r}")
+    return value
+
+
+def check_condition(condition):
+    if not isinstance(condition, Condition) or not condition.reason or not callable(condition.test):
+        raise ValueError("Expected a named predicate")
+
+
+def child_names(step, catalog):
+    if isinstance(step, Call):
+        if step.name not in catalog or CHILD not in catalog[step.name].triggers:
+            raise ValueError(f"Unavailable child {step.name}")
+        if not step.forward_arguments:
+            validate_payload(catalog[step.name].arguments, step.arguments, defaults=True)
+        yield step.name
+        return
+    if not isinstance(step, Group) or not step.steps:
+        raise ValueError("Expected a Call or nonempty composition")
+    if step.kind not in {"sequence", "parallel", "race", "fallback", "retry", "when", "loop"}:
+        raise ValueError(f"Unknown composition {step.kind}")
+    if step.kind in ("retry", "when", "loop") and len(step.steps) != 1:
+        raise ValueError(f"{step.kind} needs one step")
+    if step.kind in ("when", "loop"):
+        check_condition(step.condition)
+    elif step.condition is not None:
+        raise ValueError(f"Unexpected condition on {step.kind}")
+    if (
+        type(step.limit) is not int
+        or step.limit < 1
+        or step.kind not in ("loop", "retry")
+        and step.limit != 1
+    ):
+        raise ValueError("Invalid repetition limit")
+    for child in step.steps:
+        yield from child_names(child, catalog)
+
+
+def validate_spec(spec, catalog):
+    if not spec.name or spec.execution not in {"immediate", "finite", "ongoing"}:
+        raise ValueError("Invalid name or execution type")
+    if type(spec.version) is not int or spec.version < 1:
+        raise ValueError("Invalid version")
+    if (spec.handler is None) == (spec.body is None):
+        raise ValueError("Specify exactly one handler or body")
+    if spec.execution == "immediate" and spec.body is not None:
+        raise ValueError("Use a finite or ongoing execution type for compositions")
+    if spec.handler and not issubclass(spec.handler, BehaviorHandler):
+        raise ValueError("Expected a BehaviorHandler")
+    if spec.resources.lends_to and (not spec.handler or not callable(getattr(spec.handler, "lend", None))):
+        raise ValueError("A lender must implement lend(resources, enabled)")
+    if spec.concurrency_policy not in ("reject", "reuse", "replace", "queue"):
+        raise ValueError("Invalid concurrency policy")
+    if type(spec.max_instances) is not int or spec.max_instances < 1:
+        raise ValueError("Invalid instance count")
+    if type(spec.resources.priority) is not int:
+        raise ValueError("Invalid priority")
+    for value in (spec.acquisition_timeout_s, spec.cleanup_timeout_s, spec.recovery_timeout_s):
+        duration(value)
+    if spec.timeout_s is not None:
+        duration(spec.timeout_s)
+    for schema in (spec.arguments, spec.result_schema, *spec.emits.values()):
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            raise ValueError("Payload schemas must describe objects")
+        Draft202012Validator.check_schema(schema)
+    if not spec.triggers:
+        raise ValueError("Missing trigger")
+    if spec.recovery is not None and not spec.postconditions:
+        raise ValueError("Recovery requires a postcondition to verify")
+    if spec.launch:
+        if spec.triggers != (LAUNCH,) or spec.execution != "ongoing" or spec.max_instances != 1:
+            raise ValueError("Launch services must be singleton ongoing workers")
+        duration(spec.ready_timeout_s)
+        validate_payload(spec.arguments, {}, defaults=True)
+    elif spec.ready_timeout_s is not None or spec.provides:
+        raise ValueError("Live producers and readiness require launch")
+    for index, trigger in enumerate(spec.triggers):
+        if trigger in spec.triggers[:index]:
+            raise ValueError("Duplicate trigger")
+        if trigger.kind not in {"launch", "explicit", "child", "scheduled", "event", "periodic"}:
+            raise ValueError("Unknown trigger")
+        if trigger.kind == "periodic":
+            duration(trigger.interval_s)
+            validate_payload(spec.arguments, trigger.arguments, defaults=True)
+        elif trigger.interval_s is not None or trigger.arguments:
+            raise ValueError("Only periodic triggers take arguments and intervals")
+        if trigger.kind == "event":
+            if (
+                not trigger.event
+                or trigger.source
+                and (trigger.source not in catalog or trigger.event not in catalog[trigger.source].emits)
+            ):
+                raise ValueError(f"Invalid event trigger {trigger.event}")
+        elif trigger.source or trigger.event:
+            raise ValueError("Unexpected event parameters")
+    for condition in (*spec.preconditions, *spec.invariants, *spec.postconditions):
+        check_condition(condition)
+    json.dumps(describe(spec), allow_nan=False)
+    return {
+        child
+        for step in (spec.setup, spec.body, spec.cleanup, spec.recovery)
+        if step is not None
+        for child in child_names(step, catalog)
+    }
