@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from jsonschema.exceptions import SchemaError
 
-from ..adapters.discovery import inventory
+from ..adapters.discovery import inventory, visualizations
 from ..adapters.protocols import Provider
 from ..schema.behavior import Behavior
 from ..schema.triggers import CHILD
@@ -52,10 +52,14 @@ class ExecutionPlan:
     order: tuple
     manifests: dict
     state_stream: tuple[str, str] | None = None
+    visualizations: list[dict] = field(default_factory=list)
+    config: str | None = None
 
     def describe(self):
         return {
             "robot_id": self.robot,
+            "config": self.config,
+            "visualizations": self.visualizations,
             "providers": self.manifests,
             "behaviors": {n: entry.describe() for n, entry in self.entries.items()},
             "launch": [n for n in self.order if self.entries[n].spec.launch],
@@ -65,6 +69,7 @@ class ExecutionPlan:
 def resolve(robot, names, catalog, adapters, checks=None):
     names = set(names)
     manifests, providers, ports = inventory(robot, adapters)
+    views = visualizations(manifests, providers)
     state_stream = None
     for stream, (provider, kind, info) in ports.items():
         if kind == "streams" and info.get("role") == "state":
@@ -142,4 +147,4 @@ def resolve(robot, names, catalog, adapters, checks=None):
             for resource, mode in entries[child].claims.items():
                 if entry.claims.get(resource) != "write":
                     entry.claims[resource] = mode
-    return ExecutionPlan(robot, providers, entries, order, manifests, state_stream)
+    return ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)

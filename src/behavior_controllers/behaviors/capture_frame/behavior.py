@@ -21,6 +21,7 @@ SPEC = Behavior(
     "capture_frame",
     "immediate",
     Capture,
+    presentation={"icon": "camera"},
     description="Capture the current camera frame as a PNG.",
     dependencies=(
         DependencyCheck("operations", "capture_frame", "timestamped-png.v1", "empty.v1", "read"),

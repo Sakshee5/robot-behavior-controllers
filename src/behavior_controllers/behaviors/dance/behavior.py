@@ -14,6 +14,7 @@ def dance(name, description):
     return Behavior(
         name=name,
         description=description,
+        presentation={"group": "Dances", "icon": "music"},
         execution="finite",
         dependencies=(
             DependencyCheck("streams", "lamp.state", "lamp-state.v1", access="read"),

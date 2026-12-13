@@ -4,6 +4,7 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 from .runtime.validation import validate_payload
 
@@ -13,6 +14,8 @@ UI = Path(__file__).parent / "ui"
 class Server(HTTPServer):
     def __init__(self, runtime, port):
         self.runtime = runtime
+        # A resolved profile is immutable for the lifetime of this server.
+        self.catalog_id = uuid4().hex
         super().__init__(("127.0.0.1", port), Handler)
 
     def service_actions(self):
@@ -44,11 +47,10 @@ class Handler(BaseHTTPRequestHandler):
         rt = self.server.runtime
         if path == "/":
             return self.send_data((UI / "index.html").read_bytes(), "text/html; charset=utf-8")
-        if path in ("/studio.css", "/studio.js", "/arguments.js"):
+        if path in ("/studio.css", "/studio.js", "/arguments.js", "/views.js"):
             mime = "text/css" if path.endswith(".css") else "text/javascript"
             return self.send_data((UI / path[1:]).read_bytes(), mime + "; charset=utf-8")
         if path == "/api/v1/actions":
-            provider = next(iter(rt.plan.providers.values()), None)
             catalog = rt.plan.describe()
             for spec in catalog["behaviors"].values():
                 # Use the same defaults and JSON Schema rules as an actual start.
@@ -57,7 +59,8 @@ class Handler(BaseHTTPRequestHandler):
                     spec["accepts_empty"] = True
                 except (TypeError, ValueError):
                     spec["accepts_empty"] = False
-            return self.send_data(dict(catalog, viewer_url=getattr(provider, "viewer_url", None)))
+            legacy = next((v["url"] for v in catalog["visualizations"] if v["type"] == "embed"), None)
+            return self.send_data(dict(catalog, viewer_url=legacy, catalog_id=self.server.catalog_id))
         if path == "/api/v1/resources":
             return self.send_data(rt.resources.snapshot())
         if path == "/api/v1/schedules":
@@ -73,6 +76,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(
                 {
                     "robot_id": rt.plan.robot,
+                    "catalog_id": self.server.catalog_id,
                     "ready": rt.ready,
                     "health": rt.health,
                     "fault": rt.fault,
@@ -98,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "child_run_ids",
                             )
                             if k in r
-                        }
+                        } | {"result_mime_type": r.get("result", {}).get("mime_type")}
                         for r in reversed(rt.history.values())
                     ][:12],
                 }
@@ -120,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 16384:
                 raise ValueError("Invalid request size")
             body = json.loads(self.rfile.read(length))
+            if self.headers.get("X-Catalog-Id", self.server.catalog_id) != self.server.catalog_id:
+                return self.send_data({"error": "Controller changed. Review the current profile and retry."}, status=409)
             if not isinstance(body, dict):
                 raise TypeError("Expected JSON object")
             rt = self.server.runtime

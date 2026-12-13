@@ -21,6 +21,7 @@ SPEC = Behavior(
     "acknowledge",
     "finite",
     Acknowledge,
+    presentation={"icon": "check"},
     description="Nod the shade three times in acknowledgment.",
     dependencies=(DependencyCheck("operations", "nod", "playback.v1", "empty.v1", "write"),),
     configuration={"cycles": 3},

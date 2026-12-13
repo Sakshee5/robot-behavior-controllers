@@ -1,4 +1,5 @@
 import {configure, label} from './arguments.js';
+import {createViews} from './views.js';
 
 const $ = id => document.getElementById(id);
 const paths = {
@@ -18,10 +19,11 @@ const paths = {
   play: 'M7 4l12 8-12 8z',
   stop: 'M5 5h14v14H5z',
   more: 'M4 12h.5M12 12h.5M20 12h.5',
-  acknowledge: 'M4 6v6a5 5 0 0 0 5 5h11m-5-5 5 5-5 5 M9 3l4 4 7-5',
-  capture_frame: 'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
-  follow_object: 'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
-  dance: 'M9 18V5l12-2v13M9 18a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M21 16a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0',
+  check: 'M4 6v6a5 5 0 0 0 5 5h11m-5-5 5 5-5 5 M9 3l4 4 7-5',
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+  target: 'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+  music: 'M9 18V5l12-2v13M9 18a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M21 16a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0',
+  image: 'M3 4H21V20H3z M3 16l6-6 6 6 3-3 3 3 M16 8h1',
 };
 
 function icon(key) {
@@ -29,7 +31,7 @@ function icon(key) {
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(svg.namespaceURI, 'path');
-  path.setAttribute('d', paths[key] || paths.activity);
+  path.setAttribute('d', Object.hasOwn(paths,key) ? paths[key] : paths.activity);
   if (key === 'more') path.setAttribute('stroke-width', '3.5');
   svg.append(path);
   return svg;
@@ -47,7 +49,7 @@ function add(parent, tag, text = '', className = '') {
 
 async function api(endpoint, data) {
   const response = await fetch('/api/v1/' + endpoint, data ? {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+    method:'POST', headers:{'Content-Type':'application/json','X-Catalog-Id':catalog.catalog_id}, body:JSON.stringify(data)
   } : {});
   const result = await response.json();
   if (!response.ok) throw Error(result.error || response.statusText);
@@ -55,6 +57,8 @@ async function api(endpoint, data) {
 }
 
 let catalog;
+const views = createViews($('workspace'), icon);
+const behaviorTitle = name => catalog.behaviors[name]?.presentation?.title || label(name);
 let hideMessage;
 function notify(text) {
   clearTimeout(hideMessage);
@@ -89,56 +93,9 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if (event.target === $('filter') && event.target.value) return;
     if (narrow.matches) collapse(true);
-    if ($('workspace').dataset.focus) focusView(null);
+    if ($('workspace').dataset.focus) views.focus(null);
   }
 });
-
-// Actual rendering stays in the SDK, including the calibrated camera overlays.
-function sendViewer(data) {
-  if (catalog?.viewer_url) $('sim').contentWindow.postMessage(data, new URL(catalog.viewer_url).origin);
-}
-function positionViewer() {
-  const frame = $('sim').getBoundingClientRect();
-  function bounds(element) {
-    const {left,top,width,height} = element.getBoundingClientRect();
-    return {left:left-frame.left, top:top-frame.top, width, height};
-  }
-  const cameraOnly = $('workspace').classList.contains('camera-only');
-  sendViewer({type:'viewer-layout', stage:bounds($('stage')), camera:bounds(cameraOnly ? $('stage') : $('frame'))});
-}
-function focusView(target) {
-  const workspace = $('workspace');
-  if (!target || workspace.dataset.focus === target) delete workspace.dataset.focus;
-  else workspace.dataset.focus = target;
-  workspace.scrollTop = 0;
-  for (const id of ['stage','camera']) {
-    const active = workspace.dataset.focus === id;
-    const button = $('expand-' + id);
-    button.title = active ? 'Restore layout' : 'Expand ' + (id === 'stage' ? 'simulator' : 'camera');
-    button.setAttribute('aria-label', button.title);
-    button.replaceChildren(icon(active ? 'shrink' : 'expand'));
-  }
-}
-$('expand-stage').onclick = () => focusView('stage');
-$('expand-camera').onclick = () => focusView('camera');
-$('reset').onclick = () => sendViewer({type:'reset-view'});
-
-function setupViewer() {
-  if (!catalog.viewer_url) {
-    $('workspace').classList.add('controls-only');
-    return;
-  }
-  const streams = Object.values(catalog.providers).flatMap(provider => Object.keys(provider.streams));
-  const camera = streams.some(key => ['camera.rgb','camera.rgbd'].includes(key));
-  const lamp = streams.includes('lamp.state');
-  $('camera').hidden = !camera || !lamp;
-  $('workspace').classList.toggle('camera-only',camera && !lamp);
-  $('sim').hidden = false;
-  $('sim').onload = positionViewer;
-  $('sim').src = catalog.viewer_url;
-  const observer = new ResizeObserver(positionViewer);
-  for (const id of ['stage','frame','sim']) observer.observe($(id));
-}
 
 const pending = new Set();
 async function command(action, data) {
@@ -146,38 +103,40 @@ async function command(action, data) {
   if (pending.has(key)) return;
   pending.add(key);
   try {
+    const source = catalog;
     const run = await api('actions/' + action, data);
+    if (catalog !== source) return;
     if (narrow.matches) collapse(true);
-    if ($('workspace').dataset.focus) focusView(null);
+    if ($('workspace').dataset.focus) views.focus(null);
     $('scope').value = 'all';
     $('feed').scrollTop = 0;
     renderTrace();
     if (run.result?.mime_type === 'image/png') showFrame(run);
-    else notify(label(run.name) + ' · ' + label(run.reason || (data.run_id ? 'stopping' : run.phase.toLowerCase())));
+    else notify(behaviorTitle(run.name) + ' · ' + label(run.reason || (data.run_id ? 'stopping' : run.phase.toLowerCase())));
   } catch (error) { notify(error.message); }
   finally { pending.delete(key); }
 }
 
 function buildLibrary() {
+  $('actions').replaceChildren();
   const actions = Object.values(catalog.behaviors).filter(s => s.triggers.some(t => t.kind === 'explicit'));
   $('count').textContent = actions.length;
   const groups = new Map();
   for (const spec of actions.sort((a,b) => a.name.localeCompare(b.name))) {
-    const dance = spec.name.startsWith('dance_');
-    const group = dance ? 'Dances' : 'Actions';
+    const group = spec.presentation?.group || 'Actions';
     if (!groups.has(group)) {
       const section = add($('actions'),'section');
       add(section,'h3',group);
       groups.set(group,section);
     }
-    const title = label(spec.name);
+    const title = behaviorTitle(spec.name);
     const row = add(groups.get(group),'div','','action');
     row.dataset.name = spec.name;
     const run = args => command('run_behavior',{name:spec.name, arguments:args});
     const options = () => configure(spec,run);
     const launch = add(row,'button','','launch');
     launch.title = spec.description || title;
-    launch.append(icon(dance ? 'dance' : spec.name),title + (spec.accepts_empty ? '' : '…'));
+    launch.append(icon(spec.presentation?.icon),title + (spec.accepts_empty ? '' : '…'));
     if (spec.accepts_empty) {
       launch.append(icon('play'));
       launch.onclick = () => run({});
@@ -228,8 +187,8 @@ function renderResources(active, resources) {
 
 const eventNames = {
   validating:'Validating arguments', acquiring:'Acquiring resources', preparing:'Preparing',
-  running:'Running', finalizing:'Finalizing', terminated:'Terminated', hold:'Holding position',
-  resume:'Tracking resumed', lent:'Resources lent', returned:'Resources returned'
+  running:'Running', finalizing:'Finalizing', terminated:'Terminated',
+  lent:'Resources lent', returned:'Resources returned'
 };
 function duration(ms) {
   if (ms < 1000) return ms + ' ms';
@@ -245,7 +204,7 @@ function renderRun(parent, run, expanded) {
   details.open = expanded;
   const summary = add(details,'summary');
   add(summary,'span','','dot');
-  const name = add(summary,'span',label(run.name),'name');
+  const name = add(summary,'span',behaviorTitle(run.name),'name');
   const meta = add(name,'small');
   const time = new Date(run.started_at_unix * 1000);
   add(meta,'time',time.toTimeString().slice(0,8)).title = time.toLocaleString();
@@ -275,7 +234,7 @@ function renderRun(parent, run, expanded) {
     stop.onclick = () => command('cancel_run',{run_id:run.run_id});
     row.prepend(stop);
   }
-  if (run.name === 'capture_frame' && run.status === 'SUCCESS') {
+  if (run.result_mime_type === 'image/png' && run.status === 'SUCCESS') {
     const view = add(row,'button','View frame','view');
     view.onclick = async () => {
       try { showFrame(await api('runs/' + run.run_id)); }
@@ -318,13 +277,24 @@ function health(text, tone, detail = '') {
 }
 async function refresh() {
   try {
-    if (!catalog) {
-      catalog = await api('actions');
-      $('robot').textContent = catalog.robot_id;
-      buildLibrary();
-      setupViewer();
-    }
     const state = await api('state?pose=0');
+    if (!catalog || catalog.catalog_id !== state.catalog_id || signature === null) {
+      enableActions(false);
+      const nextCatalog = await api('actions');
+      if (state.catalog_id !== nextCatalog.catalog_id) throw Error('Controller restarting');
+      if (catalog?.catalog_id !== nextCatalog.catalog_id) {
+        $('filter').value = '';
+        $('scope').value = 'all';
+        $('feed').scrollTop = 0;
+        $('capture').close();
+        $('options').close();
+        $('message').hidden = true;
+      }
+      catalog = nextCatalog;
+      $('robot').textContent = [catalog.robot_id,catalog.config].filter(Boolean).join('/');
+      buildLibrary();
+      views.setup(catalog.visualizations);
+    }
     const next = JSON.stringify(state);
     if (signature !== next) {
       health(label(state.health.toLowerCase()),state.ready ? (state.health === 'READY' ? 'ready' : '') : 'error',state.fault || '');

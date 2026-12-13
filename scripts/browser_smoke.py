@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright, expect
 from robot_lamp_sdk.audio import Microphone, Speaker
 from robot_lamp_sdk.camera import Camera
 from robot_lamp_sdk.adapter import load_profile
-from robot_lamp_sdk.adapter.service import server
+from robot_lamp_sdk.adapter.service import publish_viewer, server
 from robot_lamp_sdk.sim.dashboard import viewer
 
 from behavior_controllers.__main__ import build
@@ -102,14 +102,14 @@ def main():
 
         height = 36  # Exercise a 16:9 stream in the embedded controller view.
         with server(robot, providers, 0, config="laptop") as host, viewer(sdk, streams=host.streams) as url:
-            host.viewer_url = url
+            publish_viewer(host, url)
             with running(host):
                 plan, _ = build("lamp_noodle/laptop", robot_port=host.server_address[1], model=Path(__file__))
                 with Runtime(plan, lambda: model) as rt, Server(rt, 0) as http, running(http):
                     with page.expect_response(url + "state", timeout=15000):
                         page.goto(f"http://127.0.0.1:{http.server_port}/")
                     expect(page.locator("#health")).to_contain_text("Ready")
-                    check_viewer(page.frame_locator("#sim"), embedded=True)
+                    check_viewer(page.frame_locator("iframe"), embedded=True)
                     page.get_by_role("button", name="Toggle behaviors").click()
                     expect(page.locator("#sidebar")).to_be_hidden()
                     page.get_by_role("button", name="Toggle behaviors").click()
@@ -132,7 +132,7 @@ def main():
                     expect(target).to_have_value("mug")
                     target.select_option("bottle")
                     page.get_by_role("button", name="Run behavior").click()
-                    sim = page.frame_locator("#sim")
+                    sim = page.frame_locator("iframe")
                     check_aim(sim, .25, .4)
                     model.detect.return_value = [Box("bottle", .35, .45, .3, .3)]
                     expect(sim.locator("#aim-marker")).to_have_attribute("style", re.compile(r"left: 35%"))

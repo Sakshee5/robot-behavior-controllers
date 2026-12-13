@@ -81,28 +81,31 @@ details:not([open]) > summary svg:last-child { transform:rotate(-90deg) }
 .resource span { margin-left:auto; text-align:right; color:var(--muted) }
 .resource.busy span { color:var(--mint) }
 #workspace { flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) clamp(316px,27vw,445px); grid-template-rows:auto minmax(0,1fr); position:relative }
-#sim { border:0; width:100%; height:100%; position:absolute; inset:0 }
-#stage,#camera,#trace { position:relative; min-width:0; min-height:0 }
-#stage,#camera { pointer-events:none }
-#stage button,#camera button { pointer-events:auto }
-#stage { grid-area:1/1/3/2; overflow:hidden }
+iframe,.surface img { border:0; width:100%; height:100%; position:absolute; inset:0; object-fit:contain }
+.visualization,#trace { position:relative; min-width:0; min-height:0 }
+.visualization { display:flex; flex-direction:column; overflow:hidden; pointer-events:none; container-type:inline-size }
+.visualization :is(button,select,iframe,img) { pointer-events:auto }
+.visualization select { margin-right:auto; max-width:75% }
+.visualization h2 { min-width:0; overflow-wrap:anywhere }
+.surface { position:relative; display:grid; place-items:center; flex:1; min-height:0; color:var(--muted) }
+#primary { grid-area:1/1/3/2 }
 .bar { gap:5px; padding:0 18px; min-height:58px }
 .bar h2 { margin-right:auto }
 .bar button { padding:7px }
 .bar button svg { width:17px; height:17px }
-#stage .bar { padding:16px 20px }
-#stage .bar button { color:#e1e6ed; background:#151a2180; border:1px solid #ffffff1a }
-#stage .bar button:hover { background:var(--base) }
-#stage h2 { text-shadow:0 1px 4px #0005 }
-#stage h2 svg { color:#d4dce7 }
-#hint { display:flex; align-items:center; gap:6px; color:#c2cbd7; position:absolute; bottom:30px; right:20px; font-size:12px }
-#hint svg { width:15px }
-#stage { container-type:inline-size }
-@container (width < 530px) { #hint { display:none } }
-#camera { grid-area:1/2; padding-bottom:18px; border-left:1px solid var(--border) }
-#frame { margin:0 18px; aspect-ratio:16/10; max-height:36dvh }
+#primary .bar { padding:16px 20px }
+.overlay .bar { position:absolute; inset:0 0 auto; z-index:1 }
+#primary .bar button { color:#e1e6ed; background:#151a2180; border:1px solid #ffffff1a }
+#primary .bar button:hover { background:var(--base) }
+#primary h2 { text-shadow:0 1px 4px #0005 }
+#primary h2 svg { color:#d4dce7 }
+.hint { display:flex; align-items:center; gap:6px; color:#c2cbd7; position:absolute; bottom:30px; right:20px; font-size:12px }
+.hint svg { width:15px }
+@container (width < 530px) { .hint { display:none } }
+#secondary { grid-area:1/2; padding-bottom:18px; border-left:1px solid var(--border) }
+#secondary .surface { margin:0 18px; flex:none; aspect-ratio:16/10; max-height:36dvh; border-radius:9px; overflow:hidden }
 #trace { grid-area:2/2; display:flex; flex-direction:column; background:var(--panel); border-left:1px solid var(--border); border-top:1px solid var(--border) }
-#camera[hidden] + #trace { grid-row:1/3; border-top:none }
+#secondary[hidden] + #trace { grid-row:1/3; border-top:none }
 #trace h2 svg { color:var(--gold) }
 #scope { font-size:12px; padding:5px 7px; color:#d2dae5; background:var(--raised) }
 #feed { overflow:auto; padding:0 18px 16px }
@@ -141,15 +144,13 @@ details:not([open]) > summary svg:last-child { transform:rotate(-90deg) }
 .stop svg { width:11px;height:11px; fill:currentColor }
 .stop { float:right; margin:14px 0 0 8px }
 .entry:has(.stop) .badge { display:none }
-.camera-only #stage > * { display:none }
 #workspace.controls-only { display:block; overflow:auto }
-.controls-only #stage,.controls-only #camera { display:none }
 .controls-only #trace { height:100%; border:0 }
 main:has(.controls-only) { width:min(100%,950px); margin:auto }
-#workspace[data-focus] #trace, [data-focus="stage"] #camera,[data-focus="camera"] #stage { display:none }
+#workspace[data-focus] #trace, [data-focus="primary"] #secondary,[data-focus="secondary"] #primary { display:none }
 #workspace[data-focus] { grid-template-columns:100%; grid-template-rows:100% }
-#workspace[data-focus] :is(#camera,#stage) { grid-area:1/1 }
-[data-focus="camera"] #frame { aspect-ratio:auto; height:calc(100% - 58px); max-height:none }
+#workspace[data-focus] .visualization { grid-area:1/1 }
+[data-focus="secondary"] #secondary .surface { aspect-ratio:auto; flex:1; max-height:none }
 #message { position:fixed; z-index:4; bottom:24px; left:50%; transform:translateX(-50%); max-width:90%; width:max-content; padding:11px 17px; border-radius:9px; border:1px solid #48505d; background:#191e25; box-shadow:0 6px 22px #0005; pointer-events:none; overflow-wrap:anywhere }
 dialog { background:var(--panel); color:inherit; border:1px solid #3a414d; border-radius:15px; box-shadow:0 20px 80px #0007; padding:22px; width:min(440px,93vw); max-height:90dvh }
 dialog::backdrop { background:#06090db5; backdrop-filter:blur(4px) }
@@ -187,10 +188,10 @@ a { color:var(--gold) }
   .device { display:none }
   #health { margin-left:auto }
   #workspace:not([data-focus]) { grid-template-columns:100%; grid-template-rows:clamp(275px,42dvh,430px) max-content max-content; overflow:auto; align-content:start }
-  #workspace:not([data-focus]) #sim { min-height:calc(clamp(275px,42dvh,430px) + 76px + 36dvh) }
-  #workspace:not([data-focus]) #stage { grid-area:1/1 }
-  #stage .bar { padding:10px 13px }
-  #workspace:not([data-focus]) #camera { grid-area:2/1; border:0 }
+  #workspace:not([data-focus]) .shared { min-height:calc(clamp(275px,42dvh,430px) + 76px + 36dvh) }
+  #workspace:not([data-focus]) #primary { grid-area:1/1 }
+  #primary .bar { padding:10px 13px }
+  #workspace:not([data-focus]) #secondary { grid-area:2/1; border:0 }
   #workspace:not([data-focus]) #trace { grid-area:3/1; border-left:0; min-height:240px }
   #workspace.controls-only #trace { height:auto }
   #feed { overflow:visible }

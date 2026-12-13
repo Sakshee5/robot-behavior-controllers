@@ -44,5 +44,6 @@ def with_capabilities(catalog, providers, names):
                 dependencies=(check,),
                 arguments=op["parameters"],
                 description=op.get("description", ""),
+                presentation=op.get("presentation", {}),
             )
     return result

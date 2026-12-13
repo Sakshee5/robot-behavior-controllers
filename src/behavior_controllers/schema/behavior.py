@@ -37,6 +37,7 @@ class Behavior:
     cleanup: Step | None = None
     postconditions: tuple[Condition, ...] = ()
     recovery: Step | None = None
+    presentation: dict[str, str] = field(default_factory=dict)
 
     @property
     def launch(self):

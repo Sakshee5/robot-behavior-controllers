@@ -43,6 +43,10 @@ Drag the simulator to orbit, scroll to zoom and double-click to reset the view. 
 
 Use the same `<robot>/<config>` in both commands. The lamp adapter reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for the list of behaviors. A different robot or filename fails discovery. Explicit YAML paths work too.
 
+Behavior Studio displays the active profile, its behaviors, resource ownership and run traces. The adapter can [publish optional views](docs/adapter-v1.md#dashboard-discovery) such as a static diagram, interactive CAD model or camera preview. With no views the trace fills the workspace.
+
+Profiles load at startup. After editing YAML, restart the affected service and restart the controller to repeat discovery. A dashboard tab connected to the same address picks up the new catalog automatically.
+
 - `uv run behaviors check lamp_noodle/laptop` validates the profile against the running service without opening sessions.
 - `uv run behaviors ready lamp_noodle/laptop` opens required providers, waits for workers and shuts down.
 - `uv run behaviors serve lamp_noodle/laptop` also accepts HTTP commands. If a required worker fails, the runtime rejects new work until restarted.
@@ -56,9 +60,11 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_beh
 
 ## API
 
+The actions and state responses share a `catalog_id` for each controller instance. Behavior Studio sends this value in the `X-Catalog-Id` header on commands. A stale ID returns HTTP 409 so a command from an old tab cannot start a behavior on a different profile. The header is optional for other clients.
+
 | Request | Result |
 |---|---|
-| GET /api/v1/actions | Robot ID, provider manifests, resolved behavior declarations and launch order |
+| GET /api/v1/actions | Robot ID, config, visualizations, provider manifests, resolved behavior declarations and launch order |
 | GET /api/v1/state | Readiness, active runs, claims and simulated pose. Add `?pose=0` to skip reading the pose. |
 | GET /api/v1/resources | Owners per local resource |
 | POST /api/v1/actions/run_behavior | Start an explicit behavior by name with optional arguments |

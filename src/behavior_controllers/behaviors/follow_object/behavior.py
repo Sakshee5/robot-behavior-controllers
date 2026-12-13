@@ -87,6 +87,7 @@ SPEC = Behavior(
     "follow_object",
     "ongoing",
     Follow,
+    presentation={"icon": "target"},
     description="Keep the light on a moving object. Only one object of the selected type can be in view.",
     dependencies=(
         DependencyCheck("ready", "detect_objects", "object-tracks.v1"),

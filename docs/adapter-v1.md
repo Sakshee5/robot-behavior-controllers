@@ -51,11 +51,45 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 - Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
 - Optionally mark one shared read stream per robot with `"role": "state"`. Its payload must be JSON serializable. The state API reads it only if the provider is already open and the request allows pose data. Otherwise the API returns `null` for state.
 
+## Dashboard discovery
+
+Each provider can include a top-level `visualizations` list in its `describe()` result. An SDK can serve an interactive CAD model, simulator, camera page or map as HTML. For a static diagram, use an image. For example, a provider could include these fields alongside its resources, streams and operations.
+
+```json
+{
+  "visualizations": [
+    {
+      "id": "model", "type": "embed", "title": "3D model",
+      "placement": "primary", "url": "http://127.0.0.1:9001/"
+    },
+    {
+      "id": "diagram", "type": "image", "title": "Reference",
+      "placement": "secondary", "url": "http://127.0.0.1:9001/reference.png"
+    }
+  ]
+}
+```
+
+- Give each view a unique ID across providers using letters, digits, dots, hyphens or underscores. All five fields shown above are required. Optional `icon` and `hint` strings customize the panel header.
+- The browser loads each URL directly. Serve it over HTTP or HTTPS on `127.0.0.1`, `localhost` or `[::1]` without embedded credentials. Ensure the page or image permits embedding from the dashboard origin. Keep camera access and rendering inside the SDK. Ordinary pages and images need no integration code.
+- The first primary view gets the large panel. The first secondary view appears above the trace, or takes the large panel if there is no primary. Additional views in the same position appear in a selector.
+- An empty list leaves the dashboard with controls, resources and traces when no other provider offers views. If every provider omits the field, the controller uses the first available legacy `viewer_url` as a standalone embed.
+
+### Optional messages for HTML viewers
+
+To keep two views synchronized in one iframe, use the same URL with distinct `viewport` names. The dashboard sends `{type: "viewer-layout", viewports: {stage: {left, top, width, height}}}` on load and resize. Each key is a declared viewport name. Coordinates are CSS pixels relative to the iframe. Handle missing and zero-sized rectangles when a view is hidden or expanded.
+
+Add `"controls": ["reset_view"]` to an embed to show a reset button. The viewer receives `{type: "reset-view", viewport}`. Check the message source and parent origin before handling messages. These messages control the display only. Behavior commands go through the controller API.
+
+### Behavior labels
+
+An operation or controller behavior may declare `presentation`, for example `{"title": "Nod once", "group": "Motion", "icon": "activity"}`. Each key is optional and takes a nonempty string. By default the dashboard formats the behavior name, groups it under **Actions** and uses a generic icon. The argument schema determines whether a click starts the action or opens a form.
+
 ## Lamp deployment
 
 The lamp adapter's `adapter/resources.py` lists selectable resources. Each device in `adapter/profiles/lamp_noodle/laptop.yaml` declares a `resources` list. The service exposes only the named resources. For example, a RealSense entry with `resources: [camera.rgb]` starts only color capture. Omit a device to leave it closed.
 
-Both processes take the robot ID from the parent folder and the config from the YAML filename stem. Use the same short name in both terminals, for example `lamp_noodle/laptop`. The controller sends the robot ID and config on every request. The service rejects mismatches. Discovery includes the simulator URL. The processes share the monotonic clock on one computer. This identity check does not authenticate local clients.
+Both processes take the robot ID from the parent folder and the config from the YAML filename stem. Use the same short name in both terminals, for example `lamp_noodle/laptop`. The controller sends the robot ID and config on every request. The service rejects mismatches. Discovery publishes the simulator and camera views available for the selected streams. The processes share the monotonic clock on one computer. This identity check does not authenticate local clients.
 
 The lamp deployment exposes one `robot` provider with a single inventory for the entire SDK `Robot`. The controller uses one connection for all its streams and operations. Multiple clients may read samples. For snapshots, `session.start("capture_frame", {})` returns a handle to a PNG and its original capture timestamp. The controller checks the image age upon receipt, including encoding and transfer time. It rejects future timestamps and frames older than 200 ms. Only consumers that need raw pixels, such as the detector, read `camera.rgb` directly.
 

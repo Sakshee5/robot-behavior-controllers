@@ -105,7 +105,7 @@ export function configure(spec, run) {
   const dialog = document.getElementById('options');
   const container = document.getElementById('fields');
   const error = document.getElementById('validation');
-  document.getElementById('dialog-title').textContent = label(spec.name);
+  document.getElementById('dialog-title').textContent = spec.presentation?.title || label(spec.name);
   document.getElementById('description').textContent = spec.description;
   error.textContent = '';
   container.replaceChildren();

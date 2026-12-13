@@ -19,7 +19,9 @@ def build(path, *, model=None, robot_port=8764, adapter=None):
     robot, names = profile(path)
     connect = connector(adapter)
     providers = connect(robot, robot_port, config=Path(path).stem)
-    return plan_for(robot, names, providers, model)
+    plan, factory = plan_for(robot, names, providers, model)
+    plan.config = Path(path).stem
+    return plan, factory
 
 
 def plan_for(robot, names, providers, model=None):

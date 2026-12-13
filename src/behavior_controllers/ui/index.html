@@ -12,9 +12,8 @@
   <header>
     <button id="toggle" aria-controls="sidebar" aria-expanded="true" title="Toggle behaviors" aria-label="Toggle behaviors"><i data-icon="panel"></i></button>
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M5 28h16M13 28 6 15l11-9M20 4l-5 7 9 7 6-9z" stroke-width="2.6"/>
-      <circle cx="6" cy="15" r="3" fill="var(--panel)" stroke-width="2.5"/>
-      <path d="m20 19-2 4m7-3 1 4m-10-8-3 1"/>
+      <path d="M7 5h18l5 11-5 11H7L2 16z" stroke-width="2.4"/>
+      <path d="M7 16h5l3-6 3 12 3-6h4" stroke-width="2.2"/>
     </svg>
     <h1>Behavior studio</h1>
     <span class="device"><i data-icon="cpu"></i><code id="robot"></code></span>
@@ -36,22 +35,8 @@
       </details>
     </aside>
     <div id="workspace">
-      <iframe hidden id="sim" title="SDK simulator"></iframe>
-      <section id="stage">
-        <div class="bar">
-          <h2><i data-icon="box"></i>Simulator</h2>
-          <button id="reset" title="Reset view" aria-label="Reset view"><i data-icon="reset"></i></button>
-          <button id="expand-stage" title="Expand simulator" aria-label="Expand simulator"><i data-icon="expand"></i></button>
-        </div>
-        <span id="hint"><i data-icon="mouse"></i>Drag to orbit · Scroll to zoom</span>
-      </section>
-      <section id="camera" hidden>
-        <div class="bar">
-          <h2><i data-icon="video"></i>Camera preview</h2>
-          <button id="expand-camera" title="Expand camera" aria-label="Expand camera"><i data-icon="expand"></i></button>
-        </div>
-        <div id="frame"></div>
-      </section>
+      <section id="primary" class="visualization" hidden></section>
+      <section id="secondary" class="visualization" hidden></section>
       <section id="trace">
         <div class="bar">
           <h2><i data-icon="activity"></i>Behavior trace</h2>
@@ -69,6 +54,16 @@
       </section>
     </div>
   </main>
+  <template id="view-template">
+    <div class="bar">
+      <h2></h2>
+      <select hidden></select>
+      <button class="reset" title="Reset view" aria-label="Reset view" hidden></button>
+      <button class="expand"></button>
+    </div>
+    <div class="surface"></div>
+    <span class="hint" hidden></span>
+  </template>
   <div id="message" role="status" hidden></div>
   <dialog id="options" aria-labelledby="dialog-title">
     <form id="parameters">

@@ -16,11 +16,12 @@ if find_spec("robot_lamp_sdk") is None:
 
 from robot_lamp_sdk import Calibration, Robot
 from robot_lamp_sdk.adapter import LampAdapter, RobotAdapter, load_profile
-from robot_lamp_sdk.adapter.service import server
+from robot_lamp_sdk.adapter.service import publish_viewer, server
 from robot_lamp_sdk.audio import Microphone, Speaker
 from robot_lamp_sdk.camera import Camera, RealSense
 
 from behavior_controllers.__main__ import build, plan_for
+from behavior_controllers.adapters.discovery import visualizations
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.detect_objects.model import COCO_LABELS, TRACKABLE, Yolo26
@@ -54,6 +55,45 @@ def local_plan(robot="lamp_noodle", names=None):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_views_are_optional_and_legacy_urls_still_work(self):
+        lamp = robot_adapter("lamp_noodle")
+        providers = {"robot": lamp}
+        self.assertEqual(visualizations({"robot": lamp.describe()}, providers), [])
+        lamp.viewer_url = "http://127.0.0.1:9000/"
+        fallback, = visualizations({"robot": lamp.describe()}, providers)
+        self.assertEqual(fallback["url"], lamp.viewer_url)
+        self.assertEqual(fallback["type"], "embed")
+        self.assertEqual(visualizations({"robot": {"visualizations": []}}, providers), [])
+
+    def test_visualization_descriptors_and_validation(self):
+        image = dict(id="reference", title="Reference", placement="primary", type="image",
+                     url="http://127.0.0.1:9000/reference.png")
+        embed = dict(id="preview", title="Preview", placement="secondary", type="embed",
+                     url="http://127.0.0.1:9000/", viewport="preview")
+        self.assertEqual(visualizations({"a": {"visualizations": [image]}, "b": {"visualizations": [embed]}}, {}),
+                         [image, embed])
+        for invalid in (
+            None, [image, image], [embed, dict(embed, id="other")], [{}],
+            [dict(image, url="javascript:alert(1)")], [dict(image, url="https://example.com/x")],
+            [dict(image, url="http://example.com@127.0.0.1/")], [dict(image, type="script")],
+            [dict(image, controls=["reset_view"])], [dict(embed, controls=["start"])],
+            [dict(embed, placement="unsupported")],
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                visualizations({"robot": {"visualizations": invalid}}, {})
+
+    def test_sdk_operation_presentation(self):
+        lamp = robot_adapter("lamp_noodle")
+        manifest = lamp.describe()
+        display = {"title": "Nod once", "group": "Motion", "icon": "activity"}
+        manifest["operations"]["nod"]["presentation"] = display
+        with patch.object(lamp, "describe", return_value=manifest):
+            plan, _ = plan_for("lamp_noodle", ["nod"], [lamp])
+            self.assertEqual(plan.describe()["behaviors"]["nod"]["presentation"], display)
+            display["title"] = " "
+            with self.assertRaisesRegex(ValueError, "presentation"):
+                plan_for("lamp_noodle", ["nod"], [lamp])
+
     def test_default_detector_and_model_override(self):
         robot = "lamp_noodle"
         providers = [robot_adapter(robot)]
@@ -198,6 +238,7 @@ class ProfileTests(unittest.TestCase):
     def test_unified_robot_service(self):
         providers = [robot_adapter("lamp_noodle")]
         with server("lamp_noodle", providers, 0, config="laptop") as host:
+            publish_viewer(host, "http://127.0.0.1:9000/")
             worker = Thread(target=host.serve_forever, args=(.01,))
             worker.start()
             port = host.server_address[1]
@@ -210,6 +251,8 @@ class ProfileTests(unittest.TestCase):
                     ):
                         build(path, robot_port=port, adapter="lamp")
                 plan, _ = build("lamp_noodle/laptop", robot_port=port, model=Path(__file__), adapter="lamp")
+                self.assertEqual(plan.config, "laptop")
+                self.assertEqual([v["id"] for v in plan.describe()["visualizations"]], ["simulator", "camera"])
                 with Runtime(plan, detector) as rt:
                     self.assertTrue(rt.ready)
                     self.assertEqual(rt.start("capture_frame")["result"]["mime_type"], "image/png")
@@ -514,11 +557,15 @@ class HttpTests(unittest.TestCase):
                     with self.assertRaises(HTTPError) as error:
                         urlopen(base+path, timeout=3)
                     self.assertEqual(error.exception.code, 404)
-                for path in ["/", "/studio.css", "/studio.js", "/arguments.js"]:
+                for path in ["/", "/studio.css", "/studio.js", "/arguments.js", "/views.js"]:
                     with urlopen(base+path, timeout=3) as response:
                         self.assertTrue(response.read())
                 with urlopen(base+"/api/v1/actions", timeout=3) as response:
-                    specs = json.load(response)["behaviors"]
+                    catalog = json.load(response)
+                    self.assertEqual(catalog["visualizations"], [])
+                    self.assertIsNone(catalog["viewer_url"])
+                    specs = catalog["behaviors"]
+                    self.assertEqual(specs["dance_gangnam"]["presentation"], {"group": "Dances", "icon": "music"})
                     self.assertTrue(specs["acknowledge"]["accepts_empty"])
                     self.assertFalse(specs["follow_object"]["accepts_empty"])
                     fields = specs["follow_object"]["arguments"]["properties"]
@@ -531,6 +578,12 @@ class HttpTests(unittest.TestCase):
                     with urlopen(request, timeout=3) as response:
                         return json.load(response)
 
+                stale = Request(base + "/api/v1/actions/run_behavior", b'{"name":"capture_frame"}',
+                                {"Content-Type": "application/json", "X-Catalog-Id": "old"})
+                with self.assertRaises(HTTPError) as mismatch:
+                    urlopen(stale, timeout=3)
+                self.assertEqual(mismatch.exception.code, 409)
+                self.assertFalse(rt.history)
                 task = post("schedule_behavior", {"name": "capture_frame", "interval_s": 30})
                 with urlopen(base + "/api/v1/schedules", timeout=3) as response:
                     scheduled = json.load(response)[0]
@@ -542,11 +595,13 @@ class HttpTests(unittest.TestCase):
                 with patch.object(lamp, "latest", wraps=lamp.latest) as read:
                     with urlopen(base+"/api/v1/state?pose=0", timeout=3) as response:
                         state = json.load(response)
+                        self.assertEqual(state["catalog_id"], catalog["catalog_id"])
                         self.assertIsNone(state["state"])
                         trace = state["history"][0]
                         self.assertEqual(trace["events"][-1], "completed")
                         self.assertEqual(len(trace["events"]), len(trace["event_ms"]))
                         self.assertEqual(trace["trigger"], "scheduled")
+                        self.assertEqual(trace["result_mime_type"], "image/png")
                         self.assertNotIn("result", trace)
                     self.assertNotIn(("lamp.state",), [c.args for c in read.call_args_list])
                     with urlopen(base+"/api/v1/state", timeout=3) as response:

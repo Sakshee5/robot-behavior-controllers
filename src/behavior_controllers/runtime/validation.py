@@ -83,6 +83,11 @@ def child_names(step, catalog):
 
 
 def validate_spec(spec, catalog):
+    if not isinstance(spec.presentation, dict) or any(
+        key not in ("title", "group", "icon") or not isinstance(value, str) or not value.strip()
+        for key, value in spec.presentation.items()
+    ):
+        raise ValueError("Invalid behavior presentation")
     if not spec.name or spec.execution not in {"immediate", "finite", "ongoing"}:
         raise ValueError("Invalid name or execution type")
     if type(spec.version) is not int or spec.version < 1:
