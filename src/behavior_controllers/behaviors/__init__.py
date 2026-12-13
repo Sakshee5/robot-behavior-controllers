@@ -1,4 +1,12 @@
-from . import acknowledge, capture_frame, dance_from_neutral, follow_object
-from .detect_objects import behavior as detect_objects
+from . import acknowledge, capture_frame, dance, detect_objects, follow_object
 
-CATALOG = {m.SPEC.name: m.SPEC for m in (acknowledge, capture_frame, dance_from_neutral, detect_objects, follow_object)}
+CATALOG = {
+    spec.name: spec
+    for spec in (
+        acknowledge.SPEC,
+        capture_frame.SPEC,
+        *dance.SPECS,
+        detect_objects.SPEC,
+        follow_object.SPEC,
+    )
+}

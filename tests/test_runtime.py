@@ -82,25 +82,57 @@ class ProfileTests(unittest.TestCase):
             robot.speaker.play.return_value.cancel.assert_called_once()
             self.assertFalse(any(rt.resources.snapshot().values()))
 
-    def test_nested_dance_restores_neutral_after_cancel(self):
-        plan, model = local_plan(names=["dance_from_neutral", "neutral", "dance_gangnam", "nod"])
+    def test_already_neutral_skips_reset_and_returns_the_dance_result(self):
+        plan, model = local_plan(names=["dance_uptown_funk"])
+        robot = plan.providers["robot"].robot
+        now = 100.
+        robot.body.clock = lambda: now
+        robot.speaker.play.return_value.poll.return_value = {"status": "completed"}
+        with Runtime(plan, model, clock=lambda: now) as rt:
+            with patch.object(robot, "start", wraps=robot.start) as start:
+                run = rt.start("dance_uptown_funk")
+                self.assertEqual(run["child_run_ids"], [])
+                now += 10
+                rt.tick()
+                start.assert_called_once_with("dance_uptown_funk", {})
+            final = rt.get(run["run_id"])
+            self.assertEqual(final["status"], "SUCCESS")
+            self.assertEqual(final["result"]["action"], "dance_uptown_funk")
+            self.assertFalse(any(rt.resources.snapshot().values()))
+
+    def test_cancelling_neutral_move_never_starts_the_dance(self):
+        plan, model = local_plan(names=["dance_gangnam", "nod"])
         robot = plan.providers["robot"].robot
         now = 100.
         robot.body.clock = lambda: now
         with Runtime(plan, model, clock=lambda: now) as rt:
-            run = rt.start("dance_from_neutral")
-            self.assertEqual(rt.get(run["child_run_ids"][0])["name"], "dance_gangnam")
-            now += .5
-            self.assertFalse(robot.body.state()["is_neutral"])
-            cancelling = rt.cancel(run["run_id"])
-            self.assertEqual(cancelling["phase"], "FINALIZING")
+            now += robot.execute("stand")["duration_s"]
+            run = rt.start("dance_gangnam")
+            self.assertEqual(run["phase"], "PREPARING")
+            child_id, = run["child_run_ids"]
+            child = rt.get(child_id)
+            self.assertEqual(child["name"], "neutral")
+            self.assertEqual(child["parent_run_id"], run["run_id"])
+            self.assertEqual(robot.state()["motion"], "neutral")
             self.assertEqual(rt.start("nod")["reason"], "resource_busy")
+            self.assertEqual(rt.cancel(run["run_id"])["status"], "CANCELLED")
+            self.assertEqual(rt.get(child_id)["status"], "CANCELLED")
             now += 3
             rt.tick()
-            final = rt.get(run["run_id"])
-            self.assertEqual(final["status"], "CANCELLED")
-            self.assertEqual(rt.get(final["child_run_ids"][-1])["name"], "neutral")
-            self.assertTrue(robot.body.state()["is_neutral"])
+            self.assertIsNone(robot.state()["motion"])
+            robot.speaker.play.assert_not_called()
+            self.assertFalse(any(rt.resources.snapshot().values()))
+
+    def test_dance_requires_verified_neutral_after_motion_completes(self):
+        plan, model = local_plan(names=["dance_stayin_alive"])
+        robot = plan.providers["robot"].robot
+        with Runtime(plan, model) as rt:
+            with patch.object(rt.sessions["robot"], "latest", return_value=(0, {"is_neutral": False})):
+                run = rt.start("dance_stayin_alive")
+            self.assertEqual(run["reason"], "not_neutral")
+            self.assertEqual(run["failure_phase"], "PREPARING")
+            self.assertEqual(run["category"], "PRECONDITION_FAILURE")
+            robot.speaker.play.assert_not_called()
             self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_laptop_dances_play_and_cancel_through_the_service(self):
@@ -112,6 +144,9 @@ class ProfileTests(unittest.TestCase):
         with patch.object(Camera, "open"), patch.object(Camera, "latest_frame", side_effect=frame), \
                 patch.object(Microphone, "open"), patch("robot_lamp_sdk.audio.speaker._driver", return_value=driver):
             name, providers = load_profile("lamp_noodle/laptop")
+            robot = providers[0].robot
+            now = monotonic()
+            robot.body.clock = lambda: now
             with server(name, providers, 0, config="laptop") as host:
                 worker = Thread(target=host.serve_forever, args=(.01,))
                 worker.start()
@@ -121,8 +156,17 @@ class ProfileTests(unittest.TestCase):
                         for dance in ("dance_gangnam", "dance_stayin_alive", "dance_uptown_funk"):
                             with self.subTest(action=dance):
                                 driver.reset_mock()
+                                now += robot.execute("stand")["duration_s"]
                                 run = rt.start(dance)
                                 self.assertEqual(run["status"], "RUNNING")
+                                self.assertEqual(robot.state()["motion"], "neutral")
+                                self.assertIsNone(robot.state()["light_effect"])
+                                driver.OutputStream.assert_not_called()
+                                now += 3
+                                self.assertTrue(robot.state()["is_neutral"])
+                                rt.tick()
+                                self.assertEqual(rt.get(run["child_run_ids"][0])["status"], "SUCCESS")
+                                self.assertEqual(rt.get(run["run_id"])["phase"], "RUNNING")
                                 driver.OutputStream.assert_called_once()
                                 data = np.zeros((24000, 1), np.float32)
                                 driver.OutputStream.call_args.kwargs["callback"](data, len(data), None, None)
@@ -217,12 +261,27 @@ class ProfileTests(unittest.TestCase):
 
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
-            names = list(CATALOG.keys() - {"dance_from_neutral"})
-            a = self.plan(names)
-            b = self.plan(reversed(names))
+            names = list(CATALOG)
+            self.assertCountEqual(names, profile(LAPTOP)[1])
+            a, _ = local_plan(names=names)
+            b, _ = local_plan(names=reversed(names))
             self.assertEqual(a.describe(), b.describe())
             json.dumps(a.describe())
             opened.assert_not_called()
+
+    def test_only_declared_sdk_children_are_included_and_stay_private(self):
+        plan, factory = local_plan(names=["dance_gangnam"])
+        self.assertEqual(set(plan.entries), {"dance_gangnam", "neutral"})
+        spec = plan.describe()["behaviors"]["dance_gangnam"]
+        self.assertEqual(spec["setup"]["steps"][0]["name"], "neutral")
+        self.assertEqual(spec["preconditions"], [{"reason": "not_neutral"}])
+        with Runtime(plan, factory) as rt:
+            with self.assertRaisesRegex(ValueError, "Unavailable explicit"):
+                rt.start("neutral")
+            with self.assertRaisesRegex(ValueError, "Unavailable scheduled"):
+                rt.triggers.schedule("neutral")
+        with Runtime(*local_plan(names=["neutral"])) as rt:
+            self.assertEqual(rt.start("neutral")["status"], "SUCCESS")
 
     def test_acknowledge_alone_never_opens_camera_or_moves_at_startup(self):
         plan, factory = local_plan(names=["acknowledge"])

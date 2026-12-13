@@ -1,11 +1,12 @@
-"""Allow explicitly listed robot skills to run alongside composed behaviors."""
+"""Run a published SDK operation as a behavior with the same name."""
 
-from ..runtime.handler import BehaviorHandler
 from ..schema.behavior import Behavior
 from ..schema.dependencies import DependencyCheck
+from ..schema.triggers import CHILD, EXPLICIT, SCHEDULED
+from .handler import BehaviorHandler
 
 
-class Capability(BehaviorHandler):
+class SDKCapabilityHandler(BehaviorHandler):
     def __init__(self, context, spec):
         super().__init__(context, spec)
         self.name = spec.name
@@ -25,7 +26,8 @@ class Capability(BehaviorHandler):
             raise RuntimeError(state["status"])
 
 
-def with_capabilities(catalog, providers):
+def with_capabilities(catalog, providers, names):
+    """Unlisted operations can only run as declared children of enabled behaviors."""
     result = dict(catalog)
     for provider in providers:
         for name, op in provider.describe()["operations"].items():
@@ -37,7 +39,8 @@ def with_capabilities(catalog, providers):
             result[name] = Behavior(
                 name,
                 "finite",
-                Capability,
+                SDKCapabilityHandler,
+                triggers=(EXPLICIT, SCHEDULED, CHILD) if name in names else (CHILD,),
                 dependencies=(check,),
                 arguments=op["parameters"],
                 description=op.get("description", ""),

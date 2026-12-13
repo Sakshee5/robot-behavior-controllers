@@ -1,7 +1,7 @@
-from ..runtime.handler import BehaviorHandler
-from ..schema.behavior import Behavior
-from ..schema.dependencies import DependencyCheck
-from ..schema.resources import ResourcePolicy
+from ...runtime.handler import BehaviorHandler
+from ...schema.behavior import Behavior
+from ...schema.dependencies import DependencyCheck
+from ...schema.resources import ResourcePolicy
 
 
 class Acknowledge(BehaviorHandler):

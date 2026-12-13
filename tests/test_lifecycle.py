@@ -20,7 +20,7 @@ from behavior_controllers.schema.composition import (
     when,
 )
 from behavior_controllers.schema.lifecycle import BehaviorFailure
-from behavior_controllers.schema.triggers import on_event, periodic
+from behavior_controllers.schema.triggers import CHILD, on_event, periodic
 
 
 class Done(BehaviorHandler):
@@ -179,6 +179,21 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(rt.get(key)["cause"]["reason"], "cancelled")
         self.assertEqual(rt.get(key)["reason"], "cleanup_timeout")
         self.assertFalse(rt.ready)
+
+    def test_resolve_follows_private_children_but_requires_public_children_in_profile(self):
+        catalog = {
+            "main": Behavior("main", "finite", setup=Call("inner"), handler=Done),
+            "inner": Behavior("inner", "finite", body=Call("leaf"), triggers=(CHILD,)),
+            "leaf": Behavior("leaf", "finite", handler=Done, triggers=(CHILD,)),
+        }
+        plan = resolve("contract", ["main"], catalog, [])
+        self.assertEqual(plan.order, ("leaf", "inner", "main"))
+        catalog["leaf"] = Behavior("leaf", "finite", handler=Done)
+        with self.assertRaisesRegex(ValueError, "Unavailable child leaf"):
+            resolve("contract", ["main"], catalog, [])
+        catalog["leaf"] = Behavior("leaf", "finite", body=Call("inner"), triggers=(CHILD,))
+        with self.assertRaisesRegex(ValueError, "Cyclic"):
+            resolve("contract", ["main"], catalog, [])
 
     def test_depth_and_cycle_validation(self):
         main = Behavior("main", "finite", body=Call("inner"))

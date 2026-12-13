@@ -1,7 +1,7 @@
-from ..runtime.handler import BehaviorHandler
-from ..schema.behavior import Behavior
-from ..schema.dependencies import DependencyCheck
-from ..schema.lifecycle import BehaviorFailure, FailureCategory
+from ...runtime.handler import BehaviorHandler
+from ...schema.behavior import Behavior
+from ...schema.dependencies import DependencyCheck
+from ...schema.lifecycle import BehaviorFailure, FailureCategory
 
 
 class Capture(BehaviorHandler):

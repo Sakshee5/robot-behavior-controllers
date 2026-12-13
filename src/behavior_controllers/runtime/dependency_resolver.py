@@ -11,6 +11,7 @@ from jsonschema.exceptions import SchemaError
 from ..adapters.discovery import inventory
 from ..adapters.protocols import Provider
 from ..schema.behavior import Behavior
+from ..schema.triggers import CHILD
 from .validation import describe, validate_spec
 
 
@@ -62,7 +63,7 @@ class ExecutionPlan:
 
 
 def resolve(robot, names, catalog, adapters, checks=None):
-    names = tuple(names)
+    names = set(names)
     manifests, providers, ports = inventory(robot, adapters)
     state_stream = None
     for stream, (provider, kind, info) in ports.items():
@@ -73,7 +74,13 @@ def resolve(robot, names, catalog, adapters, checks=None):
                 raise ValueError(f"{stream}: robot state requires shared read access")
             state_stream = (provider, stream)
     entries, errors = {}, []
-    for name in sorted(names):
+    # Only follow private children that an enabled behavior actually calls.
+    available = {n: spec for n, spec in catalog.items() if n in names or spec.triggers == (CHILD,)}
+    pending = sorted(names, reverse=True)
+    while pending:
+        name = pending.pop()
+        if name in entries:
+            continue
         if name not in catalog:
             errors.append(f"{name}: unknown behavior")
             continue
@@ -82,7 +89,8 @@ def resolve(robot, names, catalog, adapters, checks=None):
             errors.append(f"{name}: invalid identity")
         entry = entries[name] = ResolvedBehavior(spec)
         try:
-            entry.children = validate_spec(spec, {n: catalog[n] for n in names if n in catalog})
+            entry.children = validate_spec(spec, available)
+            pending.extend(sorted(entry.children - names, reverse=True))
         except (TypeError, ValueError, SchemaError) as exc:
             errors.append(f"{name}: {exc}")
         for check in spec.dependencies:

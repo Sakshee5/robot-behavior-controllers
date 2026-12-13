@@ -6,19 +6,19 @@ Start with the [contract and lifecycle](behavior-contract.md) for the field defi
 
 | Goal | Implementation |
 |---|---|
-| Expose a single published operation with parameters | Add its name to the controller profile. The [capability wrapper](../src/behavior_controllers/behaviors/capability.py) supplies a handler. |
+| Expose a single published operation with parameters | Add its name to the controller profile. The [SDK capability handler](../src/behavior_controllers/runtime/sdk_capability_handler.py) forwards the call. |
 | Combine existing behaviors | Define a `body` using [composition steps](../src/behavior_controllers/schema/composition.py). |
 | React to live data, keep state or issue several commands | Implement a [BehaviorHandler](../src/behavior_controllers/runtime/handler.py). |
 | Add hardware support | Publish the operation or stream through the adapter before declaring its controller dependency. |
 
 ## Add a handler using the existing lifecycle
 
-This example reads the lamp's neutral flag and returns it. It also publishes a named event for other behaviors. Save it as `src/behavior_controllers/behaviors/read_neutral.py`.
+This example reads the lamp's neutral flag and returns it. It also publishes a named event for other behaviors. Create `src/behavior_controllers/behaviors/read_neutral/` with an empty `__init__.py` and save this code as `behavior.py`.
 
 ```python
-from ..runtime.handler import BehaviorHandler
-from ..schema.behavior import Behavior
-from ..schema.dependencies import DependencyCheck
+from ...runtime.handler import BehaviorHandler
+from ...schema.behavior import Behavior
+from ...schema.dependencies import DependencyCheck
 
 STATE = {
     "type": "object",
@@ -49,8 +49,8 @@ SPEC = Behavior(
 )
 ```
 
-1. Import the module in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and include it in the tuple used to build `CATALOG`. A simple behavior fits in one module. Keep a larger behavior and its helpers together like [detect_objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py).
-2. Add `- read_neutral` to [the controller profile](../profiles/lamp_noodle/laptop.yaml). Enable every child and launch dependency too. The lamp adapter already publishes `lamp.state` in this deployment.
+1. Export `SPEC` with `from .behavior import SPEC` in `read_neutral/__init__.py`. Import the package in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and add `read_neutral.SPEC` to the tuple used to build `CATALOG`. Keep helpers beside `behavior.py`, as in [detect_objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py).
+2. Add `- read_neutral` to [the controller profile](../profiles/lamp_noodle/laptop.yaml). Include launch dependencies and any public child behaviors. The lamp adapter already publishes `lamp.state` in this deployment.
 3. With the robot service running, use the following commands from the controller checkout. Stop the previous controller before running the readiness or serve commands.
 
 ```powershell
@@ -74,32 +74,29 @@ Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
 
 Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a declared operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and handles and call the base method as needed. A start failure may leave initialization incomplete.
 
-For live data, declare a launch producer's `provides` schema ID and expose an `output` property. The consumer declares `DependencyCheck("ready", "detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object.py) for argument validation, target selection, loan handling and hold/resume events. Keep worker-thread observations immutable. Emit controller events from the controller thread.
+For live data, declare a launch producer's `provides` schema ID and expose an `output` property. The consumer declares `DependencyCheck("ready", "detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and hold/resume events. Keep worker-thread observations immutable. Emit controller events from the controller thread.
+
+## Set up a dance before playback
+
+[Gangnam](../src/behavior_controllers/behaviors/dance/gangnam.py), [Stayin' Alive](../src/behavior_controllers/behaviors/dance/stayin_alive.py) and [Uptown Funk](../src/behavior_controllers/behaviors/dance/uptown_funk.py) use one [dance declaration](../src/behavior_controllers/behaviors/dance/behavior.py). Each song supplies its name and description.
+
+| Phase | Declaration | What happens |
+|---|---|---|
+| `PREPARING` | `setup` | Read `lamp.state`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
+| `PREPARING` | `preconditions` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
+| `RUNNING` | `handler` | The SDK capability handler starts the operation with the song's name and polls its handle. |
+
+The dance reserves motion, lighting and audio before setup. Stopping the dance during setup cancels the neutral child. Stopping during playback cancels the song. Neither action starts another move.
+
+The profile only needs the dance name. The resolver includes `neutral` as a private child because setup calls it. Add `neutral` to the profile to make it available as a standalone action too.
 
 ## Compose existing behaviors
-
-The optional [dance_from_neutral](../src/behavior_controllers/behaviors/dance_from_neutral.py) example is already registered. Enable it by adding `neutral` and `dance_from_neutral` to the laptop profile, which already enables `dance_gangnam`. The original three dance buttons retain their direct SDK semantics. The composite can move the lamp back to neutral after you press Stop.
-
-```mermaid
-flowchart LR
-    A[Reserve motion, LEDs, audio and state] --> B{Already neutral?}
-    B -->|No| C[Call neutral]
-    B -->|Yes| D[Check neutral flag]
-    C --> D
-    D -->|Pass| E[Call dance_gangnam]
-    D -->|Fail| F[Cleanup]
-    E -->|Success, failure or stop| F
-    F --> G[Call neutral if needed]
-    G --> H{Verified neutral?}
-    H -->|Yes| I[Release claims]
-    H -->|No| J[Recover and recheck]
-```
 
 A condition only observes state. A setup or cleanup action can change it. A child uses the same contract as any other behavior and can itself compose more children. The default maximum child depth is 16, with the root at zero. Override `Runtime(..., max_depth=...)` to adjust it. The resolver rejects cycles even in a conditional branch.
 
 ```python
-from ..schema.behavior import Behavior
-from ..schema.composition import Call, parallel, retry, sequence
+from ...schema.behavior import Behavior
+from ...schema.composition import Call, parallel, retry, sequence
 
 SPEC = Behavior(
     name="greet_and_capture",
@@ -112,7 +109,7 @@ SPEC = Behavior(
 )
 ```
 
-Enable all three child names in the same profile. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
+Include `acknowledge` and `capture_frame` in the profile. The SDK operation `blink` can run as a private child. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
 
 | Step | Completion and result |
 |---|---|
@@ -134,7 +131,7 @@ Import the trigger constants and factories from [schema/triggers.py](../src/beha
 | Declaration | Effect |
 |---|---|
 | `(EXPLICIT, SCHEDULED, CHILD)` | Default. HTTP start, API schedules and calls by parents. |
-| `(CHILD,)` | Private to compositions. |
+| `(CHILD,)` | Private to compositions. The resolver includes the behavior when an enabled parent calls it. |
 | `(LAUNCH,)` | Singleton ongoing service. Supply a positive `ready_timeout_s`. Override `ready()` to test worker readiness. |
 | `(EXPLICIT, periodic(15))` | Allow direct starts and automatically run every 15 seconds while the profile is active. |
 | `(on_event("pose_checked", source="read_neutral"),)` | Receive the example handler's payload as the argument object. Set the receiver's `arguments` schema to accept it. Omit source to accept any producer of that name. |

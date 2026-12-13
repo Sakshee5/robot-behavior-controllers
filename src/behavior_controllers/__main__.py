@@ -6,10 +6,10 @@ from pathlib import Path
 
 from .adapters.discovery import connector
 from .behaviors import CATALOG
-from .behaviors.capability import with_capabilities
 from .behaviors.detect_objects.model import Yolo26n
 from .runtime.controller import Runtime
 from .runtime.dependency_resolver import profile, resolve
+from .runtime.sdk_capability_handler import with_capabilities
 
 
 def build(path, *, model=None, robot_port=8764, adapter=None):
@@ -20,11 +20,12 @@ def build(path, *, model=None, robot_port=8764, adapter=None):
 
 
 def plan_for(robot, names, providers, model=None):
+    names = tuple(names)
     if "detect_objects" in names and model is None:
         model = Path("assets/models/yolo26n.onnx")
         if not model.is_file():
             raise ValueError("Detection needs assets/models/yolo26n.onnx or --model PATH")
-    catalog = with_capabilities(CATALOG, providers)
+    catalog = with_capabilities(CATALOG, providers, names)
     plan = resolve(robot, names, catalog, providers, {"model": lambda check: Path(model).is_file()})
     return plan, lambda: Yolo26n(model)
 

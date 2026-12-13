@@ -38,7 +38,7 @@ A Python program can also [connect to the running lamp service](https://github.c
 Clicking **Acknowledge** starts one behavior run that performs three nods.
 
 1. The dashboard sends `POST /api/v1/actions/run_behavior` with `{"name":"acknowledge","arguments":{}}`. The [controller](../src/behavior_controllers/runtime/controller.py) checks access to `lamp.motion` and tracks the behavior by `run_id`.
-2. [Acknowledge](../src/behavior_controllers/behaviors/acknowledge.py) calls `self.ctx.start("nod", {})`. The runtime routes the call to the session that provides `nod`.
+2. [Acknowledge](../src/behavior_controllers/behaviors/acknowledge/behavior.py) calls `self.ctx.start("nod", {})`. The runtime routes the call to the session that provides `nod`.
 3. The [adapter client](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/transport/client.py) sends a request over the session's TCP connection. The [server](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/transport/server.py) checks the robot and profile, then dispatches the request to the [SDK adapter](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/providers/__init__.py), which calls `robot.start("nod", {})`.
 4. The service replies with an operation handle and its current state. The controller polls the handle until the nod finishes, then starts the next nod. Each nod gets its own handle. The dashboard tracks the same behavior `run_id` throughout.
 
@@ -66,9 +66,9 @@ The lamp client requests each sample. The SDK doesn't continuously push video ov
 
 1. The [detector](../src/behavior_controllers/behaviors/detect_objects/behavior.py) calls `self.ctx.latest("camera.rgb")`. The adapter sends a `latest` request and reconstructs a BGR image from the binary reply.
 2. The detector uses the capture timestamp to skip duplicate frames. It runs detection inside the controller process and shares object tracks with other behaviors.
-3. [Object following](../src/behavior_controllers/behaviors/follow_object.py) reads those tracks, selects a target and calls `aim_light_at` with normalized image coordinates and the image aspect ratio. Only the target parameters travel back to the lamp.
+3. [Object following](../src/behavior_controllers/behaviors/follow_object/behavior.py) reads those tracks, selects a target and calls `aim_light_at` with normalized image coordinates and the image aspect ratio. Only the target parameters travel back to the lamp.
 
-Raw frames and audio use binary buffers. [Capture frame](../src/behavior_controllers/behaviors/capture_frame.py) takes a different path because it needs a portable snapshot. It starts `capture_frame` and receives a timestamped, base64-encoded PNG in JSON.
+Raw frames and audio use binary buffers. [Capture frame](../src/behavior_controllers/behaviors/capture_frame/behavior.py) takes a different path because it needs a portable snapshot. It starts `capture_frame` and receives a timestamped, base64-encoded PNG in JSON.
 
 ## What stays the same across SDKs
 

@@ -1,11 +1,11 @@
 from math import hypot
 
-from ..runtime.handler import BehaviorHandler
-from ..schema.behavior import Behavior
-from ..schema.dependencies import DependencyCheck
-from ..schema.lifecycle import BehaviorFailure
-from ..schema.resources import ResourcePolicy
-from .detect_objects.tracks import TRACK_RETENTION_S
+from ...runtime.handler import BehaviorHandler
+from ...schema.behavior import Behavior
+from ...schema.dependencies import DependencyCheck
+from ...schema.lifecycle import BehaviorFailure
+from ...schema.resources import ResourcePolicy
+from ..detect_objects.tracks import TRACK_RETENTION_S
 
 
 class Follow(BehaviorHandler):

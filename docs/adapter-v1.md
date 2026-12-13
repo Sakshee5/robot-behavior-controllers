@@ -75,7 +75,9 @@ The laptop profile uses top-level `capabilities: all` to publish commands mapped
 
 Image aiming checks the active frame dimensions and uses stored calibration. Each dance plays the SDK's bundled WAV and the matching body score. Its handle tracks completion and cancellation across all three outputs.
 
-An operation with a public `parameters` schema and resource claims can be listed by name in a controller profile, for example `nod` or `set_light`. A direct behavior acquires the adapter's read and write claims, forwards its arguments and polls the resulting handle. Composed behaviors such as `acknowledge` can invoke published operations without exposing each operation separately as a behavior.
+An operation with a public `parameters` schema and resource claims can be listed by name in a controller profile, for example `nod` or `set_light`. A direct behavior acquires the adapter's read and write claims, forwards its arguments and polls the resulting handle. An explicit controller spec takes precedence over the direct wrapper.
+
+The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls `neutral` as a private child when needed. A precondition checks `lamp.state` before playback. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
 
 A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 

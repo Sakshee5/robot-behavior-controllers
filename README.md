@@ -22,9 +22,9 @@ The launcher automatically loads the sole installed adapter. If several are inst
 | robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all four built-in behaviors and the three dances. Its detector uses the YOLO26n ONNX export at `assets/models/yolo26n.onnx` or the path supplied with `--model PATH`. The model is local and ignored by Git. Only the controller needs this file.
+The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all seven built-in behaviors. Its detector uses the YOLO26n ONNX export at `assets/models/yolo26n.onnx` or the path supplied with `--model PATH`. The model is local and ignored by Git. Only the controller needs this file.
 
-Open [Behavior controls](http://127.0.0.1:8765/) to follow a visible object, capture a frame or run **Acknowledge**. The dance buttons play the bundled recordings through the robot speaker. Stop a dance from its active run to cancel motion, lighting and music together. Stop each process with Ctrl+C in its own terminal.
+Open [Behavior controls](http://127.0.0.1:8765/) to follow a visible object, capture a frame or run **Acknowledge**. Each dance moves the lamp to neutral if needed, then starts the choreography, lights and music together. Stop a dance from its active run to cancel motion, lighting and music together. Stop each process with Ctrl+C in its own terminal.
 
 ## Profiles
 
@@ -66,7 +66,7 @@ Tracked requests return HTTP 200. Inspect status and terminal reason. A new targ
 
 - [Add a behavior](docs/adding-a-behavior.md) or enable an existing SDK operation by name.
 - [Register an adapter](docs/adapter-v1.md#registering-an-adapter) that implements the [provider protocols](src/behavior_controllers/adapters/protocols.py).
-- [Read the contract](docs/behavior-contract.md) before changing arbitration or execution. Successful cancellation returns `CANCELLED`. A run in `FINALIZING` can still own resources. The optional `dance_from_neutral` example demonstrates setup and restoration without changing the seven default behaviors.
+- [Read the contract](docs/behavior-contract.md) before changing arbitration or execution. Successful cancellation returns `CANCELLED`. A run in `FINALIZING` can still own resources.
 
 ## Verification
 
