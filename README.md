@@ -60,10 +60,10 @@ Open **Explorer** in Behavior Studio or visit [the lifecycle explorer](http://12
 For the **full offline catalog**, run this from the controller checkout with the lamp SDK installed and the model file in place. It combines every registered behavior with the laptop profile's rules and all its optional groups. It reads local manifests without starting services, opening devices or using an API key.
 
 ```powershell
-uv run python scripts/render_behavior_diagram.py --watch
+uv run python scripts/render_behavior_diagram.py
 ```
 
-Open `build/behavior-explorer.html`. While the command runs, changes to behavior declarations, schemas, profiles or Explorer UI files rebuild that same file. Refresh the browser to see changes. If an edit fails validation, the previous export stays available until you fix it. Press Ctrl+C to stop watching or omit `--watch` for a single export.
+Open `build/behavior-explorer.html`. After changing behaviors, schemas, profiles or the Explorer UI, rerun the command and refresh the browser. Each successful export replaces the same file. If validation fails, the previous export stays available.
 
 To inspect a specific deployment, pass `lamp_noodle/laptop` and optionally `--enable voice`. For another adapter, use `<robot>/<config> --discover` against its running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model. Offline exports include available Python predicate source. Review them before sharing. Studio omits Python source.
 

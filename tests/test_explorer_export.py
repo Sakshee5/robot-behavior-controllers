@@ -1,15 +1,15 @@
-"""Check the offline reference and watcher without starting robot services."""
+"""Check the offline reference without starting robot services."""
 
 import json
 import sys
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 from dataclasses import replace
 from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.runtime.dependency_resolver import profile
@@ -41,34 +41,3 @@ class ExplorerExportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unknown profile option"):
                     render("--enable", "invalid")
                 self.assertEqual(output.read_bytes(), previous)
-
-    def test_watch_retries_after_changes_and_ignores_its_output(self):
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            source = root / "src/behavior_controllers/behaviors/example.py"
-            source.parent.mkdir(parents=True)
-            output = root / "build/behavior-explorer.html"
-            output.parent.mkdir()
-
-            def edits():
-                output.write_text("exported")
-                yield
-                source.write_text("invalid")
-                yield
-                source.write_text("repaired")
-                yield
-                source.unlink()
-                yield
-                raise KeyboardInterrupt
-
-            argv = ["export", "--watch", "--output", str(output)]
-            with (patch.object(exporter, "ROOT", root), patch.object(sys, "argv", argv),
-                  patch.object(exporter.time, "sleep", side_effect=edits()),
-                  patch.object(exporter.subprocess, "run") as run,
-                  redirect_stdout(StringIO()), redirect_stderr(StringIO()) as errors):
-                run.side_effect = [Mock(returncode=code) for code in (0, 1, 0, 0)]
-                exporter.main()
-            self.assertEqual(run.call_count, 4)
-            self.assertIn("Export failed", errors.getvalue())
-            self.assertNotIn("--watch", run.call_args.args[0])
-            self.assertIn(str(output), run.call_args.args[0])
