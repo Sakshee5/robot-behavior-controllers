@@ -72,7 +72,7 @@ Raw frames and audio use binary buffers. [Capture frame](../src/behavior_control
 
 ## Voice sessions and permissions
 
-With [voice enabled](../README.md#automatic-behaviors-and-voice), the controller starts one [voice session](../src/behavior_controllers/behaviors/voice_session/behavior.py). Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends tool definitions, action results and face encounter notices. Camera frames stay local.
+With [voice enabled](../README.md#automatic-behaviors-and-voice), the controller starts one [voice session](../src/behavior_controllers/behaviors/voice_session/behavior.py). Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends tool definitions, action results, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
 
 ### How a spoken request reaches the lamp
 
@@ -81,7 +81,7 @@ With [voice enabled](../README.md#automatic-behaviors-and-voice), the controller
 3. The controller thread evaluates each request under the [profile's resource rules](lifecycle.md#which-behavior-gets-control). The model sets `user_requested` to indicate a direct request. It defaults to `false`, so a volunteered gesture cannot borrow motion from Follow. This flag describes intent and provides no authentication.
 4. The controller starts the action as an independent root or reuses an eligible run. An independent action reserves only its own resources for its own lifetime. Its [request ticket](../src/behavior_controllers/runtime/requests.py) retains the receipt even after the controller evicts it from recent history. The receipt for a new run records the source run ID and tool call ID.
 
-**Stopping a follow.** Voice can stop only an active follow that it started in the current conversation. If Studio started tracking a bottle and voice reuses that run, Studio retains control. Reuse gives voice no cancellation rights.
+**Stopping a follow.** Voice can stop an active follow it started in the current conversation. On a direct request it can also stop an automatic book follow by passing the alert's run ID and `user_requested: true` to `cancel_run`. If Studio started tracking a bottle and voice reuses that run, Studio retains control. Reuse gives voice no cancellation rights.
 
 **During a dance.** Lending the speaker cancels current speech and discards buffered output. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, playback starts fresh.
 

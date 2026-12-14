@@ -37,7 +37,7 @@ The laptop profile uses all four. **Neutral** and **Droop** accept both `explici
 | `finite` | It has a natural finish line. | **Acknowledge** finishes after the requested number of nods (three by default). A dance finishes when playback ends. |
 | `ongoing` | It normally keeps working until stopped. | **Follow object** keeps steering as the target moves. |
 
-Start and finish are separate choices. **Follow object** and **Detect objects** are both ongoing. You start the first. The controller starts the second. A time limit is another choice. The dances allow 60 seconds including the wait for resources and setup.
+Start and finish are separate choices. **Follow object** and **Detect objects** are both ongoing. You or an object alert can start the first. The controller launches the second at startup. A time limit is another choice. The dances allow 60 seconds including the wait for resources and setup.
 
 ## Lifecycle
 
@@ -147,6 +147,8 @@ The detectors publish their latest observations. Greet person and Point at objec
 flowchart LR
     camera[camera.rgb] --> objects[detect_objects]
     objects -->|live tracks| follow[follow_object]
+    objects -->|object_alert| follow
+    follow -->|object_follow_started| voice
     objects -->|live tracks| point[point_at_object]
     camera --> face[detect_face]
     face -->|latest scene| greet[greet_person]
@@ -169,6 +171,14 @@ flowchart LR
 |---|---|
 | **Greet person** | An alert requests a greeting. The lamp needs exactly one frontal face in a scene at most one second old. It checks before asking for motion and again before moving. The SDK projects the target into the lamp's base frame, turns toward it, blinks and returns to neutral. |
 | **Voice session** | The active conversation receives the same alert even if the greeting cannot start. It reports speaker availability and drops alerts older than two seconds. |
+
+### When the lamp sees a book
+
+[Detect objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py) checks the labels in `alert_objects` in priority order. The list currently contains only `book`. Exactly one book must be visible for at least 0.75 seconds. Two books reset that timer. Other object types and old tracks retained during an occlusion do not count. A simultaneous face alert gets the first chance to greet. While foreground motion is busy, the detector waits for a fresh qualifying scene.
+
+The detector emits `object_alert` with `{"object": "book"}`. **Follow object** checks the current scene and aims at the book using the existing brightness. Only the first accepted aim of an automatic follow emits `object_follow_started`. The optional voice session forwards one `object_alert` notice to the conversation if the run is still running and the notice is at most two seconds old. This lets the lamp acknowledge the book without requesting another movement.
+
+Following ends if a second book appears, the original track is lost or someone stops the run. The [encounter](../src/behavior_controllers/behaviors/detect_objects/encounters.py) stays latched across track changes. The detector must observe no books for three seconds before another automatic start. A gap over one second resets the timing evidence. A manual follow of the book also suppresses automatic restarts during that encounter.
 
 ### When motion is free
 
@@ -196,6 +206,7 @@ These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.y
 | Automatic greeting or volunteered gesture | Follow object | Tracking continues. The new request fails with `resource_busy`. |
 | User requests a dance | Voice session and Follow object | The dance borrows the speaker and motion together. If tracking loses the target during the dance, only voice resumes. |
 | Greeting, including an automatic one | Idle motion | A valid greeting interrupts idle motion and waits for release. A missing face fails the first check and leaves idle motion alone. |
+| Automatic book follow | Idle motion | A fresh, unambiguous book can interrupt idle motion. |
 | User requests a dance | Greeting or Idle motion | The dance interrupts the current owner and waits for release. |
 | User requests Neutral, Stand or Droop | Follow, dance, gesture or Idle motion | The new action interrupts the conflicting owner and waits for release. |
 | User requests Set light | Blink or Pulse | The light effect ends before the new setting takes effect. |

@@ -13,6 +13,8 @@ import numpy as np
 
 from behavior_controllers.behaviors.detect_face.behavior import FaceScene
 from behavior_controllers.behaviors.detect_face.model import Encounter
+from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
+from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
 from behavior_controllers.behaviors.voice_session.audio import VoiceAudio
 from behavior_controllers.behaviors.voice_session.live import converse, session_start
 from behavior_controllers.behaviors.voice_session.tools import LampTools
@@ -23,8 +25,38 @@ from behavior_controllers.scheduling.sleep import SleepWindow
 
 from helpers import LAPTOP, detector, robot_adapter
 
+BOOK = Box("book", .4, .5, .2, .2)
+SECOND_BOOK = Box("book", .8, .5, .2, .2)
+BOTTLE = Box("bottle", .3, .4, .2, .2)
+
 
 class ObservationTests(unittest.TestCase):
+    def test_object_priority_and_observed_absence(self):
+        tracks = ObjectTracks()
+        policy = ObjectEncounters(["book", "bottle"], .75, 3)
+
+        def observe(stamp, *boxes):
+            tracks.update(stamp, 1.5, boxes)
+            return policy.observe(tracks.scene)
+
+        self.assertIsNone(observe(0, BOTTLE, BOOK))
+        self.assertIsNone(observe(.5, BOTTLE, BOOK))
+        self.assertEqual(observe(.75, BOTTLE, BOOK), "book")
+        # Neither a changed track ID nor ambiguity ends the encounter.
+        self.assertIsNone(observe(1, SECOND_BOOK))
+        self.assertIsNone(observe(2, SECOND_BOOK, BOOK))
+        self.assertIsNone(observe(3, SECOND_BOOK))
+        self.assertIsNone(observe(4, SECOND_BOOK))
+        for stamp in (5, 6, 6, 9, 10):
+            self.assertIsNone(observe(stamp))
+        self.assertIsNone(observe(11, BOOK))
+        self.assertIsNone(observe(12, BOOK))
+        for stamp in (13, 14, 15, 16):
+            self.assertIsNone(observe(stamp))
+        self.assertIsNone(observe(17, BOOK))
+        self.assertIsNone(observe(19, BOOK))
+        self.assertEqual(observe(19.75, BOOK), "book")
+
     @unittest.skipUnless(find_spec("websockets"), "Optional voice transport")
     def test_live_handshake_and_duplex_audio(self):
         audio = VoiceAudio(48000, 48000)
@@ -179,7 +211,6 @@ class LaptopTests(unittest.TestCase):
         self.assertEqual(json.loads(message["content"]), {"event": "woke_up"})
 
     def test_object_cue_rejects_ambiguous_missing_or_stale_detections(self):
-        from behavior_controllers.behaviors.detect_objects.tracks import Box
         target = Box("bottle", .25, .5, .1, .1)
         for boxes, age, reason in (([], 0, "target_unavailable"), ([target, target], 0, "ambiguous_target"),
                                     ([target], 1, "stale_detections")):
@@ -199,6 +230,147 @@ class LaptopTests(unittest.TestCase):
         self.rt.tick()
         self.assertEqual(ticket.receipt()["status"], "FAILED")
         self.assertIsNone(self.rt.by_name("acknowledge"))
+
+    def sample(self, elapsed, *boxes, face_alert=False):
+        self.now += elapsed
+        self.face.output = FaceScene(self.now, ((.4, .6, 1.5),))
+        if face_alert:
+            self.face.alerts.append(self.now)
+        self.objects.tracks.update(self.now, 1.5, boxes)
+        self.rt.tick()
+        self.assertFalse(self.rt.fault, self.rt.fault)
+
+    def test_only_one_book_triggers_follow_and_voice_once(self):
+        self.sample(.1, BOTTLE)
+        self.sample(.9, BOTTLE)
+        self.sample(.1, BOOK)
+        self.sample(.5, BOOK, SECOND_BOOK)
+        self.sample(.8, BOOK, SECOND_BOOK)
+        self.sample(.1, BOOK)
+        self.sample(.5, BOOK)
+        self.assertIsNone(self.rt.by_name("follow_object"))
+        provider = self.rt.plan.providers["robot"]
+        with patch.object(provider, "start", wraps=provider.start) as start:
+            self.sample(.25, BOOK)
+            start.assert_any_call("aim_light_at", {"x": .4, "y": .5, "aspect": 1.5})
+        follow = self.rt.by_name("follow_object")
+        self.assertEqual(follow.origin["trigger_event"], "object_alert")
+        self.assertEqual(follow.arguments, {"object": "book"})
+        self.assertTrue(self.tools.replies.empty())
+        self.sample(.25, BOOK)
+        self.sample(.25, BOOK)
+        self.assertEqual(json.loads(self.tools.replies.get_nowait()["content"]), {
+            "event": "object_alert", "object": "book", "behavior": "follow_object",
+            "status": "started", "run_id": follow.id, "speaker_available": True})
+        self.sample(.25)
+        self.sample(.25, BOOK)
+        self.sample(.75, BOOK)
+        self.assertIs(self.rt.by_name("follow_object"), follow)
+        self.sample(.25, BOOK, SECOND_BOOK)
+        self.assertEqual(self.rt.get(follow.id)["reason"], "ambiguous_target")
+        self.sample(.25, SECOND_BOOK)
+        self.sample(.75, SECOND_BOOK)
+        self.assertIsNone(self.rt.by_name("follow_object"))
+        self.assertTrue(self.tools.replies.empty())
+
+    def test_ambiguity_between_controller_ticks_resets_book_dwell(self):
+        self.sample(.25, BOOK)
+        model = MagicMock()
+        frame = self.robot.camera.latest_frame()[1]
+        for elapsed, boxes in ((.5, [BOOK, SECOND_BOOK]), (.25, [BOOK])):
+            self.now += elapsed
+            model.detect.return_value = boxes
+            self.objects.process(model, self.now, frame)
+        self.rt.tick()
+        self.assertIsNone(self.rt.by_name("follow_object"))
+        self.sample(.75, BOOK)
+        self.assertIsNotNone(self.rt.by_name("follow_object"))
+
+    def test_stale_book_and_expired_voice_notice(self):
+        self.sample(.25, BOOK)
+        self.now += 1.5
+        self.objects.tracks.update(self.now - .75, 1.5, [BOOK])
+        self.rt.tick()
+        self.assertIsNone(self.rt.by_name("follow_object"))
+        self.sample(.125, BOOK)
+        self.assertIsNone(self.rt.by_name("follow_object"))
+        self.sample(.75, BOOK)
+        self.worker.connected.is_set.return_value = False
+        for _ in range(4):
+            self.sample(.5, BOOK)
+        self.worker.connected.is_set.return_value = True
+        self.sample(.25, BOOK)
+        self.assertIsNotNone(self.rt.by_name("follow_object"))
+        self.assertTrue(self.tools.replies.empty())
+
+    def test_voice_stops_automatic_follow_until_book_leaves_and_returns(self):
+        self.sample(.25, BOOK)
+        self.sample(.75, BOOK)
+        follow = self.rt.by_name("follow_object")
+        stop = {"run_id": follow.id}
+        self.assertEqual(self.call("volunteer", stop, name="cancel_run")["status"], "FAILED")
+        self.call("stop", dict(stop, user_requested=True), name="cancel_run")
+        self.assertEqual(self.rt.get(follow.id)["status"], "CANCELLED")
+        self.sample(.25, BOOK)
+        self.sample(.75, BOOK)
+        self.assertIsNone(self.rt.by_name("follow_object"))
+        for _ in range(4):
+            self.sample(1)
+        self.sample(.25, BOOK)
+        self.sample(.75, BOOK)
+        self.assertNotEqual(self.rt.by_name("follow_object").id, follow.id)
+
+    def test_simultaneous_face_and_book_greet_first_then_follow(self):
+        self.sample(.25, BOOK)
+        self.sample(.75, BOOK, face_alert=True)
+        greeting = self.rt.by_name("greet_person")
+        self.assertEqual(greeting.origin["trigger_event"], "face_alert")
+        self.sample(.125, BOOK)
+        self.assertIsNone(self.rt.by_name("follow_object"))
+        self.assertEqual(json.loads(self.tools.replies.get_nowait()["content"]),
+                         {"event": "face_alert", "speaker_available": True})
+        self.rt.cancel(greeting.id)
+        self.sample(.125, BOOK)
+        self.assertEqual(self.rt.by_name("follow_object").arguments, {"object": "book"})
+
+    def test_failed_aim_is_silent(self):
+        self.sample(.25, BOOK)
+        with patch.object(self.rt.plan.providers["robot"], "start", side_effect=ValueError("aim failed")):
+            self.sample(.75, BOOK)
+        self.assertEqual(list(self.rt.history.values())[-1]["status"], "FAILED")
+        self.sample(.25, BOOK)
+        self.sample(.25, BOOK)
+        self.assertTrue(self.tools.replies.empty())
+
+    def test_face_detector_still_greets_once_through_profile_and_rearms(self):
+        model = MagicMock()
+        frontal = ((.4, .6, 1.5),)
+
+        def observe(elapsed, targets=(), present=False):
+            self.now += elapsed
+            self.objects.tracks.update(self.now, 1.5, [])
+            model.classify.return_value = (targets, present or bool(targets))
+            self.face.process(model, self.now, None)
+            self.rt.tick()
+            self.rt.tick()
+
+        observe(.25, frontal)
+        observe(.25, frontal)
+        self.assertIsNone(self.rt.by_name("greet_person"))
+        observe(.25, frontal)
+        self.rt.cancel(self.rt.by_name("greet_person").id)
+        for _ in range(4):
+            observe(1, present=True)
+        observe(.25, frontal)
+        observe(.5, frontal)
+        self.assertIsNone(self.rt.by_name("greet_person"))
+        for _ in range(4):
+            observe(1)
+        observe(.25, frontal)
+        observe(.5, frontal)
+        self.assertIsNotNone(self.rt.by_name("greet_person"))
+        notices = [json.loads(reply["content"]) for reply in self.tools.replies.queue]
+        self.assertEqual(notices, [{"event": "face_alert", "speaker_available": True}] * 2)
 
     def test_face_event_starts_greeting_and_notifies_same_session(self):
         self.face.output = FaceScene(self.now, ((.4, .6, 1.5),))
@@ -281,7 +453,7 @@ class LaptopTests(unittest.TestCase):
         root = self.rt.start("follow_object", args)
         result = self.call("follow", {"name": "follow_object", "arguments": args})
         self.assertEqual(root["run_id"], result["run_id"])
-        denied = self.call("stop", {"run_id": result["run_id"]}, name="cancel_run")
+        denied = self.call("stop", {"run_id": result["run_id"], "user_requested": True}, name="cancel_run")
         self.assertEqual(denied["status"], "FAILED")
         self.assertEqual(self.rt.get(result["run_id"])["phase"], "RUNNING")
         self.assertEqual(self.call("camera", {"name": "capture_frame"})["status"], "FAILED")

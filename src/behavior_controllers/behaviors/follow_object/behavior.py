@@ -8,9 +8,10 @@ from ...schema.composition import Condition
 from ...schema.dependencies import ready
 from ...schema.lifecycle import BehaviorFailure
 from ...schema.objects import TRACKABLE
+from ...schema.triggers import EXPLICIT, on_event
 from ..detect_objects.model import confidence_summary
 from ..detect_objects.tracks import TRACK_RETENTION_S
-from ..helpers.object_target import visible_matches
+from ..helpers.object_target import OBJECT_ARGS, visible_matches
 from ..helpers.playback import playback
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ class Follow(BehaviorHandler):
 
     def start(self):
         self.lent = False
+        self.announce = self.ctx.run.origin.get("trigger_event") == "object_alert"
 
     def steer(self, point):
         self.close()
@@ -88,6 +90,10 @@ class Follow(BehaviorHandler):
         point = scene.target(track)
         if self.operation is None:
             self.steer(point)
+            if self.announce:
+                self.ctx.finished(self.operation)  # Reject an immediately failed aim.
+                self.ctx.emit("object_follow_started", {"object": self.label}, observed_at=track.seen)
+                self.announce = False
         else:
             self.ctx.finished(self.operation)
             if (
@@ -101,6 +107,8 @@ SPEC = Behavior(
     "follow_object",
     "ongoing",
     Follow,
+    triggers=(EXPLICIT, on_event("object_alert", source="detect_objects")),
+    emits={"object_follow_started": OBJECT_ARGS},
     presentation={"icon": "target"},
     description="Keep the light on a moving object. Only one object of the selected type can be in view.",
     preconditions=(
