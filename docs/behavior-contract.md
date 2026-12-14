@@ -116,3 +116,22 @@ The adapter manifest determines reads and writes. The resolver reserves the unio
 - The instance limit defaults to one. `reject` refuses duplicates, `reuse` shares an equivalent active root as identified by `prepare`, `replace` cancels an older root, and `queue` waits in arrival order. Set `max_instances` above one to admit more runs when their claims allow it. Child runs never adopt an unrelated run. Child-only declarations can reject or queue duplicates and cannot set root resource policies. A behavior that also accepts root starts can use those policies for its root runs. Launch services are singletons and cannot accept duplicate starts or be interrupted.
 
 See [resource tests](../tests/test_resources.py) for loans, rollback, interruption and delegation.
+
+### YAML anchors and aliases
+
+In the [laptop profile](../profiles/lamp_noodle/laptop.yaml), `&gestures` is a YAML **anchor**. It gives the borrower list a name. Each later `*gestures` is an **alias** for that exact list. Here is a shortened example with two gestures.
+
+```yaml
+behaviors: [detect_objects, follow_object, nod, spin, scheduler, idle_motion]
+loans:
+  - lender: follow_object
+    borrower: &gestures [nod, spin]
+interrupts:
+  - requester: *gestures
+    owner: idle_motion
+    automatic: true
+```
+
+The [profile loader](../src/behavior_controllers/runtime/dependency_resolver.py) reads `requester: *gestures` just like `requester: [nod, spin]`. It expands the lists into individual permissions. Both gestures can borrow motion from Follow on request. Both can also interrupt idle motion, even on an automatic start. The asterisk refers to a specific anchor and never matches names by pattern.
+
+In the full profile, `*gestures` also appears as an owner list. The `&direct` list names the actions that can interrupt those owners. The `&dances` list is reused for motion, interruptions and the optional voice speaker loan. Editing an anchored list changes every rule that references it. To change just one rule, use an explicit list there. See [which behavior gets control](lifecycle.md#which-behavior-gets-control) for examples.

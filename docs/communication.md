@@ -70,6 +70,23 @@ The lamp client requests each sample. The SDK doesn't continuously push video ov
 
 Raw frames and audio use binary buffers. [Capture frame](../src/behavior_controllers/behaviors/capture_frame/behavior.py) takes a different path because it needs a portable snapshot. It starts `capture_frame` and receives a timestamped, base64-encoded PNG in JSON.
 
+## Voice sessions and permissions
+
+With [voice enabled](../README.md#automatic-behaviors-and-voice), the controller starts one [voice session](../src/behavior_controllers/behaviors/voice_session/behavior.py). Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends tool definitions, action results and face encounter notices. Camera frames stay local.
+
+### How a spoken request reaches the lamp
+
+1. The controller offers only behaviors that appear in the voice allowlist, are enabled in the profile and accept explicit starts.
+2. [Voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py) buffer calls until the delegation completes successfully. Failed, incomplete and cancelled delegations are discarded. Duplicate call IDs are ignored.
+3. The controller thread evaluates each request under the [profile's resource rules](lifecycle.md#which-behavior-gets-control). The model sets `user_requested` to indicate a direct request. It defaults to `false`, so a volunteered gesture cannot borrow motion from Follow. This flag describes intent and provides no authentication.
+4. The controller starts the action as an independent root or reuses an eligible run. An independent action reserves only its own resources for its own lifetime. Its [request ticket](../src/behavior_controllers/runtime/requests.py) retains the receipt even after the controller evicts it from recent history. The receipt for a new run records the source run ID and tool call ID.
+
+**Stopping a follow.** Voice can stop only an active follow that it started in the current conversation. If Studio started tracking a bottle and voice reuses that run, Studio retains control. Reuse gives voice no cancellation rights.
+
+**During a dance.** Lending the speaker cancels current speech and discards buffered output. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, playback starts fresh.
+
+**After a disconnect.** Once the controller is ready, voice can attempt to reconnect twice. An unrecoverable launch service failure [faults the controller](behavior-contract.md#failure-and-health). The [integration tests](../tests/test_noodle.py) cover tool requests, cancellation rights and speaker loans.
+
 ## What stays the same across SDKs
 
 The [launcher](../src/behavior_controllers/__main__.py) loads one installed Python plugin from the `behavior_controllers.adapters` entry point group. The lamp registers `lamp = "robot_lamp_sdk.adapter:connect"`. Loading a plugin selects Python code. That code decides whether to open a socket, subscribe to messages or call an SDK in memory.

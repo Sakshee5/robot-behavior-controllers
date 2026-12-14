@@ -22,7 +22,9 @@ SPEC = playback_behavior("excited", description="Express excitement.")
 
 This creates an ordinary `finite` behavior with direct starts, a single instance and the SDK forwarding handler. It checks for `empty.v1` input, `playback.v1` output and write access. Pass `dependencies=(check,)` for extra checks. See [dance](../src/behavior_controllers/behaviors/dance/behavior.py) for a family that shares setup and preconditions.
 
-Use `playback_behavior("set_light", input="light.v1")` for pass-through arguments. The helper sets `arguments=None` so the resolver copies the same-named operation's published parameters. Supply a custom schema for different behavior inputs and translate them in a handler.
+Use `playback_behavior("set_light", input="light.v1")` for pass-through arguments. The helper sets `arguments=None` so the resolver copies the same-named operation's published parameters. `move_joints` and `aim_light_at` use the same approach. Aiming takes normalized image coordinates and the image aspect ratio. Supply a custom schema for different behavior inputs and translate them in a handler.
+
+For repeated playback, [Acknowledge](../src/behavior_controllers/behaviors/acknowledge/behavior.py) always runs three nods. [Blink](../src/behavior_controllers/behaviors/blink/behavior.py) and [Pulse](../src/behavior_controllers/behaviors/pulse/behavior.py) use the same `repeated` helper with `adjustable=True`. Both default to three cycles and accept an explicit `cycles` argument from 1 to 1,000.
 
 For a custom handler, use `playback("nod")` as a dependency or `playback("aim_light_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 

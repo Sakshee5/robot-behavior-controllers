@@ -43,7 +43,7 @@ Drag the simulator to orbit, scroll to zoom and double-click to reset the view. 
 
 ## Automatic behaviors and voice
 
-Object detection, face detection and the idle scheduler start with the laptop profile. A sustained frontal face can trigger one greeting. After a minute of free motion, the lamp can move briefly on its own. See [Noodle behavior routes](docs/noodle-behavior-migration.md) for the interaction rules.
+Object detection, face detection and the idle scheduler start with the laptop profile. A sustained frontal face can trigger one greeting. After a minute of free motion, the lamp can move briefly on its own. See [automatic behaviors](docs/lifecycle.md#automatic-behaviors-in-the-laptop-profile) for timing and [resource conflicts](docs/lifecycle.md#which-behavior-gets-control) for what happens when the lamp is already busy.
 
 Voice is an optional fourth launch service. Install the extra with `uv sync --inexact --extra voice` and set `OPENAI_API_KEY` in the controller environment. Keep the SDK command unchanged. To enable live voice, use the following controller command.
 
@@ -51,7 +51,7 @@ Voice is an optional fourth launch service. Install the extra with `uv sync --in
 uv run --inexact --extra voice behaviors serve lamp_noodle/laptop --enable voice
 ```
 
-Enabling voice sends microphone audio to OpenAI after the live connection opens, including while a dance owns the speaker. It also sends encounter notices, tool definitions and action results. Camera frames stay local. Stop the controller to end the conversation. The transport uses the original Noodle live session protocol and requires access to its configured models. The offline Explorer includes voice by default without connecting.
+Enabling voice sends microphone audio to OpenAI after the live connection opens, including while a dance owns the speaker. It also sends encounter notices, tool definitions and action results. Camera frames stay local. Stop the controller to end the conversation. The transport requires access to its configured models. See [voice sessions and permissions](docs/communication.md#voice-sessions-and-permissions) for which actions voice can start or stop. The offline Explorer includes voice by default without connecting.
 
 ## Explore a behavior
 
@@ -77,6 +77,8 @@ To inspect a specific deployment, pass `lamp_noodle/laptop` and optionally `--en
 ## Profiles
 
 Use the same `<robot>/<config>` in both commands. The lamp adapter reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for enabled behaviors and optional [loan and interruption rules](docs/behavior-contract.md#resource-ownership-and-concurrency). A different robot or filename fails discovery. Explicit YAML paths work too.
+
+The [laptop profile](profiles/lamp_noodle/laptop.yaml) uses [YAML anchors and aliases](docs/behavior-contract.md#yaml-anchors-and-aliases) to reuse lists. For example, `&gestures` names a list and `*gestures` refers to that same list in later rules.
 
 Behavior Studio displays the active profile, its behaviors, resource ownership and run traces. The adapter can [publish optional views](docs/adapter-v1.md#dashboard-discovery) such as a static diagram, interactive CAD model or camera preview. With no views the trace fills the workspace.
 
