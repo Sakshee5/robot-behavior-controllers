@@ -1,12 +1,13 @@
 """One launch service coordinates independent policies on the controller thread."""
 from ...runtime.handler import BehaviorHandler
+from ...scheduling.reminders import DUE, REMINDER_SERVICE
 from ...schema.behavior import launch_service
 from .idle import IDLE_EVENT, IdlePolicy
-from .reminders import DUE
 
 
 class Scheduler(BehaviorHandler):
     def start(self):
+        self.output = self.ctx.reminders
         self.idle = IdlePolicy()
         self.retry_at = 0
 
@@ -20,9 +21,9 @@ class Scheduler(BehaviorHandler):
         if bedtime and rt.rest.mode == "awake" and ctx.clock() >= self.retry_at:
             self.retry_at = ctx.clock() + 5
             ctx.emit("sleep_due", {"mode": "sleep"})
-        for notice in ctx.reminders.advance(awake):
+        for notice in self.output.advance(awake):
             ctx.emit("reminder_due", notice)
-            rt.notices.append(dict(notice, occurred_at=ctx.reminders.clock()))
+            rt.notices.append(dict(notice, occurred_at=self.output.clock()))
             del rt.notices[:-16]
             if "cue" in notice and "point_at_object" in ctx.commands():
                 cue = notice["cue"]
@@ -35,6 +36,7 @@ class Scheduler(BehaviorHandler):
 SPEC = launch_service(
     "scheduler", Scheduler, ready_timeout_s=1,
     description="Schedule idle movement, overnight sleep and reminders.",
+    provides=REMINDER_SERVICE,
     delegates=("point_at_object",),
     emits={"idle_motion_due": IDLE_EVENT, "reminder_due": DUE,
            "sleep_due": {"type": "object", "required": ["mode"], "additionalProperties": False,

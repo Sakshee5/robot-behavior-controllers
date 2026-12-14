@@ -6,6 +6,7 @@ from time import monotonic
 import cv2
 import numpy as np
 
+from ...schema.objects import TRACKABLE
 from .tracks import Box, Candidate
 
 # Zero-based YOLO class indices. The lamp calls COCO's cup class "mug".
@@ -20,11 +21,6 @@ COCO_LABELS = (
     "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase",
     "scissors", "teddy bear", "hair drier", "toothbrush",
 )
-TRACKABLE = frozenset({
-    "bottle", "wine glass", "mug", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich",
-    "orange", "potted plant", "laptop", "mouse", "remote", "keyboard", "cell phone", "book", "clock",
-    "vase", "scissors",
-})
 PHONE_CLASS = COCO_LABELS.index("cell phone")
 TRACKING_LOGIT = 0.0
 logger = logging.getLogger(__name__)

@@ -7,10 +7,11 @@ from ...schema.behavior import Behavior
 from ...schema.composition import Condition
 from ...schema.dependencies import ready
 from ...schema.lifecycle import BehaviorFailure
-from ..detect_objects.model import TRACKABLE, confidence_summary
+from ...schema.objects import TRACKABLE
+from ..detect_objects.model import confidence_summary
 from ..detect_objects.tracks import TRACK_RETENTION_S
-from ..objects import visible_matches
-from ..playback import playback
+from ..helpers.object_target import visible_matches
+from ..helpers.playback import playback
 
 logger = logging.getLogger(__name__)
 

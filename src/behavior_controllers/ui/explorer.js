@@ -199,7 +199,7 @@ function actionText(s) {
   const config = s.configuration;
   if (s.steps) return [symbol(s), "Run steps", "", s.execution === "ongoing" ? "When stopped" : "Return the result"];
   if (s.name === "acknowledge" && config.cycles)
-    return ["nod", "Nod the shade", config.cycles === 1 ? "One nod" : config.cycles + " nods, one at a time", "Report the nod count"];
+    return ["nod", "Nod the shade", config.cycles + " nods by default", "Report the nod count"];
   if (s.name === "capture_frame" && config.max_frame_age_s)
     return ["camera", "Take a snapshot", "Check that the frame is fresh", "Return a PNG image"];
   if (s.name === "follow_object" && config.lost_s)
@@ -431,7 +431,7 @@ const groups = {
   },
   "Execution type": {
     immediate: "The behavior must return a result the first time the controller checks. For example, capture_frame returns the current image or fails.",
-    finite: "The behavior has a natural stopping point. For example, acknowledge finishes after three nods.",
+    finite: "The behavior has a natural stopping point. For example, acknowledge finishes after the requested number of nods.",
     ongoing: "The behavior normally keeps working until stopped. For example, follow_object keeps aiming the lamp as the target moves.",
   },
   "Lifecycle": {
@@ -456,7 +456,7 @@ const groups = {
   },
   "Inputs and outputs": {
     "custom arguments": "The arguments field defines what you can pass when starting a run. For example, tell follow_object to track a bottle.",
-    configuration: "Settings the behavior reuses across runs. For example, acknowledge is configured to nod three times.",
+    configuration: "Settings the behavior reuses across runs. For example, acknowledge nods three times by default.",
     "result constraints": "The controller checks the final result against result_schema. For example, acknowledge must return the number of completed nods in an integer field called cycles.",
     listens: "Deliver observations to this active run without starting another one.",
     delegates: "Request independently admitted runs and track their receipts.",

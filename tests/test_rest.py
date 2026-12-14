@@ -1,15 +1,17 @@
 """Elapsed and local clock tests with fake camera, microphone and speaker."""
 import unittest
 from datetime import datetime
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+from unittest.mock import patch
 
-from behavior_controllers.behaviors.scheduler.reminders import Reminders
-from behavior_controllers.behaviors.scheduler.sleep import SleepWindow
 from behavior_controllers.runtime.controller import Runtime
+from behavior_controllers.scheduling.reminders import Reminders
+from behavior_controllers.scheduling.sleep import SleepWindow
 
-from test_runtime import local_plan
+from helpers import local_plan
 
 
 class ReminderTests(unittest.TestCase):
@@ -36,12 +38,13 @@ class ReminderTests(unittest.TestCase):
                 SleepWindow.parse(bad)
 
 
+@unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the lamp adapter")
 class RestTests(unittest.TestCase):
     def make(self, hour=12, full=False):
         self.now = 100.0
         self.wall = datetime(2026, 12, 14, hour).timestamp()
         plan, factory = local_plan(names=None if full else [
-            "scheduler", "rest", "droop", "neutral", "nod", "set_reminder", "cancel_reminder", "list_reminders"])
+            "scheduler", "rest", "droop", "neutral", "acknowledge", "set_reminder", "cancel_reminder", "list_reminders"])
         plan.sleep = SleepWindow(enabled=True)
         self.robot = plan.providers["robot"].robot
         self.robot.camera.clock = lambda: self.now
@@ -69,12 +72,12 @@ class RestTests(unittest.TestCase):
 
     def test_nap_cancels_work_blocks_others_and_wakes(self):
         self.make()
-        action = self.rt.start("nod")
+        action = self.rt.start("acknowledge", {"cycles": 1})
         nap = self.rt.start("rest", {"duration_s": 900})
         self.until("asleep")
         self.assertEqual(self.rt.get(action["run_id"])["status"], "CANCELLED")
         self.assertFalse(self.robot.state()["is_neutral"])
-        self.assertEqual(self.rt.start("nod")["reason"], "robot_resting")
+        self.assertEqual(self.rt.start("acknowledge")["reason"], "robot_resting")
         self.advance(899)
         self.assertEqual(self.rt.rest.mode, "asleep")
         self.advance(1)
@@ -147,9 +150,11 @@ class RestTests(unittest.TestCase):
                 "cue": {"type": "point_at_object", "object": "bottle"}}
         row = self.rt.start("set_reminder", args)["result"]
         self.assertEqual(self.rt.start("list_reminders")["result"]["reminders"], [row])
-        self.assertEqual(self.rt.start("locate_object", {"object": "bottle"})["status"], "SUCCESS")
         self.wall += 1
-        self.rt.tick()
+        provider = self.rt.plan.providers["robot"]
+        with patch.object(provider, "start", wraps=provider.start) as start:
+            self.rt.tick()
+            start.assert_any_call("aim_light_at", {"x": .3, "y": .4, "aspect": 1.5})
         self.assertEqual(self.rt.notices[-1]["message"], "Water")
         point = self.rt.by_name("point_at_object")
         self.assertIsNotNone(point)

@@ -14,9 +14,9 @@ from robot_lamp_sdk.audio import Microphone, Speaker
 from robot_lamp_sdk.camera import Camera
 from robot_lamp_sdk.sim.dashboard import viewer
 
-from behavior_controllers.__main__ import build
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors.detect_objects.tracks import Box
+from behavior_controllers.deployment import build
 from behavior_controllers.runtime.controller import Runtime
 
 
@@ -107,9 +107,9 @@ def check_explorer(page, plan):
     starts = explorer.locator("#usage section").filter(has_text="Start permissions")
     expect(starts.locator("button code")).to_have_text(["explicit", "launch", "child", "event"])
     expect(explorer.locator(".feature.unused")).to_have_count(0)
-    expect(explorer.locator(".feature").filter(has_text="loans").locator(".links a")).to_have_count(11)
+    expect(explorer.locator(".feature").filter(has_text="loans").locator(".links a")).to_have_count(10)
     preconditions = explorer.locator(".feature").filter(has=explorer.get_by_role("button", name="preconditions", exact=True))
-    expect(preconditions.locator(".links a")).to_have_count(9)
+    expect(preconditions.locator(".links a")).to_have_count(7)
     invariants = explorer.locator(".feature").filter(has=explorer.get_by_role("button", name="invariants", exact=True))
     expect(invariants.locator(".links a")).to_have_count(3)
     invariants.get_by_role("link", name="follow_object").click()
@@ -126,14 +126,14 @@ def check_explorer(page, plan):
     starts.get_by_text("explicit", exact=True).hover()
     expect(starts.get_by_role("tooltip")).to_contain_text("directly from Studio")
     expect(explorer.locator(".feature:not(:has(button[aria-describedby] + [role=tooltip]))")).to_have_count(0)
-    expect(starts.locator(".feature > strong")).to_have_text(["27", "3", "2", "3"])
+    expect(starts.locator(".feature > strong")).to_have_text(["22", "3", "2", "3"])
     expect(starts.locator(".feature").filter(has_text="child").locator(".links a")).to_have_count(2)
     expect(starts.locator(".feature").filter(has_text="child")).to_contain_text("neutral")
     execution = explorer.locator("#usage section").filter(has_text="Execution type")
     expect(execution.locator("button code")).to_have_text(["immediate", "finite", "ongoing"])
-    expect(execution.locator(".feature > strong")).to_have_text(["6", "21", "4"])
+    expect(execution.locator(".feature > strong")).to_have_text(["4", "18", "4"])
     io = explorer.locator("#usage section").filter(has_text="Inputs and outputs")
-    expect(io.locator(".feature > strong")).to_have_text(["12", "9", "6", "0", "1", "2", "2"])
+    expect(io.locator(".feature > strong")).to_have_text(["10", "8", "4", "0", "1", "2", "3"])
     expect(io.locator("button code")).to_have_text(
         ["custom arguments", "configuration", "result constraints", "listens", "delegates", "emits", "provides"]
     )
@@ -204,7 +204,7 @@ def main():
             publish_viewer(host, url)
             with running(host):
                 plan, _ = build("lamp_noodle/laptop", robot_port=host.server_address[1], model=Path(__file__))
-                from behavior_controllers.behaviors.scheduler.sleep import SleepWindow
+                from behavior_controllers.scheduling.sleep import SleepWindow
                 plan.sleep = SleepWindow()  # Deterministic even when run at night.
                 with Runtime(plan, lambda: model) as rt, Server(rt, 0) as http, running(http):
                     with page.expect_response(url + "state", timeout=15000):
@@ -218,7 +218,11 @@ def main():
                     page.get_by_role("searchbox").fill("ack")
                     expect(page.locator(".action:visible")).to_have_count(1)
                     page.get_by_role("searchbox").fill("")
-                    page.get_by_role("button", name="Acknowledge").click()
+                    page.get_by_role("button", name="Options for Acknowledge").click()
+                    cycles = page.get_by_label("Cycles", exact=True)
+                    expect(cycles).to_have_value("3")
+                    cycles.fill("2")
+                    page.get_by_role("button", name="Run behavior").click()
                     expect(page.locator("#runs")).to_contain_text("Acknowledge")
                     expect(page.locator("#recent")).to_contain_text("Completed", timeout=12000)
                     page.locator("#recent summary").first.click()

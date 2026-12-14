@@ -1,8 +1,8 @@
 from ...runtime.lifecycle import check
 from ...schema.behavior import Behavior
 from ...schema.triggers import EXPLICIT, on_event
-from ..detect_face.behavior import FACE_PRECONDITIONS, FACES, FaceTarget
-from ..playback import playback
+from ..helpers.face_target import FACE_PRECONDITIONS, FACES, FaceTarget
+from ..helpers.playback import playback
 
 
 class GreetPerson(FaceTarget):

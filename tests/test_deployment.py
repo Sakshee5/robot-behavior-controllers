@@ -5,13 +5,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.adapters.discovery import connector
 from behavior_controllers.behaviors import CATALOG
-from behavior_controllers.behaviors.playback import playback_behavior
+from behavior_controllers.behaviors.helpers.playback import playback_behavior
+from behavior_controllers.deployment import build, plan_for, plan_from_profile
 from behavior_controllers.explorer import catalog
+from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.runtime.dependency_resolver import profile, resolve
+from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.sdk_capability_handler import SDKCapabilityHandler
 from behavior_controllers.schema.behavior import Behavior
 from behavior_controllers.schema.composition import Call
@@ -58,6 +59,37 @@ class ProfileFormatTests(unittest.TestCase):
                 path.write_text("behaviors: [park]\n" + content, encoding="utf8")
                 with self.subTest(content=content), self.assertRaises(ValueError):
                     profile(path)
+
+    def test_profile_settings_reach_the_plan(self):
+        device = provider()
+        device.describe.return_value["rest_control"] = True
+        for name in ("droop", "neutral"):
+            device.describe.return_value["operations"][name] = {
+                "input": "empty.v1", "output": "playback.v1", "claims": {"wheels": "write"},
+            }
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text(
+                "behaviors: [scheduler, rest, droop, neutral]\nsleep: {enabled: true, start: \"22:15\"}",
+                encoding="utf8",
+            )
+            deployment = profile(path)
+            plan, _ = plan_from_profile(deployment, [device])
+        self.assertEqual(plan.config, "office")
+        self.assertTrue(plan.sleep.enabled)
+        self.assertEqual(plan.sleep.start, "22:15")
+        device.open.assert_not_called()
+
+    def test_reminder_commands_require_scheduler_during_resolution(self):
+        device = provider()
+        for name in ("set_reminder", "list_reminders", "cancel_reminder"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, f"{name} -> scheduler: missing from profile"):
+                    plan_for("cart", [name], [device])
+                plan, _ = plan_for("cart", [name, "scheduler"], [device])
+                self.assertEqual(plan.entries[name].dependencies, {"scheduler"})
+        device.open.assert_not_called()
 
     def test_large_playback_catalog_uses_the_same_validation(self):
         device = provider()

@@ -4,8 +4,8 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from ...runtime.validation import validate_payload
-from ..detect_objects.model import TRACKABLE
+from ..runtime.validation import validate_payload
+from ..schema.objects import TRACKABLE
 from .sleep import HH_MM
 
 
@@ -13,6 +13,7 @@ def fields(properties, required):
     return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
 
 
+REMINDER_SERVICE = "reminders.v1"
 SECONDS = {"type": "integer", "minimum": 1, "maximum": 31536000}
 SCHEDULE = {"oneOf": [
     fields({"type": {"const": "once"}, "after_s": SECONDS}, ["type", "after_s"]),

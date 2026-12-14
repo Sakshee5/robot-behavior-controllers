@@ -1,9 +1,9 @@
 """Shared declarations for the lamp adapter's playback operations."""
 
-from ..runtime.handler import BehaviorHandler
-from ..runtime.sdk_capability_handler import SDKCapabilityHandler
-from ..schema.behavior import Behavior
-from ..schema.dependencies import operation
+from ...runtime.handler import BehaviorHandler
+from ...runtime.sdk_capability_handler import SDKCapabilityHandler
+from ...schema.behavior import Behavior
+from ...schema.dependencies import operation
 
 
 def playback(name, *, input="empty.v1"):

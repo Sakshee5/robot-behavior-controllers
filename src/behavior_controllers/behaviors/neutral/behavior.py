@@ -1,5 +1,5 @@
 from ...schema.triggers import CHILD, EXPLICIT
-from ..playback import playback_behavior
+from ..helpers.playback import playback_behavior
 
 SPEC = playback_behavior(
     "neutral",

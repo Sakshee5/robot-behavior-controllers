@@ -106,10 +106,10 @@ SPEC = launch_service(
     ),
     listens=(on_event("face_alert"), on_event("reminder_due")),
     delegates=(
-        "rest", "set_reminder", "list_reminders", "cancel_reminder", "locate_object", "point_at_object",
-        "acknowledge", "aim_light_at", "blink", "curious", "dance_gangnam", "dance_stayin_alive",
-        "dance_uptown_funk", "droop", "excited", "follow_object", "greet_person", "locate_face",
-        "move_joints", "neutral", "nod", "pulse", "set_light", "shy", "spin", "stand",
+        "rest", "set_reminder", "list_reminders", "cancel_reminder", "point_at_object",
+        "acknowledge", "blink", "curious", "dance_gangnam", "dance_stayin_alive",
+        "dance_uptown_funk", "droop", "excited", "follow_object", "greet_person",
+        "neutral", "pulse", "set_light", "shy", "spin", "stand",
     ),
     configuration={"max_face_age_s": 2, "reconnects": 2},
 )

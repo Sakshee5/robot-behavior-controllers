@@ -2,7 +2,7 @@
 
 from ...schema.composition import Call, Condition, when
 from ...schema.dependencies import stream
-from ..playback import playback_behavior
+from ..helpers.playback import playback_behavior
 
 
 def is_neutral(h):

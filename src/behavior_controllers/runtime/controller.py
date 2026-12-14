@@ -9,8 +9,8 @@ from time import monotonic, sleep, time
 
 from filelock import FileLock, Timeout
 
-from ..behaviors.scheduler.reminders import Reminders
-from ..behaviors.scheduler.sleep import SleepPolicy
+from ..scheduling.reminders import Reminders
+from ..scheduling.sleep import SleepPolicy
 from ..schema.lifecycle import BehaviorFailure, Health, Phase
 from ..schema.lifecycle import FailureCategory as Category
 from ..schema.triggers import EXPLICIT
