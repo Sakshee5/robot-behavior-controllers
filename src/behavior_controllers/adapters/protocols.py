@@ -6,7 +6,10 @@ from typing import Protocol
 
 class Operation(Protocol):
     def poll(self) -> dict: ...
-    def cancel(self) -> None: ...
+
+    def cancel(self) -> None:
+        """Return once this handle has relinquished its outputs, or raise. Safe to repeat."""
+        ...
 
 
 class Session(Protocol):

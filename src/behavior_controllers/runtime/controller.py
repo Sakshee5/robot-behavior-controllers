@@ -57,8 +57,7 @@ class Runtime:
         except Timeout:
             raise RuntimeError(f"profile_already_active: {self.plan.robot}") from None
         try:
-            required = {key for entry in self.plan.entries.values() for key in entry.ports.values()}
-            for key in sorted(required):
+            for key in sorted(self.plan.required_providers):
                 provider = self.plan.providers[key]
                 if provider.describe() != self.plan.manifests[key]:
                     raise RuntimeError(f"{key}: inventory changed after validation")

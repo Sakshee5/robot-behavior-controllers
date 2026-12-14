@@ -22,7 +22,7 @@ class RestControl:
         key, self.session = next(iter(rt.sessions.items()))
         if (not rt.plan.manifests[key].get("rest_control")
                 or not all(callable(getattr(self.session, name, None)) for name in ("set_rest", "adopt_rest"))):
-            raise RuntimeError("Rest requires a lamp SDK with device suspension")
+            raise RuntimeError(f"Rest requires provider {key} to implement set_rest() and adopt_rest()")
         self.pool = rt.stack.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="rest"))
         self.booting_asleep = self.session.adopt_rest() or rt.sleep.due()
 
