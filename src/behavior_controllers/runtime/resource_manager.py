@@ -20,8 +20,11 @@ class ResourceManager:
         self.initial = FreePeriod(clock())
         self.free = {}
         self.owners = defaultdict(dict)
+        # A failed final stop outlives its reservation, including child delegations.
+        self.unsafe_outputs = set()
         self.loans = {}
         self.delegations = {}
+        self.transferring = False
 
     def free_period(self, key):
         return None if self.owners.get(key) else self.free.get(key, self.initial)
@@ -39,6 +42,110 @@ class ResourceManager:
             for child, claims in self.delegations.items()
         )
 
+    @staticmethod
+    def foreground_pending(active, claims):
+        """Protect the whole request while an interruption or wait is outstanding."""
+        for run in active:
+            if (run.phase != Phase.ACQUIRING or run.parent or run.cancel_reason
+                    or run.spec.resources.yield_to_optional):
+                continue
+            other = run.entry.claims
+            if any(key in other and "write" in (mode, other[key]) for key, mode in claims.items()):
+                return True
+        return False
+
+    def dispatch_optional(self, active):
+        """Consume one pass of demand after foreground starts and before idle events."""
+        for run in active:
+            if not run.optional_requests:
+                continue
+            demand, run.optional_requests = run.optional_requests, {}
+            if run.cancel_reason or run.phase not in (Phase.RUNNING, Phase.SUSPENDED):
+                continue
+            for name, arguments in demand.items():
+                claims = run.entry.optional_claims[name]
+                if self.foreground_pending(active, claims):
+                    continue
+                conflicts = {
+                    owner for key, mode in claims.items()
+                    for owner, held in self.owners.get(key, {}).items()
+                    if "write" in (mode, held)
+                }
+                if conflicts:
+                    if all(owner.spec.resources.yield_to_optional for owner in conflicts):
+                        for owner in conflicts:
+                            owner.cancel("interrupted")
+                    continue
+                # The controller is serialized. Publish only successful starts.
+                session = run.runtime.sessions[run.entry.ports[name]]
+                try:
+                    handle = session.start(name, arguments)
+                except Exception as exc:
+                    self._optional_failure(run, name, exc)
+                    continue
+                for key, mode in claims.items():
+                    self.owners[key][run] = mode
+                run.optional_handles[name] = handle
+                run.record(f"acquired:{name}")
+
+    @staticmethod
+    def _optional_failure(run, name, exc):
+        # Suppress repeated starts until the handler explicitly resets the effect.
+        run.optional_errors[name] = str(exc) or type(exc).__name__
+        run.record(f"optional_failed:{name}")
+
+    def poll_optional(self, run):
+        for name, handle in list(run.optional_handles.items()):
+            try:
+                status = handle.poll()["status"]
+                if status not in ("running", "completed", "cancelled"):
+                    raise RuntimeError(f"Unexpected operation status: {status}")
+            except Exception as exc:
+                self._optional_failure(run, name, exc)
+                self.stop_optional(run, name)
+            else:
+                if status != "running":
+                    self._release_optional(run, name)
+
+    def _mark_free(self, key, run):
+        if not self.owners[key]:
+            previous = self.free.get(key, self.initial)
+            self.free[key] = FreePeriod(self.clock(), run.name, previous.generation + 1)
+
+    def _release_optional(self, run, name):
+        del run.optional_handles[name]
+        for key in run.entry.optional_claims[name]:
+            del self.owners[key][run]
+            self._mark_free(key, run)
+        run.record(f"relinquished:{name}")
+
+    def stop_optional(self, run, name):
+        """Retain the grant if the adapter cannot confirm a synchronous stop."""
+        try:
+            run.optional_handles[name].cancel()
+        except Exception as exc:
+            raise BehaviorFailure("relinquish_failed", f"{run.name}.{name}: {exc}",
+                                  category=FailureCategory.CLEANUP) from exc
+        self._release_optional(run, name)
+
+    def end_optional(self, run):
+        run.optional_requests.clear()
+        errors = []
+        for name in list(run.optional_handles):
+            try:
+                self.stop_optional(run, name)
+            except BehaviorFailure as exc:
+                self.unsafe_outputs.update(key for key, mode in run.entry.optional_claims[name].items()
+                                           if mode == "write")
+                errors.append(str(exc))
+        if errors:
+            raise BehaviorFailure("relinquish_failed", ", ".join(errors), category=FailureCategory.CLEANUP)
+
+    @staticmethod
+    def _live_lender(owner):
+        return (owner.phase in (Phase.RUNNING, Phase.SUSPENDED) and owner.outcome is None
+                and not owner.cancel_reason and not owner.closed and not owner.children)
+
     def acquire(self, run):
         if run.parent:
             claims = run.entry.claims
@@ -49,17 +156,24 @@ class ResourceManager:
 
         rules = run.entry.interrupts
         loans = defaultdict(set)
+        revoke = {}  # Ordered set of (owner, operation), even for multiple conflicting keys.
         blocked, interrupts = set(), set()
         for key, mode in run.entry.claims.items():
             for owner, held in self.owners.get(key, {}).items():
                 if mode == held == "read":
                     continue
-                if (
+                optional = next((name for name in owner.optional_handles
+                                 if key in owner.entry.optional_claims[name]), None)
+                if optional is not None:
+                    if run.spec.resources.yield_to_optional:
+                        blocked.add(owner.id)
+                    else:
+                        revoke[owner, optional] = None
+                elif (
                     run.requested and held == mode == "write"
                     and key not in self.loans
                     and run.name in owner.entry.lends_to
-                    and owner.phase in (Phase.RUNNING, Phase.SUSPENDED)
-                    and not owner.children
+                    and self._live_lender(owner)
                 ):
                     loans[owner].add(key)
                 elif owner.name in rules and (run.requested or rules[owner.name]):
@@ -73,15 +187,28 @@ class ResourceManager:
                 owner.cancel("interrupted")
             raise BehaviorFailure("interrupt_pending")
 
-        # Keep the ownership table untouched until every callback succeeds.
+        # Preflight all required claims and prepare loans before stopping any
+        # optional work. A failed stop is a fault, never permission to proceed.
         attempted = []
+        revoking = None
+        self.transferring = True
         try:
             for owner, keys in loans.items():
                 attempted.append((owner, frozenset(keys)))
                 owner.handler.lend(frozenset(keys), True)
+            for owner, name in revoke:
+                revoking = owner
+                self.stop_optional(owner, name)
         except Exception as exc:
+            self.transferring = False  # Rollback may restart the original lender.
+            if revoking is not None:
+                revoking.fail(exc, FailureCategory.CLEANUP)
+                revoking.runtime.fault_run(revoking)
             errors = []
             for owner, keys in reversed(attempted):
+                # A failed optional stop can also have failed a prepared lender.
+                if not self._live_lender(owner):
+                    continue
                 try:
                     owner.handler.lend(keys, False)
                 except Exception as error:  # noqa: BLE001 - attempt rollback for every lender
@@ -90,7 +217,11 @@ class ResourceManager:
                 raise BehaviorFailure(
                     "rollback_failed", str(errors), category=FailureCategory.CLEANUP
                 ) from exc
+            if revoking is not None:
+                raise
             raise BehaviorFailure("loan_failed", str(exc)) from exc
+        finally:
+            self.transferring = False
 
         for owner, keys in loans.items():
             for key in keys:
@@ -105,20 +236,26 @@ class ResourceManager:
         if run.parent:
             self.delegations.pop(run, None)
             return
-        for owners in self.owners.values():
-            owners.pop(run, None)
+        released = []
+        for key, owners in self.owners.items():
+            if owners.pop(run, None) is not None:
+                released.append(key)
+        # Only a failed stop can leave optional handles at terminal release.
+        run.optional_handles.clear()
         returns = defaultdict(set)
         for key, (owner, borrower) in list(self.loans.items()):
             if owner is run:
                 del self.loans[key]
             elif borrower is run:
                 del self.loans[key]
-                self.owners[key][owner] = "write"
-                returns[owner].add(key)
-        for key in run.entry.claims:
-            if not self.owners[key]:
-                previous = self.free.get(key, self.initial)
-                self.free[key] = FreePeriod(self.clock(), run.name, previous.generation + 1)
+                if run.runtime.fault:
+                    # The borrower or one of its children may still be driving the output.
+                    owner.cancel("controller_fault")
+                elif owner.phase == Phase.SUSPENDED and self._live_lender(owner):
+                    self.owners[key][owner] = "write"
+                    returns[owner].add(key)
+        for key in released:
+            self._mark_free(key, run)
         errors = []
         for owner, keys in returns.items():
             try:

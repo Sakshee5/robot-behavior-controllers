@@ -11,13 +11,14 @@ from ..adapters.protocols import Provider
 from ..scheduling.sleep import SleepWindow
 from ..schema.behavior import Behavior
 from ..schema.triggers import CHILD
-from .validation import describe, validate_payload, validate_spec
+from .validation import child_names, describe, validate_payload, validate_spec
 
 
 @dataclass
 class ResolvedBehavior:
     spec: Behavior
     claims: dict = field(default_factory=dict)
+    optional_claims: dict[str, dict[str, str]] = field(default_factory=dict)
     ports: dict = field(default_factory=dict)
     dependencies: set = field(default_factory=set)
     children: set = field(default_factory=set)
@@ -31,7 +32,7 @@ class ResolvedBehavior:
         data["resources"].update(lends_to=sorted(self.lends_to), borrows_from=sorted(self.borrows_from))
         data["resources"].update(interrupts=sorted(self.interrupts), interruptible_by=sorted(self.interruptible_by),
                                  automatic_interrupts=sorted(k for k, auto in self.interrupts.items() if auto))
-        return dict(data, claims=self.claims, ports=self.ports)
+        return dict(data, claims=self.claims, optional_claims=self.optional_claims, ports=self.ports)
 
 
 @dataclass
@@ -63,6 +64,7 @@ class ExecutionPlan:
 
 def resolve_loans(entries, loans):
     """Check effective claims after child grants have been included."""
+    catalog = {n: e.spec for n, e in entries.items()}
     for loan in loans:
         lender, borrower = entries.get(loan.lender), entries.get(loan.borrower)
         prefix = f"Loan {loan.lender} -> {loan.borrower}"
@@ -72,10 +74,23 @@ def resolve_loans(entries, loans):
             raise ValueError(f"{prefix}: expected two distinct enabled roots")
         if loan.borrower in lender.lends_to:
             raise ValueError(f"{prefix}: duplicate loan")
+        if lender.spec.resources.yield_to_optional or borrower.spec.resources.yield_to_optional:
+            raise ValueError(f"{prefix}: a yielding behavior cannot participate in loans")
         if lender.spec.handler is None or not callable(getattr(lender.spec.handler, "lend", None)):
             raise ValueError(f"{prefix}: lender must implement lend(resources, enabled)")
-        if not any(mode == borrower.claims.get(key) == "write" for key, mode in lender.claims.items()):
+        shared = {key for key, mode in lender.claims.items() if mode == borrower.claims.get(key) == "write"}
+        if not shared:
             raise ValueError(f"{prefix}: no shared write claim")
+        # A suspended lender may exit before its borrower. Even a conditional
+        # exit child must be able to use the parent's remaining reservations.
+        for phase in ("cleanup", "recovery"):
+            step = getattr(lender.spec, phase)
+            if step is None:
+                continue
+            for child in child_names(step, catalog):
+                overlap = shared.intersection(entries[child].claims)
+                if overlap:
+                    raise ValueError(f"{prefix}: lender {phase} requires {sorted(overlap)}")
         lender.lends_to.add(loan.borrower)
         borrower.borrows_from.add(loan.lender)
 
@@ -171,6 +186,11 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     except ValueError as exc:
                         errors.append(f"{prefix}: invalid adapter metadata: {exc}")
                 entry.ports[target] = key
+                if check.optional:
+                    if target in entry.optional_claims:
+                        errors.append(f"{prefix}: duplicate optional operation")
+                    entry.optional_claims[target] = dict(info["claims"])
+                    continue
                 for resource, mode in info["claims"].items():
                     if entry.claims.get(resource) != "write":
                         entry.claims[resource] = mode
@@ -195,6 +215,14 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
             for resource, mode in entries[child].claims.items():
                 if entry.claims.get(resource) != "write":
                     entry.claims[resource] = mode
+        # Each optional operation is an independent, indivisible grant. Check
+        # after expanding children, including conditional cleanup and recovery.
+        seen = set(entry.claims)
+        for operation, claims in entry.optional_claims.items():
+            overlap = seen.intersection(claims)
+            if overlap:
+                raise ValueError(f"{name} -> {operation}: overlapping optional claims: {sorted(overlap)}")
+            seen.update(claims)
     resolve_loans(entries, loans)
     resolve_interrupts(entries, interrupts)
     plan = ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)

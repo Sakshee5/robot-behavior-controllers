@@ -14,6 +14,7 @@ class ResourcePolicy:
     """Per-behavior conflict handling. The profile owns loan and interruption permissions."""
 
     wait: bool = False
+    yield_to_optional: bool = False
 
 
 @dataclass(frozen=True)

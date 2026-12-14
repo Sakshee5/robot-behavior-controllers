@@ -29,6 +29,10 @@ def features(spec):
             used.add(field)
     if spec.resources.wait:
         used.add("wait")
+    if spec.resources.yield_to_optional:
+        used.add("yield_to_optional")
+    if any(check.optional for check in spec.dependencies):
+        used.add("optional operations")
     if spec.max_instances > 1:
         used.add("multiple instances")
     if spec.result_schema != {"type": "object"}:

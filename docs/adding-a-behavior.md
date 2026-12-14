@@ -103,9 +103,47 @@ Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
 
 ### Handler rules
 
-Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a declared operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and handles and call the base method as needed. A start failure may leave initialization incomplete.
+Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a required operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and required handles and call the base method as needed. A start failure may leave initialization incomplete.
 
 For live data, use `launch_service` from `schema.behavior` with a handler, `ready_timeout_s` and a `provides` schema ID. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. The consumer declares `ready("detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
+
+### Use an optional operation
+
+This example counts distinct camera frames. Every hundredth frame it requests one blink. If the LED is busy the monitor skips the blink and keeps counting. Register the example as a root to try it with the lamp adapter.
+
+```python
+from ...runtime.handler import BehaviorHandler
+from ...schema.behavior import Behavior
+from ...schema.dependencies import stream
+from ..helpers.playback import playback
+
+
+class Monitor(BehaviorHandler):
+    def start(self):
+        self.frames = 0
+        self.last = None
+
+    def poll(self):
+        stamp, _ = self.ctx.latest("camera.rgb")
+        if stamp != self.last:
+            self.frames += 1
+            self.last = stamp
+            if self.frames % 100 == 0:
+                self.ctx.try_start("blink", {})
+
+
+SPEC = Behavior(
+    "monitor", "ongoing", Monitor,
+    dependencies=(
+        stream("camera.rgb", "bgr8.v1"),
+        playback("blink", optional=True),
+    ),
+)
+```
+
+For a continuous effect, first check whether the primary task has finished. Then call `try_start` on each poll while the effect is wanted. Active calls return the same handle. Otherwise the call returns `None` and the controller can start the effect after foreground work. Use `ctx.stop_optional("blink")` to withdraw a pending request, stop an active effect or clear a previous failure before retrying. The runtime handles completion, preemption and exit automatically.
+
+See [optional operations](behavior-contract.md#optional-operations) for eligibility, arbitration and failure handling.
 
 ### Choose when to check preconditions
 
@@ -167,7 +205,7 @@ To use this example, import `CHILD` and `EXPLICIT` from `...schema.triggers` in 
 |---|---|
 | `Call(name, arguments)` | Wait for its receipt and return its result. Use `forward_arguments=True` to forward parent input, then override individual keys with the call's arguments. |
 | `sequence(*steps)` | Execute in order and return the final result. A required failure stops the sequence. |
-| `parallel(*steps)` | Drive branches together. Return an object with `results` in declaration order. Cancel siblings on required failure. |
+| `parallel(*steps)` | Drive branches together. Return `results` in declaration order. Required failures cancel siblings except during [faulted cleanup or recovery](behavior-contract.md#failure-and-health), when independent branches can finish within the exit deadline. |
 | `race(*steps)` | First success wins. Cancel the remaining branches and wait for their cleanup. Fail when all fail. |
 | `when(condition, step)` | Evaluate once, skip with an empty result if false. |
 | `fallback(*steps)` | Try alternatives in order until one succeeds. |

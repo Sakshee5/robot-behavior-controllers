@@ -9,10 +9,12 @@ class DependencyCheck:
     input: str = ""
     access: str = ""
     metadata: dict | None = field(default=None, hash=False)
+    optional: bool = False
 
 
-def operation(name, *, output, access, input="empty.v1", metadata=None):
-    return DependencyCheck("operations", name, output, input, access, metadata)
+def operation(name, *, output, access, input="empty.v1", metadata=None, optional=False):
+    """Optional operations still require a compatible interface at resolution."""
+    return DependencyCheck("operations", name, output, input, access, metadata, optional)
 
 
 def stream(name, output, *, metadata=None):

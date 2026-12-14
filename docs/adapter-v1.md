@@ -136,7 +136,9 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 
 ### Cancellation
 
-The controller can release a behavior's resource claims as soon as cleanup returns. A successful `handle.cancel() -> None` therefore means this operation has relinquished its outputs. Calling it again must be harmless, even after a replacement starts. A subsequent poll reports `cancelled` if cancellation stopped the operation, or `completed` if it already finished.
+The controller can release claims as soon as cleanup returns, or during a run when it stops an [optional operation](behavior-contract.md#optional-operations). A successful `handle.cancel() -> None` therefore means this operation has relinquished its outputs. Calling it again must be harmless, even after a replacement starts. A subsequent poll reports `cancelled` if cancellation stopped the operation, or `completed` if it already finished.
+
+If `session.start()` raises before returning a handle, the adapter must unwind any partial start. The controller has no handle to cancel. Once a handle exists, an optional poll error triggers a synchronous cancellation attempt before the controller releases ownership.
 
 The adapter can use a synchronous SDK stop or wait briefly for an explicit acknowledgement. If it cannot confirm release within a bounded time, raise an exception so the controller can report a cleanup failure. An SDK that only queues a stop and offers no way to confirm it needs additional support before the adapter can offer that cancellable operation.
 

@@ -183,6 +183,7 @@ class ProfileTests(unittest.TestCase):
             return monotonic(), np.zeros((24, 32, 3), np.uint8)
 
         with patch.object(Camera, "open"), patch.object(Camera, "latest_frame", side_effect=frame), \
+                patch.object(RealSense, "open"), patch.object(RealSense, "latest_frame", side_effect=frame), \
                 patch.object(Microphone, "open"), patch("robot_lamp_sdk.audio.speaker._driver", return_value=driver):
             name, providers = load_profile("lamp_noodle/laptop")
             robot = providers[0].robot
@@ -586,6 +587,40 @@ class RunTests(unittest.TestCase):
         with patch.object(self.rt.sessions["robot"], "start", side_effect=RuntimeError("driver")):
             self.assertEqual(self.rt.start("acknowledge")["reason"], "execution_failed")
         self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {run: "write"})
+
+    def test_failed_borrower_stop_cannot_restart_tracking(self):
+        follow = self.follow()["run_id"]
+        nod = self.rt.start("acknowledge")["run_id"]
+        handle = self.rt.active[nod].handler.operation
+        session = self.rt.sessions["robot"]
+        with patch.object(handle, "cancel", side_effect=RuntimeError("stop failed")), \
+                patch.object(session, "start", wraps=session.start) as start:
+            failed = self.rt.cancel(nod)
+            self.rt.tick()
+            start.assert_not_called()
+        self.assertEqual(failed["category"], "CLEANUP_FAILURE")
+        self.assertEqual(self.rt.health, "ASSISTANCE_REQUIRED")
+        self.assertFalse(self.rt.resources.loans)
+        self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
+        self.assertNotIn("returned", self.rt.get(follow)["events"])
+        self.assertEqual(self.rt.get(follow)["reason"], "controller_fault")
+
+    def test_unconfirmed_point_stop_blocks_neutral_cleanup(self):
+        run = self.rt.start("point_at_object", {"object": "bottle"})["run_id"]
+        handle = self.rt.active[run].handler.operation
+        session = self.rt.sessions["robot"]
+        with patch.object(handle, "cancel", side_effect=RuntimeError("stop failed")), \
+                patch.object(session, "start", wraps=session.start) as start:
+            failed = self.rt.cancel(run)
+            self.rt.tick()
+            start.assert_not_called()
+        self.assertEqual(failed["status"], "FAILED")
+        self.assertEqual(failed["cause"]["detail"], "stop failed")
+        neutral = self.rt.get(failed["child_run_ids"][0])
+        self.assertEqual(neutral["reason"], "unsafe_output")
+        self.assertIn("lamp.motion", neutral["detail"])
+        self.assertEqual(self.rt.health, "ASSISTANCE_REQUIRED")
+        self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
 
     def test_unreachable_follow_fails_with_sdk_reason_and_releases_motion(self):
         lamp = self.rt.plan.providers["robot"].robot.body

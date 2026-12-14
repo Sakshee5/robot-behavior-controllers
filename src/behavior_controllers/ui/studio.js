@@ -262,6 +262,13 @@ function renderRun(parent, run, expanded) {
   if (run.child_run_ids.length) add(info,'p','Children · ' + run.child_run_ids.map(x => x.slice(0,8)).join(', '));
   const claims = Object.entries(catalog.behaviors[run.name]?.claims || {});
   for (const [key,mode] of claims) add(info,'code',key + ' · ' + mode).style.display = 'block';
+  for (const [name, group] of Object.entries(catalog.behaviors[run.name]?.optional_claims || {})) {
+    const held = run.optional_held?.includes(name);
+    add(info,'p','Optional · ' + name + (held ? ' · held' : ' · unheld'));
+    if (Object.hasOwn(run.optional_errors || {}, name))
+      add(info,'p','Effect failed · ' + run.optional_errors[name],'error');
+    for (const [key,mode] of Object.entries(group)) add(info,'code',key + ' · ' + mode).style.display = 'block';
+  }
   const timeline = add(info,'ol','','timeline');
   run.events.forEach((event,index) => {
     const step = add(timeline,'li',eventNames[event] || label(event));

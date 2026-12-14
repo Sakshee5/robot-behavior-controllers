@@ -1,5 +1,7 @@
 """Access to declared streams, operations, producer outputs and events."""
 
+from copy import deepcopy
+
 from ..schema.lifecycle import BehaviorFailure, FailureCategory, Phase
 from .validation import validate_payload
 
@@ -60,15 +62,48 @@ class BehaviorContext:
     def latest(self, name):
         return self.runtime.sessions[self.run.entry.ports[name]].latest(name)
 
-    def start(self, name, arguments):
+    def has_optional(self, name):
+        """Whether this run currently holds the entire optional operation."""
+        return name in self.run.optional_handles
+
+    def _check_operation(self, name, *, optional):
         if self.run.phase not in (Phase.RUNNING, Phase.SUSPENDED):
             raise BehaviorFailure("operation_outside_execution")
+        if self.runtime.resources.transferring:
+            raise BehaviorFailure("resource_transfer", category=FailureCategory.RESOURCE)
+        if optional != (name in self.run.entry.optional_claims):
+            reason = "not_optional" if optional else "optional_operation"
+            raise BehaviorFailure(reason, category=FailureCategory.RESOURCE)
+
+    def try_start(self, name, arguments):
+        """Return an active handle, or request one attempt after foreground work."""
+        self._check_operation(name, optional=True)
+        if not self.has_optional(name) and name not in self.run.optional_errors:
+            self.run.optional_requests[name] = deepcopy(arguments)
+        return self.run.optional_handles.get(name)
+
+    def stop_optional(self, name):
+        """Withdraw demand, stop a running effect and clear its failure, if any."""
+        self._check_operation(name, optional=True)
+        self.run.optional_requests.pop(name, None)
+        if self.has_optional(name):
+            self.runtime.resources.stop_optional(self.run, name)
+        self.run.optional_errors.pop(name, None)
+
+    def start(self, name, arguments):
+        self._check_operation(name, optional=False)
+        if self.runtime.fault and not self.run.in_exit:
+            raise BehaviorFailure("controller_fault", self.runtime.fault, category=FailureCategory.DEPENDENCY)
         key = self.run.entry.ports[name]
         claims = self.runtime.plan.manifests[key]["operations"][name]["claims"]
         for resource, mode in claims.items():
+            if resource in self.runtime.resources.unsafe_outputs:
+                raise BehaviorFailure("unsafe_output", resource, category=FailureCategory.RESOURCE)
             if not self.runtime.resources.permits(self.run, resource, mode):
                 raise BehaviorFailure("claim_missing", resource, category=FailureCategory.RESOURCE)
-        return self.runtime.sessions[key].start(name, arguments)
+        handle = self.runtime.sessions[key].start(name, arguments)
+        self.run.started_writes.update(r for r, mode in claims.items() if mode == "write")
+        return handle
 
     @staticmethod
     def finished(handle):

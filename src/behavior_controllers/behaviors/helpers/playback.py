@@ -6,8 +6,8 @@ from ...schema.behavior import Behavior
 from ...schema.dependencies import operation
 
 
-def playback(name, *, input="empty.v1"):
-    return operation(name, input=input, output="playback.v1", access="write")
+def playback(name, *, input="empty.v1", optional=False):
+    return operation(name, input=input, output="playback.v1", access="write", optional=optional)
 
 
 def playback_behavior(name, *, dependencies=(), input="empty.v1", **options):

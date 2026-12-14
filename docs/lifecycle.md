@@ -99,7 +99,7 @@ The remaining examples illustrate possible designs. Only `call` and `when` appea
 | `call` | **Do this.** | `Call("neutral")` starts a child and waits for its result. |
 | `when` | **Only if needed.** | Check once. A false condition skips the step successfully. A failed precondition would stop the run. |
 | `sequence` | **First A, then B.** | Straighten up, then take a picture. A required failure stops the sequence. The last step supplies the result. |
-| `parallel` | **I need both.** | Play a chime and flash a light together. Wait for both. A required failure cancels the remaining work. |
+| `parallel` | **I need both.** | Play a chime and flash a light together. A required failure normally cancels the remaining work. During a controller fault, independent cleanup and recovery branches can finish within the exit deadline. |
 | `race` | **Either will do.** | Wait for a button press or a voice command. First success wins and cancels the rest. One failure leaves the other in play. |
 | `fallback` | **Try plan B if A fails.** | Try the main camera first. Only try a backup if the first fails. |
 | `retry` | **Try the same thing again on failure.** | `attempts=3` allows three attempts in total. Stop on the first success. |
@@ -182,7 +182,21 @@ Each free period has a generation number. [Idle motion](../src/behavior_controll
 
 **Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits a loan from Follow to Acknowledge. Explorer counts both participants under `loans`. With the default settings, the lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
 
-Other options include waiting for the resource (`wait`) or interrupting the owner. Interruption cancels the owner and requires a directional `interrupts` rule in the controller profile. Automatic starts need the rule to include `automatic: true`. Without an applicable policy a busy resource can block the request with `resource_busy`.
+Other options include waiting for a required resource (`wait`) or interrupting the owner. A profile interruption cancels the owner and requires a directional `interrupts` rule. Automatic starts need the rule to include `automatic: true`. Without an applicable policy a busy required resource can block the request with `resource_busy`.
+
+**Can one effect stop while the rest of the behavior keeps running?** A root handler can declare an [optional operation](behavior-contract.md#optional-operations). A monitor could request a blink with `ctx.try_start("blink", {})`. If a light command takes the LED, the blink stops and monitoring continues. A new blink requires a fresh request. Studio shows the grant, release and any effect failure. An unused declaration has no effect on movement or lighting.
+
+If a foreground action needs motion and the LED, idle motion waits while the action acquires both, even when only the LED is busy. If the action times out without moving the lamp, the original idle opportunity is still valid. If the action takes motion, releasing it starts a new free period.
+
+If idle motion comes due on the same tick as an optional effect, the controller tries the effect first. When the effect gets motion, the lamp skips the idle movement. If the effect needs both motion and the LED and the LED is busy, idle motion can still start.
+
+If idle motion is already running and is the only thing blocking an effect, the controller requests cancellation. The handler can request the effect again on its next poll. While optional motion is held the scheduler sees a busy motor. Releasing it starts a fresh idle period.
+
+**What if a lender stops first?** The borrower keeps its grant until it releases the output. A closed handler receives no return callback. Resolution rejects loans that could leave any cleanup or recovery child without a required resource.
+
+**What if the borrower cannot stop?** If Acknowledge fails to stop the nod, the controller reports `ASSISTANCE_REQUIRED`, clears the loan and cancels Follow. Tracking cannot restart on the next tick. A failed start with a clean exit can safely return motion to Follow.
+
+**Can cleanup move the lamp after a failed stop?** If Point at object cannot confirm that aiming stopped, its Neutral child fails with `unsafe_output` before issuing another motion command. A parallel cleanup branch can still reset an independent output such as the LED. The controller keeps the fault even if that reset succeeds.
 
 See [scheduling competing behaviors](future-improvements.md#scheduling-competing-behaviors) for the same-tick greeting and reminder example and when to consider priority ordering.
 

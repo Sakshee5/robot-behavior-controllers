@@ -14,7 +14,7 @@ The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines
 | `execution` | The default is `finite`. An `immediate` behavior must return a result on its first poll. Use `finite` for tasks expected to finish and `ongoing` for work that usually runs until stopped. |
 | `handler` or `composition` | Choose one implementation. A handler class implements custom logic. A composition runs a tree of child steps during `RUNNING`. Immediate behaviors require a handler. |
 | `triggers` | Defaults to `(EXPLICIT,)` for direct starts from Studio or another API client. Child calls and events require opt-in. Launch services use `(LAUNCH,)` alone. |
-| `dependencies` | Adapter schema checks, live producers and deployment checks |
+| `dependencies` | Adapter schema checks, [optional operations](#optional-operations), live producers and deployment checks |
 | `arguments`, `result_schema`, `emits` | JSON Schema objects for input, final result and each named event payload. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. |
 | `listens` | Event selectors that deliver to an active ongoing handler through `ctx.observations()` |
 | `delegates` | Allowlist of behaviors a launch service can request as independent roots through `ctx.request()` |
@@ -63,9 +63,9 @@ A receipt has `run_id`, `parent_run_id`, `root_run_id`, `child_run_ids`, `robot_
 | `VALIDATING` | Validate arguments, call side-effect-free `prepare(arguments)` for observations and a reuse key, then evaluate default preconditions. |
 | `ACQUIRING` | Enforce instance limits, wait or reject on conflicts, acquire claims or receive a child grant. Runs that never acquire have no cleanup. |
 | `PREPARING` | Perform setup actions under reservation, then evaluate only preconditions marked `after_setup=True`. |
-| `RUNNING` | Check invariants, call `start()` once and `poll()` on each tick, or drive the child tree. Check invariants again before accepting a result. |
+| `RUNNING` | Check invariants, call `start()` once and `poll()` each tick, or drive the child tree. Check invariants again before accepting a result. Dispatch requested optional effects after foreground work. |
 | `SUSPENDED` | A lender still gets ticks, can monitor its inputs and can fail. Its handler must stop using the transferred outputs. |
-| `FINALIZING` | Stop outstanding children, close the handler, execute cleanup and verify postconditions on every acquired exit. |
+| `FINALIZING` | Stop outstanding children and optional operations, close the handler, execute cleanup and verify postconditions on every acquired exit. |
 | `RECOVERING` | Attempt the recovery step once when a postcondition fails, then test the same postconditions again. |
 | `TERMINATED` | Claims have been released or a release failure recorded. Read the terminal outcome. |
 
@@ -77,7 +77,15 @@ Cancel a root with `POST /api/v1/actions/cancel_run` and its `run_id`. A stop ca
 
 A failed receipt carries `category`, `failure_phase`, `reason`, `detail` and optionally `cause`. [FailureCategory](../src/behavior_controllers/schema/lifecycle.py) separates validation, resources, dependencies, preconditions, execution, invariants, postconditions, cleanup, recovery and timeouts. A handler can raise `BehaviorFailure("target_lost")` and the lifecycle supplies the category. An exit failure supersedes the earlier outcome and keeps it in the cause chain. A result schema error fails the task. Physical state verification is controlled separately by postconditions.
 
-`GET /api/v1/state` exposes `ready`, `health` and `fault`. Ordinary task failures can leave the controller `READY`. Successful recovery preserves the failed task and records `recovered: true` with `DEGRADED` health. A launch or cleanup failure faults the controller. An unresolved postcondition, exit timeout or resource return failure requires assistance. Both `FAULTED` and `ASSISTANCE_REQUIRED` block new requests and event delivery. Inspect the fault and the robot, resolve the underlying issue and restart the controller. Restarting by itself cannot establish a physical pose.
+`GET /api/v1/state` exposes `ready`, `health` and `fault`. Ordinary task failures can leave the controller `READY`. Successful recovery preserves the failed task and records `recovered: true` with `DEGRADED` health unless a fault already exists. A launch or cleanup failure faults the controller. A failed handler close, unconfirmed final stop, unresolved postcondition, exit timeout or resource return failure requires assistance.
+
+Both `FAULTED` and `ASSISTANCE_REQUIRED` block new requests, event delivery and optional grants. Active handlers can still stop operations. New adapter starts through `ctx.start` fail with `controller_fault` outside declared cleanup and recovery subtrees.
+
+Cleanup and recovery still require a valid reservation. If a final optional stop fails, the controller marks that operation's write outputs unsafe. If a handler's `close()` raises, the controller cannot tell which operations stopped. It conservatively marks every output that handler successfully started writing during the run, including earlier operations. Reserving an output for a child does not mark it unsafe. A child that fails to close marks its own outputs.
+
+Any exit operation that claims an unsafe output fails with `unsafe_output` before reaching the adapter. This applies to nested children and persists after the reservation is released. A free resource in the snapshot does not confirm a physical stop. Inspect the robot, resolve the fault and restart the controller.
+
+During a controller fault, `parallel` groups in cleanup and recovery let independent branches finish even if one branch fails. A blocked branch still reports failure after the others drain. The original fault remains in effect. Ordinary parallel work keeps its cancellation rules.
 
 Deadlines are cooperative. The work budget starts at creation and includes admission and setup. Parent deadlines apply to descendants through cancellation. Finalization and recovery have their own budgets so that cancellation can still restore state. At exit timeout the controller stops descendants, closes outstanding handlers and records the fault. A blocking driver or Python hook cannot be forcibly interrupted by this loop. Keep callbacks short and use asynchronous handles or bounded workers.
 
@@ -116,13 +124,54 @@ The adapter manifest determines reads and writes. The resolver reserves the unio
 
 - Multiple reads can coexist. A write excludes other claims. A child can only use its parent's grant. Simultaneous sibling writes fail with `delegation_conflict`.
 - The default conflict response is `resource_busy`. Set `ResourcePolicy(wait=True)` to wait up to the acquisition deadline.
-- Only active handler owners with no current children lend writes. An already borrowed resource cannot be lent again. The manager checks all conflicts first, then calls each lender with `lend(frozenset_of_resources, True)`. If any call fails it reverses those calls before changing ownership. The rollback hook must tolerate partial preparation. A failed rollback faults the controller.
-- A borrower can receive multiple resources from multiple peers. Return callbacks use `False`. A lender whose run has ended receives no return. Track the outstanding set if separate borrowers can use different outputs.
+- Only active handler owners with no current children lend required writes. A profile loan is rejected if a shared write is needed by any cleanup or recovery path of the lender, even through a nested or conditional child. This lets the lender exit while the borrower continues. Setup finishes before lending is possible.
+- An already borrowed resource cannot be lent again. The manager checks all conflicts first, then calls each lender with `lend(frozenset_of_resources, True)`. Stop the affected handles directly. Starting operations or changing optional demand during transfer fails with `resource_transfer`. If preparation fails, the manager reverses attempted loans before changing ownership. The rollback hook must tolerate partial preparation. A failed rollback faults the controller.
+- A borrower can receive resources from several peers. Return callbacks use `False`. Only a still-active suspended lender gets its output back. A failed borrower start can return a loan after a clean exit. If the controller has faulted when the borrower releases its loans, the manager clears them and requests cancellation of the lenders with `controller_fault`. Failed, stopping and closed lenders receive no return callback. Track the outstanding set if separate borrowers can use different outputs.
 - A profile interruption cancels the whole conflicting root and waits for release. Launch owners, self-pairs, private children, duplicate pairs, nonconflicting pairs and a simultaneous loan and interruption in the same direction fail resolution. Explorer derives both ends from the rule. This supersedes Python interruption lists and numeric priority.
-- Direct and user-requested delegated starts can use loans, replacement and interruptions. Events and volunteered requests can only interrupt on rules with `automatic: true`. They cannot borrow or replace. The laptop grants this exception for gestures that displace idle motion.
+- Direct and user-requested delegated starts can use loans, replacement and interruptions. Events and volunteered requests need `automatic: true` for profile interruptions. They cannot borrow or replace. Optional grants have their own rules below.
 - The instance limit defaults to one. `reject` refuses duplicates, `reuse` shares an equivalent active root as identified by `prepare`, `replace` cancels an older root, and `queue` waits in arrival order. Set `max_instances` above one to admit more runs when their claims allow it. Child runs never adopt an unrelated run. Child-only declarations can reject or queue duplicates and cannot set root resource policies. A behavior that also accepts root starts can use those policies for its root runs. Launch services are singletons and cannot accept duplicate starts or be interrupted.
 
 See [resource tests](../tests/test_resources.py) for loans, rollback, interruption and delegation.
+
+### Optional operations
+
+Declare `operation(..., access="write", optional=True)` for an effect the primary task can do without. Resolution still checks the adapter interface, schema, access and metadata. The declaration alone never reserves an output, starts an effect or displaces idle motion.
+
+**Requesting an effect**
+
+1. Check whether the primary task has finished. If it has, return the result.
+2. Call `ctx.try_start(name, arguments)` when the effect is wanted. It returns the current handle if active. Otherwise it returns `None` and requests one attempt at the end of this controller pass. Arguments are copied. The last request for that name wins. An active handle keeps its original arguments.
+3. Request again on a later poll if the effect is still wanted. Busy requests expire. An active operation runs until completion, preemption, explicit stop or exit even if the handler stops requesting it. Calling on every poll repeats the effect after completion.
+4. Use `ctx.has_optional(name)` to check current ownership. Use `ctx.stop_optional(name)` to withdraw pending demand, cancel a live operation or reset a failed effect. The runtime owns the handle and polls it before each work poll. Keep the primary handle separate. Direct `ctx.start()` is reserved for required operations.
+
+A request from `start()` or `poll()` is discarded if the run finishes, fails or receives cancellation before dispatch. The runtime drains active effects before closing the handler. There are no grant or release callbacks. See the [monitor example](adding-a-behavior.md#use-an-optional-operation).
+
+**Arbitration**
+
+| Situation | Result |
+|---|---|
+| A required action starts or waits for an interruption | Existing roots, ordinary event starts, delegated requests and the current explicit start run before new optional effects. A foreground root in `ACQUIRING` protects all its claims from new optional effects and yielding event starts, even if one output is free. Waiting alone does not revoke active effects. |
+| Two optional requests collide | Active handles keep their grants. For free resources the controller considers roots in active order and operations in request order. There is no fairness guarantee. |
+| A required action needs an optional output | Check the whole request and prepare any loans first. Stop each conflicting effect once before granting the outputs. The primary task continues. Automatic requests have the same right. A blocked request or failed loan preparation leaves effects alone. |
+| Required claims also overlap | Apply normal waiting, loans and profile interruptions. An authorized interruption still ends the whole owner. Optional overlap alone cannot authorize either a loan or an interruption. A suspended lender can keep using independent optional operations. |
+| Idle motion holds a needed output | When every conflict yields to optional work, request cancellation of those owners. The effect can start after release if requested again. Other busy resources leave idle motion undisturbed. |
+| A handle completes or reports cancellation | The next runtime poll releases its entire group. No callback or new reservation is needed. |
+
+Each operation gets all its manifest claims together. A command that reads the camera and writes motion needs both. Resource names within one root must be disjoint across optional groups and all required claims, including descendants. Different runs can share reads.
+
+Only finite and ongoing root handlers can request optional operations. Resolution rejects launch services, immediate handlers, compositions, behaviors accepting `CHILD`, duplicates and optional checks other than write operations. Setup, cleanup and recovery children still reserve their full claims. `Call(..., optional=True)` only changes how a child failure is handled.
+
+`ResourcePolicy(yield_to_optional=True)` is for finite root handlers such as `idle_motion`. They cannot have children, loans or optional operations. The controller delivers observations as usual and considers yielding event starts after optional grants. If an effect wins motion, the idle event fails its freshness check before moving the lamp. If the effect cannot acquire its full group, idle motion can still start.
+
+While a conflicting foreground request is acquiring resources, the dispatcher keeps the latest blocked event per yielding behavior. It retries the start without delivering the observation again. If the request times out or is cancelled, the original idle event can still start in the same free period. If motion changed hands, the generation check rejects the stale event. Required actions still need profile permission to interrupt idle work already in progress.
+
+**Failures and inspection**
+
+An adapter start error or poll failure records `optional_failed:<name>` and an entry in `optional_errors`. After a poll error the runtime must also confirm cancellation. The primary task continues after a safe failure. Further requests for that effect are suppressed until `ctx.stop_optional(name)` resets it. This avoids retrying a broken adapter on every tick.
+
+A failed stop during transfer rejects the requester, fails the affected owner and faults the controller. The manager calls `lend(..., False)` in reverse order on the remaining live lenders so they can undo preparation. It skips the failed owner even when that owner also prepared a loan. Finalization retries the failed stop and drains the other groups. An unconfirmed stop during finalization requires assistance.
+
+`GET /api/v1/actions` exposes required `claims` and grouped `optional_claims`. Receipts report `optional_held` and `optional_errors`, with `acquired:<name>` and `relinquished:<name>` in the timeline. `GET /api/v1/resources` includes all current ownership. Explorer shows declarations under Acquiring. Studio shows active grants and effect errors. See [regression tests](../tests/test_optional_resources.py).
 
 ### YAML anchors and aliases
 
