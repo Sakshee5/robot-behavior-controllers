@@ -28,6 +28,11 @@ class BehaviorRun:
         self.outcome = self.phase = self.cancel_reason = None
         self.handler = self.key = None
         self.acquired = False
+        self.started_writes = set()
+        # Pending demand expires after one arbitration pass.
+        self.optional_requests = {}
+        self.optional_handles = {}
+        self.optional_errors = {}
         self.closed = False
         self.paused = False
         self.handler_started = False
@@ -39,11 +44,22 @@ class BehaviorRun:
     def requested(self):
         return self.trigger in ("explicit", "delegated")
 
+    @property
+    def in_exit(self):
+        return self.phase in (Phase.FINALIZING, Phase.RECOVERING) or (
+            self.parent is not None and self.parent.in_exit
+        )
+
     def close_handler(self):
         self.inbox.clear()
         if not self.closed:
             self.closed = True
-            self.handler.close()
+            try:
+                self.handler.close()
+            except Exception:
+                # A close hook cannot report which of its own operations stopped.
+                self.runtime.resources.unsafe_outputs.update(self.started_writes)
+                raise
 
     def record(self, event):
         elapsed_ms = round((self.runtime.clock() - self.started_at) * 1000)
@@ -87,6 +103,8 @@ class BehaviorRun:
             trigger=self.trigger,
             **self.origin,
             phase=self.phase,
+            optional_held=sorted(self.optional_handles),
+            optional_errors=dict(self.optional_errors),
             **({"paused": True} if self.paused else {}),
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",
             started_at_unix=self.started_at_unix,

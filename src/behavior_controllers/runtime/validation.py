@@ -104,7 +104,23 @@ def validate_spec(spec, catalog):
         duration(value)
     if spec.timeout_s is not None:
         duration(spec.timeout_s)
+    if type(spec.resources.yield_to_optional) is not bool:
+        raise ValueError("yield_to_optional must be a boolean")
+    if spec.resources.yield_to_optional and (
+        spec.execution != "finite" or CHILD in spec.triggers or not spec.handler
+        or spec.setup or spec.cleanup or spec.recovery
+    ):
+        raise ValueError("Only finite root handlers without children may yield to optional operations")
     for check in spec.dependencies:
+        if type(check.optional) is not bool:
+            raise ValueError("optional must be a boolean")
+        if check.optional:
+            if check.kind != "operations" or check.access != "write":
+                raise ValueError("Only write operations can have optional claims")
+            if not spec.handler or CHILD in spec.triggers or spec.launch or spec.execution == "immediate":
+                raise ValueError("Optional operations require a finite or ongoing non-launch root handler")
+            if spec.resources.yield_to_optional:
+                raise ValueError("A yielding behavior cannot request optional operations")
         if check.metadata is not None:
             Draft202012Validator.check_schema(check.metadata)
     for schema in (spec.arguments, spec.result_schema, *spec.emits.values()):

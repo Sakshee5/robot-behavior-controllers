@@ -171,7 +171,7 @@ function phases(s, child) {
   const stages = [
     ["validating", joined([args.length ? "Input · " + args.join(", ") : "Validate input",
       beforeClaims(s).length && "Check preconditions"].filter(Boolean))],
-    ["acquiring", joined([child ? "Parent grant" : "Reserve", modes.join(", ") || "No claims", "Duplicates · " + capacity])],
+    ["acquiring", joined([child ? "Parent grant" : "Reserve", modes.join(", ") || "No required claims", "Duplicates · " + capacity])],
     ["preparing", joined(preparation) || "No setup or checks at this stage", s.setup],
     ["running", "Execution type · " + s.execution, s.steps],
   ];
@@ -353,8 +353,14 @@ function inspectPhase(s, path, child, stages) {
     add(note(child ? "The parent delegates a subset of its grant. Conflicting sibling access fails with delegation_conflict." :
       "Reserve the union of claims across all possible child paths. Writes take precedence over reads."));
     add(heading(child ? "Grant" : "Reservations"));
-    if (!keys(s.claims).length) add(note("No resources claimed."));
+    if (!keys(s.claims).length) add(note("No required resources."));
     for (const [name, mode] of Object.entries(s.claims)) add(row(name, mode));
+    if (s.resources.yield_to_optional) add(note("Stops when an optional operation needs these resources."));
+    if (keys(s.optional_claims).length) {
+      add(heading("Optional operations"), note("The handler requests each effect when needed. After foreground requests, the controller grants all its resources together. Completion releases them."));
+      for (const [name, claims] of Object.entries(s.optional_claims))
+        add(row(name, Object.entries(claims).map(([key, mode]) => key + " · " + mode).join(", ")));
+    }
     add(heading("Admission"), row("Max instances", String(s.max_instances)), row("Duplicate policy", duplicatePolicy(s, child)),
       row("Deadline", seconds(s.acquisition_timeout_s)));
     if (child) add(note("Children cannot reuse or replace peers."));
@@ -386,7 +392,7 @@ function inspectPhase(s, path, child, stages) {
   }
   if (phase === "suspended") add(note("A lender continues ticking and monitoring inputs. It must stop using lent outputs. The last return resumes Running if the lender is still suspended."));
   if (phase === "finalizing") {
-    add(note("Stop outstanding children, run cleanup and check postconditions. Claims remain held even on cancellation."),
+    add(note("Stop outstanding children and optional operations, run cleanup and check postconditions. Required claims remain held even on cancellation."),
       row("Exit budget", seconds(s.cleanup_timeout_s)));
     if (s.postconditions.length) add(row("Postconditions", reasons(s.postconditions)),
       note(s.recovery ? "A failed check enters Recovering." : "A failed check requires assistance."));
@@ -406,7 +412,7 @@ function inspectPhase(s, path, child, stages) {
   if (s.dependencies.length) add(heading("Dependencies"));
   for (const d of s.dependencies) {
     const target = d.kind === "ready" ? peer(d.name) : code(d.name);
-    add(row(d.kind, el("div", "", target, el("small", "", joined([d.access, d.input, d.output].filter(Boolean))))));
+    add(row(d.optional ? "Optional operation" : d.kind, el("div", "", target, el("small", "", joined([d.access, d.input, d.output].filter(Boolean))))));
   }
   if (s.callers.length) add(heading("Called by"));
   for (const [name, field] of s.callers) add(row(field, peer(name, stepPhase[field])));
@@ -476,6 +482,8 @@ const groups = {
     "multiple instances": "The behavior allows more than one run at a time. Each run still needs access to its resources.",
   },
   "Resource policy": {
+    "optional operations": "The handler can request an effect for one pass. Foreground work can stop it while the primary task continues.",
+    yield_to_optional: "This background behavior can be interrupted when an optional operation needs its resources.",
     loans: "Behaviors that lend or borrow a resource under this profile. For example, follow_object lends motion to acknowledge while the lamp nods.",
     wait: "If a required resource is busy, wait for it to become available until the acquisition deadline.",
     interrupts: "The profile permits this requester to interrupt specific owners.",
@@ -569,7 +577,8 @@ function usage(filter = "used") {
       if (filter === "overrides" && label !== "Dependencies" && defaults.includes(key)) continue;
       section.append(el("div", "feature" + (matches.length ? "" : " unused"), featureLabel(label, key),
         el("strong", "", String(matches.length)), el("div", "links",
-          ...matches.length ? matches.map(s => peer(s.name, key === "invariants" ? "running" : undefined)) : ["Unused in this profile"])));
+          ...matches.length ? matches.map(s => peer(s.name, label === "Resource policy" ? "acquiring" :
+            key === "invariants" ? "running" : undefined)) : ["Unused in this profile"])));
     }
     if (section.children.length > 1) area.append(section);
   }

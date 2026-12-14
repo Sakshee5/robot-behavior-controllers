@@ -72,9 +72,13 @@ def concurrent(run, group):
     # Nested parallel groups must only drain their own still-running descendants.
     owned = set()
     results, errors = {}, []
+    exit_parallel = group.kind == "parallel" and run.in_exit
 
     def finished():
-        return run.runtime.fault or (results if group.kind == "race" else errors)
+        if run.runtime.fault:
+            # An unsafe branch must not prevent independent exit work from draining.
+            return not exit_parallel
+        return results if group.kind == "race" else errors
 
     while branches:
         for index, branch in list(branches.items()):
@@ -108,7 +112,7 @@ def concurrent(run, group):
     for child in cancelled:
         if child.outcome == Outcome.FAILED:
             raise BehaviorFailure("sibling_cleanup_failed", child.name, cause=child.receipt())
-    if run.runtime.fault:
+    if run.runtime.fault and not exit_parallel:
         if errors:
             raise errors[-1]
         raise BehaviorFailure("controller_fault", run.runtime.fault)

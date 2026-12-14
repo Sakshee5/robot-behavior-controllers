@@ -169,10 +169,11 @@ class Runtime:
     def start(self, name, arguments=None):
         if name not in self.plan.entries or EXPLICIT not in self.plan.entries[name].spec.triggers:
             raise ValueError(f"Unavailable explicit behavior: {name}")
-        self.tick()
+        yielding = self._advance_foreground()
         if not self.ready:
             raise RuntimeError(self.fault or "Profile not running")
         run = self.spawn(name, {} if arguments is None else arguments, "explicit")
+        self._dispatch_background(yielding)
         return run.receipt()
 
     def spawn(self, name, arguments, trigger, parent=None, event_path=(), origin=None):
@@ -234,14 +235,23 @@ class Runtime:
         raise BehaviorFailure("already_running", peers[0].id)
 
     def tick(self):
+        yielding = self._advance_foreground()
+        self._dispatch_background(yielding)
+
+    def _advance_foreground(self):
         if self.sleep.override_until is not None and any(r.requested and r.name != "rest" for r in self.active.values()):
             self.sleep.activity()
         for run in list(self.active.values()):
             if run.parent is None and not run.paused:
                 self.advance(run)
-        if self.ready:
-            self.events.dispatch()
+        yielding = self.events.dispatch() if self.ready else []
         self.requests.dispatch()
+        return yielding
+
+    def _dispatch_background(self, yielding):
+        if self.ready and self.rest.mode == "awake":
+            self.resources.dispatch_optional(self.active.values())
+        self.events.dispatch_yielding(yielding)
 
     def complete(self, run):
         if run.acquired:

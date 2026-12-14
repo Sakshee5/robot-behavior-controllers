@@ -11,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 from robot_lamp_sdk.adapter import load_profile
 from robot_lamp_sdk.adapter.service import publish_viewer, server
 from robot_lamp_sdk.audio import Microphone, Speaker
-from robot_lamp_sdk.camera import Camera
+from robot_lamp_sdk.camera import Camera, RealSense
 from robot_lamp_sdk.sim.dashboard import viewer
 
 from behavior_controllers.api import Server
@@ -163,6 +163,7 @@ def main():
     model = MagicMock()
     model.detect.return_value = [Box("bottle", .25, .4, .3, .3)]
     with sync_playwright() as pw, patch.object(Camera, "open"), patch.object(Microphone, "open"), \
+            patch.object(RealSense, "open"), patch.object(RealSense, "latest_frame", side_effect=frame), \
             patch.object(Speaker, "open"), patch.object(Camera, "latest_frame", side_effect=frame):
         robot, providers = load_profile("lamp_noodle/laptop")
         sdk = providers[0].robot

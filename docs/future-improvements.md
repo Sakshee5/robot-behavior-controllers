@@ -1,6 +1,16 @@
 # Future improvements
 
+## Loan rollback after an unconfirmed stop
+
+Revisit this before adding a lender that restarts an operation inside `lend(keys, False)`. In simulated failures, the current `follow_object` and `voice_session` lenders kept their original handles and issued no new adapter commands.
+
+If `handle.cancel()` raises during `lend(keys, True)`, the [resource manager](../src/behavior_controllers/runtime/resource_manager.py) rejects the borrower with `loan_failed` and calls `lend(keys, False)` on every attempted lender, including the one whose stop failed. A custom lender can then restart the same output while the original operation may still be running. The controller stays ready because this happens during loan preparation, before the final stop checks.
+
+Distinguish an unconfirmed stop from an ordinary loan refusal. Test with a lender that restarts motion on rollback and a handle whose cancellation raises. Verify that the borrower never starts, the affected output stays blocked, and independent lenders still receive rollback callbacks. Keep ordinary rollback working when the original stop succeeded.
+
 ## Scheduling competing behaviors
+
+[Optional operations](behavior-contract.md#optional-operations) run after foreground requests and before yielding event starts such as idle motion. An unserved request expires each pass. The proposal below addresses two competing required requests. If optional contenders later need fairness, measure how long groups stay unavailable before choosing a rotation policy.
 
 **Decision for now** — Keep the current controller. An occasional missed gesture is acceptable for an optional reminder cue. A late gesture can be more confusing, especially if the person has already moved on. Revisit this if Studio traces show repeated `resource_busy` failures for actions people expect, or if dispatch order starts deciding between two important actions.
 

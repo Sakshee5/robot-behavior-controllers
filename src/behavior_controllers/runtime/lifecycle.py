@@ -61,6 +61,8 @@ def work(run):
         run.handler.start()
         run.handler_started = True
         while True:
+            if run.optional_handles:
+                run.runtime.resources.poll_optional(run)
             result = run.handler.poll()
             if result is not None:
                 break
@@ -93,10 +95,15 @@ def finish(run):
     if failures:
         run.fail(BehaviorFailure("child_cleanup_failed", cause=failures[0]), Category.CLEANUP)
     try:
+        run.runtime.resources.end_optional(run)
+    except BehaviorFailure as exc:
+        run.fail(exc, Category.CLEANUP)
+        run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
+    try:
         run.close_handler()
     except Exception as exc:  # noqa: BLE001 - continue with declared cleanup after driver errors
         run.fail(exc, Category.CLEANUP)
-        run.runtime.fault_run(run)
+        run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     try:
         if run is run.runtime.rest.run:
             run.runtime.rest.mode = "waking"
@@ -151,7 +158,9 @@ def advance(run):
         return
     if run.phase not in (Phase.FINALIZING, Phase.RECOVERING):
         try:
-            if run.cancel_reason:
+            if run.outcome == Outcome.FAILED:
+                pass  # A peer's handoff already recorded this owner's failed stop.
+            elif run.cancel_reason:
                 run.outcome = Outcome.CANCELLED
                 run.fields = {"reason": run.cancel_reason}
             else:
