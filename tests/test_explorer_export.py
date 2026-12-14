@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from behavior_controllers.behaviors import CATALOG
-from behavior_controllers.runtime.dependency_resolver import profile
+from behavior_controllers.profiles import profile
 from scripts import render_behavior_diagram as exporter
 
 

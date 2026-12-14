@@ -11,19 +11,17 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from behavior_controllers.__main__ import plan_for
 from behavior_controllers.behaviors.detect_face.behavior import FaceScene
 from behavior_controllers.behaviors.detect_face.model import Encounter
 from behavior_controllers.behaviors.voice_session.audio import VoiceAudio
 from behavior_controllers.behaviors.voice_session.live import converse, session_start
 from behavior_controllers.behaviors.voice_session.tools import LampTools
+from behavior_controllers.deployment import plan_from_profile
+from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.runtime.dependency_resolver import profile
+from behavior_controllers.scheduling.sleep import SleepWindow
 
-try:
-    from test_runtime import LAPTOP, detector, robot_adapter
-except unittest.SkipTest:
-    LAPTOP = None
+from helpers import LAPTOP, detector, robot_adapter
 
 
 class ObservationTests(unittest.TestCase):
@@ -91,7 +89,7 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(audio.take_output().size, 1918)
 
 
-@unittest.skipUnless(LAPTOP, "Requires the lamp adapter")
+@unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the lamp adapter")
 class LaptopTests(unittest.TestCase):
     def setUp(self):
         self.now = 100.
@@ -104,8 +102,8 @@ class LaptopTests(unittest.TestCase):
         self.robot.camera.clock = lambda: self.now
         self.robot.speaker.stream.return_value.poll.return_value = {"status": "running"}
         deployment = profile(LAPTOP, enable=("voice",))
-        plan, _ = plan_for(deployment.robot, deployment.names, [provider], Path(__file__),
-                           loans=deployment.loans, interrupts=deployment.interrupts)
+        plan, _ = plan_from_profile(deployment, [provider], Path(__file__))
+        plan.sleep = SleepWindow()  # This fixture controls motion independently of bedtime.
         worker = patch("behavior_controllers.behaviors.voice_session.behavior.LiveWorker")
         self.worker = worker.start().return_value
         self.worker.connected.is_set.return_value = True
@@ -132,23 +130,83 @@ class LaptopTests(unittest.TestCase):
             if response["type"] == "response.item.create":
                 return json.loads(response["item"]["output"])
 
+    def test_water_reminder_notifies_voice_while_follow_owns_motion(self):
+        self.rt.reminders.clock = lambda: 1800000000 + self.now
+        values = {"name": "set_reminder", "arguments": {
+            "message": "Water break", "schedule": {"type": "interval", "every_s": 7200},
+            "cue": {"type": "point_at_object", "object": "bottle"}}}
+        self.assertEqual(self.call("unrequested", values)["status"], "FAILED")
+        registered = self.call("requested", dict(values, user_requested=True))
+        self.assertEqual(registered["status"], "SUCCESS", registered)
+        self.rt.start("follow_object", {"object": "bottle"})
+        self.rt.reminders.clock = lambda: 1800000000 + self.now + 7200
+        self.rt.tick()
+        self.rt.tick()
+        self.assertEqual(self.rt.by_name("follow_object").phase, "RUNNING")
+        self.assertIsNone(self.rt.by_name("point_at_object"))
+        notice, = [r for r in self.tools.replies.queue if "reminder_due" in r.get("content", "")]
+        self.assertEqual(json.loads(notice["content"])["message"], "Water break")
+        self.assertEqual(self.call("cancel", {"name": "cancel_reminder", "user_requested": True,
+                                              "arguments": {"id": registered["result"]["id"]}})["status"], "SUCCESS")
+
+    def test_voice_nap_disconnects_and_reconnects_with_fresh_audio(self):
+        from time import monotonic, sleep
+
+        def wait_mode(mode):
+            end = monotonic() + 5
+            while self.rt.rest.mode != mode:
+                self.assertFalse(self.rt.fault, self.rt.fault)
+                self.assertLess(monotonic(), end)
+                self.now += .02
+                self.rt.tick()
+                sleep(.002)
+
+        args = {"name": "rest", "arguments": {"duration_s": 15}}
+        self.assertEqual(self.call("auto", args)["status"], "FAILED")
+        self.call("nap", dict(args, user_requested=True))
+        wait_mode("asleep")
+        self.worker.close.assert_called_once()
+        calls = self.robot.microphone.read_since.call_count
+        self.now += 14
+        self.rt.tick()
+        self.assertEqual(self.robot.microphone.read_since.call_count, calls)
+        self.rt.rest.wake()
+        wait_mode("awake")
+        self.assertIsNot(self.voice.handler.tools, self.tools)
+        self.assertIsNone(self.robot.microphone.read_since.call_args_list[calls].args[0])
+        self.rt.tick()
+        message = self.voice.handler.tools.replies.get_nowait()
+        self.assertEqual(json.loads(message["content"]), {"event": "woke_up"})
+
+    def test_object_cue_rejects_ambiguous_missing_or_stale_detections(self):
+        from behavior_controllers.behaviors.detect_objects.tracks import Box
+        target = Box("bottle", .25, .5, .1, .1)
+        for boxes, age, reason in (([], 0, "target_unavailable"), ([target, target], 0, "ambiguous_target"),
+                                    ([target], 1, "stale_detections")):
+            self.objects.tracks.clear()
+            self.objects.tracks.update(self.now - age, 1.5, boxes)
+            with self.subTest(reason=reason):
+                self.assertEqual(self.rt.start("point_at_object", {"object": "bottle"})["reason"], reason)
+
     def test_expired_face_and_stale_session_requests(self):
         self.face.output = FaceScene(self.now - 1.1, ((.5, .5, 1.5),))
-        for name in ("greet_person", "locate_face"):
-            rejected = self.rt.start(name)
-            self.assertEqual(rejected["reason"], "stale_face")
-            self.assertEqual(rejected["failure_phase"], "VALIDATING")
-            self.assertEqual(rejected["category"], "PRECONDITION_FAILURE")
-        ticket = self.voice.handler.ctx.request("nod", {}, "old")
+        rejected = self.rt.start("greet_person")
+        self.assertEqual(rejected["reason"], "stale_face")
+        self.assertEqual(rejected["failure_phase"], "VALIDATING")
+        self.assertEqual(rejected["category"], "PRECONDITION_FAILURE")
+        ticket = self.voice.handler.ctx.request("acknowledge", {}, "old")
         self.voice.cancel("shutdown")
         self.rt.tick()
         self.assertEqual(ticket.receipt()["status"], "FAILED")
-        self.assertIsNone(self.rt.by_name("nod"))
+        self.assertIsNone(self.rt.by_name("acknowledge"))
 
     def test_face_event_starts_greeting_and_notifies_same_session(self):
-        self.assertEqual(self.rt.start("locate_face")["result"]["aspect"], 1.5)
+        self.face.output = FaceScene(self.now, ((.4, .6, 1.5),))
         self.face.alerts.append(self.now)
-        self.rt.tick()
+        provider = self.rt.plan.providers["robot"]
+        with patch.object(provider, "start", wraps=provider.start) as start:
+            self.rt.tick()
+            start.assert_any_call("greet_image", {"x": .4, "y": .6, "aspect": 1.5})
         greeting = self.rt.by_name("greet_person")
         self.assertEqual(greeting.trigger, "event")
         self.assertIsNone(greeting.parent)
@@ -176,6 +234,14 @@ class LaptopTests(unittest.TestCase):
         self.face.output = FaceScene(self.now, ((.4, .5, 1.5),))
         self.rt.start("greet_person")
         self.assertEqual(follow.phase, "SUSPENDED")
+
+    def test_voice_acknowledgment_uses_requested_nod_count(self):
+        for name in ("nod", "aim_light_at", "move_joints"):
+            self.assertNotIn(name, self.rt.plan.entries)
+            self.assertNotIn(name, self.voice.spec.delegates)
+        reply = self.call("subtle", {"name": "acknowledge", "arguments": {"cycles": 2}, "user_requested": True})
+        self.assertEqual(reply["status"], "RUNNING", reply)
+        self.assertEqual(self.rt.by_name("acknowledge").handler.cycles, 2)
 
     def test_completed_delegation_and_dual_loans(self):
         wire = session_start(self.tools, 24000)
@@ -236,10 +302,10 @@ class LaptopTests(unittest.TestCase):
         self.assertEqual(idle.phase, "RUNNING")
         self.assertEqual(self.rt.start("greet_person")["reason"], "face_unavailable")
         self.assertIsNone(idle.cancel_reason)
-        self.rt.start("nod")
+        self.rt.start("acknowledge", {"cycles": 1})
         self.rt.tick()
         self.assertEqual(self.rt.get(idle.id)["reason"], "interrupted")
-        self.assertEqual(self.rt.by_name("nod").phase, "RUNNING")
+        self.assertEqual(self.rt.by_name("acknowledge").phase, "RUNNING")
 
     def test_greeting_rechecks_face_after_waiting_for_motion(self):
         self.now += 60
@@ -254,9 +320,9 @@ class LaptopTests(unittest.TestCase):
         self.assertEqual(self.rt.get(greeting["run_id"])["reason"], "face_unavailable")
 
     def test_sdk_schema_reuse_and_light_interrupt(self):
-        spec = self.rt.plan.entries["move_joints"].spec
-        self.assertEqual(spec.arguments, self.rt.plan.manifests["robot"]["operations"]["move_joints"]["parameters"])
-        self.assertEqual(self.rt.start("move_joints", {"joints": {"oops": 0}})["status"], "FAILED")
+        spec = self.rt.plan.entries["set_light"].spec
+        self.assertEqual(spec.arguments, self.rt.plan.manifests["robot"]["operations"]["set_light"]["parameters"])
+        self.assertEqual(self.rt.start("set_light", {"color": "oops"})["status"], "FAILED")
         self.assertEqual(self.rt.start("blink", {"cycles": 0})["status"], "FAILED")
         blink = self.rt.start("blink", {"cycles": 2})
         self.rt.start("set_light", {"brightness": .4})

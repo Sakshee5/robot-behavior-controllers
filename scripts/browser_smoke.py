@@ -14,9 +14,9 @@ from robot_lamp_sdk.audio import Microphone, Speaker
 from robot_lamp_sdk.camera import Camera
 from robot_lamp_sdk.sim.dashboard import viewer
 
-from behavior_controllers.__main__ import build
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors.detect_objects.tracks import Box
+from behavior_controllers.deployment import build
 from behavior_controllers.runtime.controller import Runtime
 
 
@@ -107,7 +107,7 @@ def check_explorer(page, plan):
     starts = explorer.locator("#usage section").filter(has_text="Start permissions")
     expect(starts.locator("button code")).to_have_text(["explicit", "launch", "child", "event"])
     expect(explorer.locator(".feature.unused")).to_have_count(0)
-    expect(explorer.locator(".feature").filter(has_text="loans").locator(".links a")).to_have_count(11)
+    expect(explorer.locator(".feature").filter(has_text="loans").locator(".links a")).to_have_count(10)
     preconditions = explorer.locator(".feature").filter(has=explorer.get_by_role("button", name="preconditions", exact=True))
     expect(preconditions.locator(".links a")).to_have_count(7)
     invariants = explorer.locator(".feature").filter(has=explorer.get_by_role("button", name="invariants", exact=True))
@@ -126,14 +126,14 @@ def check_explorer(page, plan):
     starts.get_by_text("explicit", exact=True).hover()
     expect(starts.get_by_role("tooltip")).to_contain_text("directly from Studio")
     expect(explorer.locator(".feature:not(:has(button[aria-describedby] + [role=tooltip]))")).to_have_count(0)
-    expect(starts.locator(".feature > strong")).to_have_text(["21", "3", "1", "2"])
-    expect(starts.locator(".feature").filter(has_text="child").locator(".links a")).to_have_count(1)
+    expect(starts.locator(".feature > strong")).to_have_text(["22", "3", "2", "3"])
+    expect(starts.locator(".feature").filter(has_text="child").locator(".links a")).to_have_count(2)
     expect(starts.locator(".feature").filter(has_text="child")).to_contain_text("neutral")
     execution = explorer.locator("#usage section").filter(has_text="Execution type")
     expect(execution.locator("button code")).to_have_text(["immediate", "finite", "ongoing"])
-    expect(execution.locator(".feature > strong")).to_have_text(["2", "19", "4"])
+    expect(execution.locator(".feature > strong")).to_have_text(["4", "18", "4"])
     io = explorer.locator("#usage section").filter(has_text="Inputs and outputs")
-    expect(io.locator(".feature > strong")).to_have_text(["7", "9", "5", "0", "0", "2", "2"])
+    expect(io.locator(".feature > strong")).to_have_text(["10", "8", "4", "0", "1", "2", "3"])
     expect(io.locator("button code")).to_have_text(
         ["custom arguments", "configuration", "result constraints", "listens", "delegates", "emits", "provides"]
     )
@@ -170,7 +170,8 @@ def main():
         page = browser.new_page(viewport={"width": 1440, "height": 950})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
+        page.on("response", lambda r: errors.append(r.url) if r.status >= 400 and not (
+            r.status == 503 and r.url.endswith("/camera.jpg") and sdk.rest_owner is not None) else None)
         with sdk, viewer(sdk) as url:
             with page.expect_response(url + "state", timeout=15000):
                 page.goto(url)
@@ -203,6 +204,8 @@ def main():
             publish_viewer(host, url)
             with running(host):
                 plan, _ = build("lamp_noodle/laptop", robot_port=host.server_address[1], model=Path(__file__))
+                from behavior_controllers.scheduling.sleep import SleepWindow
+                plan.sleep = SleepWindow()  # Deterministic even when run at night.
                 with Runtime(plan, lambda: model) as rt, Server(rt, 0) as http, running(http):
                     with page.expect_response(url + "state", timeout=15000):
                         page.goto(f"http://127.0.0.1:{http.server_port}/")
@@ -215,7 +218,11 @@ def main():
                     page.get_by_role("searchbox").fill("ack")
                     expect(page.locator(".action:visible")).to_have_count(1)
                     page.get_by_role("searchbox").fill("")
-                    page.get_by_role("button", name="Acknowledge").click()
+                    page.get_by_role("button", name="Options for Acknowledge").click()
+                    cycles = page.get_by_label("Cycles", exact=True)
+                    expect(cycles).to_have_value("3")
+                    cycles.fill("2")
+                    page.get_by_role("button", name="Run behavior").click()
                     expect(page.locator("#runs")).to_contain_text("Acknowledge")
                     expect(page.locator("#recent")).to_contain_text("Completed", timeout=12000)
                     page.locator("#recent summary").first.click()
@@ -240,6 +247,22 @@ def main():
                     expect(page.locator("#recent")).to_contain_text("Cancelled")
                     page.locator('#actions [data-name="neutral"] .launch').click()
                     expect(sim.locator("#motion")).to_have_text("Neutral")
+                    page.locator('#actions [data-name="set_reminder"] .launch').click()
+                    page.get_by_label("Message", exact=True).fill("Water break")
+                    page.get_by_label("Point briefly at", exact=True).select_option("bottle")
+                    page.get_by_role("button", name="Run behavior").click()
+                    page.locator('#actions [data-name="list_reminders"] .launch').click()
+                    expect(page.locator("#upcoming")).to_contain_text("Water break")
+                    page.locator("#upcoming button").click()
+                    expect(page.locator("#message")).to_contain_text("Cancel reminder")
+                    page.locator('#actions [data-name="rest"] .launch').click()
+                    page.get_by_role("button", name="Run behavior").click()
+                    expect(page.locator("#health")).to_have_text("Napping", timeout=10000)
+                    expect(sim.locator("#preview")).to_be_hidden()
+                    expect(page.locator('#actions [data-name="neutral"] .launch')).to_be_disabled()
+                    page.get_by_role("button", name="Wake up").click()
+                    expect(page.locator("#health")).to_have_text("Ready", timeout=10000)
+                    expect(sim.locator("#preview")).to_be_visible()
                     assert not errors, errors
                     browser.close()
         print("Read-only simulator, camera preview, service and controller passed")

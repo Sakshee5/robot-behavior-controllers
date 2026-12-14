@@ -1,81 +1,17 @@
 """Compile a controller profile against adapter manifests without opening devices."""
 
-import re
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
-from pathlib import Path
 
-import yaml
 from jsonschema.exceptions import SchemaError
 
 from ..adapters.discovery import inventory, visualizations
 from ..adapters.protocols import Provider
+from ..scheduling.sleep import SleepWindow
 from ..schema.behavior import Behavior
-from ..schema.resources import Interrupt, Loan
 from ..schema.triggers import CHILD
-from .validation import describe, validate_spec
-
-
-@dataclass(frozen=True)
-class Profile:
-    robot: str
-    names: tuple[str, ...]
-    loans: tuple[Loan, ...] = ()
-    interrupts: tuple[Interrupt, ...] = ()
-
-
-def profile(path, *, enable=(), all_options=False):
-    path = Path(path)
-    if len(path.parts) == 2 and path.suffix in ("", ".yaml") and not path.is_file():
-        path = Path("profiles") / path.with_suffix(".yaml")
-    robot = path.parent.name
-    if not re.fullmatch("[a-z][a-z0-9_]*", robot) or path.suffix != ".yaml":
-        raise ValueError("Expected <robot_id>/<name>.yaml")
-    data = yaml.safe_load(path.read_text(encoding="utf8"))
-    if isinstance(data, list):
-        data = {"behaviors": data}
-    if not isinstance(data, dict):
-        raise ValueError("Expected a behavior profile")
-    options = data.pop("options", {})
-    if not isinstance(options, dict) or set(enable) - options.keys():
-        raise ValueError("Unknown profile option")
-    if all_options:
-        enable = options.keys()
-    names, loans, interrupts = [], [], []
-    for group in [data, *(options[key] for key in enable)]:
-        if not isinstance(group, dict) or set(group) - {"behaviors", "loans", "interrupts"}:
-            raise ValueError("Expected behaviors, loans and interrupts")
-        names.extend(_names(group.get("behaviors")))
-        for rule in _rules(group, "loans", {"lender", "borrower"}):
-            for borrower in _names(rule["borrower"], single=True):
-                loans.append(Loan(rule["lender"], borrower))
-        for rule in _rules(group, "interrupts", {"requester", "owner"}, {"automatic"}):
-            for requester in _names(rule["requester"], single=True):
-                for owner in _names(rule["owner"], single=True):
-                    interrupts.append(Interrupt(requester, owner, rule.get("automatic", False)))
-    if len(names) != len(set(names)):
-        raise ValueError("Duplicate behavior")
-    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts))
-
-
-def _rules(group, field, required, optional=frozenset()):
-    rules = group.get(field, [])
-    if not isinstance(rules, list):
-        raise ValueError(f"Invalid {field} list")
-    for rule in rules:
-        if (not isinstance(rule, dict) or not required <= rule.keys() <= required | optional
-                or "lender" in rule and not isinstance(rule["lender"], str)):
-            raise ValueError(f"Invalid {field} rule")
-        yield rule
-
-
-def _names(values, *, single=False):
-    if single and isinstance(values, str):
-        values = [values]
-    if not isinstance(values, list) or not values or not all(isinstance(n, str) and n for n in values):
-        raise ValueError("Expected a nonempty list of behavior names")
-    return values
+from .validation import describe, validate_payload, validate_spec
 
 
 @dataclass
@@ -108,6 +44,11 @@ class ExecutionPlan:
     state_stream: tuple[str, str] | None = None
     visualizations: list[dict] = field(default_factory=list)
     config: str | None = None
+    sleep: SleepWindow = SleepWindow()
+
+    @property
+    def required_providers(self):
+        return {key for entry in self.entries.values() for key in entry.ports.values()}
 
     def describe(self):
         return {
@@ -170,6 +111,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                 raise ValueError(f"{stream}: robot state requires shared read access")
             state_stream = (provider, stream)
     entries, errors = {}, []
+    session_checks = []
     # Only follow private children that an enabled behavior actually calls.
     available = {n: spec for n, spec in catalog.items() if n in names or spec.triggers == (CHILD,)}
     # Same-name SDK wrappers may use the adapter's exact public argument schema.
@@ -196,6 +138,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
             pending.extend(sorted(entry.children - names, reverse=True))
         except (TypeError, ValueError, SchemaError) as exc:
             errors.append(f"{name}: {exc}")
+            continue
         for check in spec.dependencies:
             target = check.name
             prefix = f"{name} -> {target}"
@@ -207,6 +150,8 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     if not peer.launch or not peer.provides or peer.provides != check.output:
                         errors.append(f"{prefix}: incompatible launch producer")
                     entry.dependencies.add(target)
+            elif check.kind == "shared_session":
+                session_checks.append((name, target))
             elif check.kind in ("operations", "streams"):
                 if target not in ports:
                     errors.append(f"{prefix}: adapter interface missing")
@@ -220,6 +165,11 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     and check.access not in info["claims"].values()
                 ):
                     errors.append(f"{prefix}: incompatible schema or access")
+                if check.metadata is not None:
+                    try:
+                        validate_payload(check.metadata, info)
+                    except ValueError as exc:
+                        errors.append(f"{prefix}: invalid adapter metadata: {exc}")
                 entry.ports[target] = key
                 for resource, mode in info["claims"].items():
                     if entry.claims.get(resource) != "write":
@@ -247,4 +197,12 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     entry.claims[resource] = mode
     resolve_loans(entries, loans)
     resolve_interrupts(entries, interrupts)
-    return ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)
+    plan = ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)
+    for name, capability in session_checks:
+        required = plan.required_providers
+        if len(required) != 1:
+            raise ValueError(f"{name} requires one shared provider for {capability}, found {sorted(required)}")
+        provider, = required
+        if manifests[provider].get(capability) is not True:
+            raise ValueError(f"{name} requires {capability}: true on provider {provider}")
+    return plan

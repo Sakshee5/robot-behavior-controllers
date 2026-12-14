@@ -104,6 +104,9 @@ def validate_spec(spec, catalog):
         duration(value)
     if spec.timeout_s is not None:
         duration(spec.timeout_s)
+    for check in spec.dependencies:
+        if check.metadata is not None:
+            Draft202012Validator.check_schema(check.metadata)
     for schema in (spec.arguments, spec.result_schema, *spec.emits.values()):
         if not isinstance(schema, dict) or schema.get("type") != "object":
             raise ValueError("Payload schemas must describe objects")

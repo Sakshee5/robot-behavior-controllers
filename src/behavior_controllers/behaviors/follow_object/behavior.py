@@ -7,16 +7,18 @@ from ...schema.behavior import Behavior
 from ...schema.composition import Condition
 from ...schema.dependencies import ready
 from ...schema.lifecycle import BehaviorFailure
-from ..detect_objects.model import TRACKABLE, confidence_summary
+from ...schema.objects import TRACKABLE
+from ..detect_objects.model import confidence_summary
 from ..detect_objects.tracks import TRACK_RETENTION_S
-from ..playback import playback
+from ..helpers.object_target import visible_matches
+from ..helpers.playback import playback
 
 logger = logging.getLogger(__name__)
 
 
 class Follow(BehaviorHandler):
     def visible_matches(self, scene):
-        return [t for t in scene.tracks if t.seen == scene.timestamp and t.box.label == self.label]
+        return visible_matches(scene, self.label)
 
     def has_target(self):
         if not self.matches:

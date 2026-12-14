@@ -2,6 +2,7 @@
 
 import json
 from queue import Empty, Full, Queue
+from threading import Event
 from uuid import uuid4
 
 from ...runtime.validation import validate_payload
@@ -43,6 +44,7 @@ class LampTools:
         self.requests = Queue(maxsize=32)
         self.replies = Queue(maxsize=256)
         self.watching = {}
+        self.speech = Event()
 
     def observe(self, envelope):
         # Only a completed delegation can actuate the robot. Partial and failed

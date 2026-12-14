@@ -35,7 +35,7 @@ A Python program can also [connect to the running lamp service](https://github.c
 
 ## Trace one command from the dashboard to the SDK
 
-Clicking **Acknowledge** starts one behavior run that performs three nods.
+Clicking **Acknowledge** starts one behavior run that performs three nods by default. Set `cycles` to change the number of nods in that run.
 
 1. The dashboard sends `POST /api/v1/actions/run_behavior` with `{"name":"acknowledge","arguments":{}}`. The [controller](../src/behavior_controllers/runtime/controller.py) checks access to `lamp.motion` and tracks the behavior by `run_id`.
 2. [Acknowledge](../src/behavior_controllers/behaviors/acknowledge/behavior.py) calls `self.ctx.start("nod", {})`. The runtime routes the call to the session that provides `nod`.
@@ -89,7 +89,7 @@ With [voice enabled](../README.md#automatic-behaviors-and-voice), the controller
 
 ## What stays the same across SDKs
 
-The [launcher](../src/behavior_controllers/__main__.py) loads one installed Python plugin from the `behavior_controllers.adapters` entry point group. The lamp registers `lamp = "robot_lamp_sdk.adapter:connect"`. Loading a plugin selects Python code. That code decides whether to open a socket, subscribe to messages or call an SDK in memory.
+The [deployment builder](../src/behavior_controllers/deployment.py) loads one installed Python plugin from the `behavior_controllers.adapters` entry point group. The lamp registers `lamp = "robot_lamp_sdk.adapter:connect"`. Loading a plugin selects Python code. That code decides whether to open a socket, subscribe to messages or call an SDK in memory.
 
 The launcher calls `connect(robot_id, port, config=profile_name)` and receives a list of providers. An adapter that has no use for the port can ignore it. The [Python protocols](../src/behavior_controllers/adapters/protocols.py) define what each provider must offer.
 

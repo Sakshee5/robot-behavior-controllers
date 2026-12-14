@@ -2,9 +2,9 @@
 
 from threading import Event, Thread
 
-from ..runtime.handler import BehaviorHandler
-from ..schema.composition import Condition
-from ..schema.lifecycle import BehaviorFailure
+from ...runtime.handler import BehaviorHandler
+from ...schema.composition import Condition
+from ...schema.lifecycle import BehaviorFailure
 
 
 class CameraWorker(BehaviorHandler):

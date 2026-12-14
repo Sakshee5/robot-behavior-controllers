@@ -35,9 +35,11 @@ The launcher automatically loads the sole installed adapter. If several are inst
 | robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables 25 [behaviors](src/behavior_controllers/behaviors/__init__.py) by default. **Neutral** can interrupt a gesture, dance or follow to return to rest. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
+The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables 26 [behaviors](src/behavior_controllers/behaviors/__init__.py) by default. **Neutral** can interrupt a gesture, dance or follow to return to rest. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
 
 Open [Behavior studio](http://127.0.0.1:8765/). Use the sidebar button to show or hide behaviors. Press **/** to search. Actions with a play icon run immediately. A name ending in **…** opens a form with suggested arguments. A separate **…** button changes optional arguments for a single run.
+
+**Acknowledge** nods three times by default. Open **…** to change **Cycles**. Use one or two nods for a subtle response or four or five for emphasis. API clients can request a single nod with `{"name":"acknowledge","arguments":{"cycles":1}}`. Direct joint movement remains available through the SDK for development.
 
 Drag the simulator to orbit, scroll to zoom and double-click to reset the view. Expand the simulator or camera for a closer look. Open a **Behavior trace** entry to inspect its trigger, resource claims and elapsed time at each event. Captured frames can be reopened from recent runs. Each dance moves the lamp to neutral if needed, then starts the choreography, lights and music together. Use **Stop** on the active run to cancel all three. Stop each process with Ctrl+C in its own terminal.
 
@@ -52,6 +54,14 @@ uv run --inexact --extra voice behaviors serve lamp_noodle/laptop --enable voice
 ```
 
 Enabling voice sends microphone audio to OpenAI after the live connection opens, including while a dance owns the speaker. It also sends encounter notices, tool definitions and action results. Camera frames stay local. Stop the controller to end the conversation. The transport requires access to its configured models. See [voice sessions and permissions](docs/communication.md#voice-sessions-and-permissions) for which actions voice can start or stop. The offline Explorer includes voice by default without connecting.
+
+## Naps, sleep and reminders
+
+Run the matching SDK and controller. To keep the camera and microphone closed from the first instant the SDK starts, add `--start-asleep` to the SDK serve command. The standard SDK command opens configured devices before the controller connects.
+
+In Studio choose **Take a nap** and enter minutes. **Wake up** ends the nap early. The [laptop profile](profiles/lamp_noodle/laptop.yaml) enables sleep from 11 PM to 7 AM local time. Waking during bedtime grants ten minutes of inactivity before sleep resumes. Set `sleep.enabled` to false to disable automatic bedtime.
+
+Choose **Set reminder** to schedule a message once, at intervals or daily. For water, choose **Interval**, **120** minutes and **Bottle**. **List reminders** shows upcoming reminders, recent messages and cancel buttons. Voice is optional. See the [implementation plan and operating details](docs/rest-and-reminders.md) for persistence, privacy and tests.
 
 ## Explore a behavior
 
@@ -88,7 +98,7 @@ Profiles load at startup. After editing YAML, restart the affected service and r
 - `uv run behaviors ready lamp_noodle/laptop` opens required providers, waits for workers and shuts down.
 - `uv run behaviors serve lamp_noodle/laptop` also accepts HTTP commands. If a required worker fails, the runtime rejects new work until restarted.
 
-Every profile entry and child call must refer to a registered behavior. To expose an SDK operation, [declare a behavior](docs/adding-a-behavior.md) and enable it in the profile. Include `neutral` in any profile that enables a dance.
+Every profile entry and child call must refer to a registered behavior. To expose an SDK operation, [declare a behavior](docs/adding-a-behavior.md) and enable it in the profile. Include `neutral` in any profile that enables a dance. Enabling `set_reminder`, `list_reminders` or `cancel_reminder` requires `scheduler`. The controller checks these dependencies before opening device sessions.
 
 ## API
 
@@ -103,7 +113,7 @@ The actions and state responses share a `catalog_id` for each controller instanc
 | GET /api/v1/runs/{run_id} | Live or retained receipt |
 | POST /api/v1/actions/cancel_run | Request cancellation of a root by run_id |
 
-The laptop profile exposes 21 Studio actions. Only `neutral` also allows child calls, which the dances use during setup. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) for the available start permissions.
+The laptop profile exposes 22 Studio actions. Both `neutral` and `droop` also accept child calls. Dances use `neutral` during setup, and `rest` uses `droop` before sleep. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) for the available start permissions.
 
 ```powershell
 $body = '{"name":"follow_object","arguments":{"object":"bottle"}}'

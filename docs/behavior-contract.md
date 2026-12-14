@@ -103,7 +103,14 @@ interrupts:
 
 A plain list of behavior names still works and grants no loans or interruptions. Both endpoints must be distinct enabled roots with at least one common write claim. The lender must implement `lend`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection. Move old Python loan permissions out of `ResourcePolicy` and into each profile that needs them.
 
-Python callers can use `deployment = profile(path)` followed by `plan_for(deployment.robot, deployment.names, providers, loans=deployment.loans, interrupts=deployment.interrupts)`. The CLI and offline Explorer already do this.
+With providers already available, load the profile and pass it to the same plan builder used by the CLI and offline Explorer. This preserves the profile name, sleep settings, loans and interruption rules.
+
+```python
+from behavior_controllers.deployment import plan_from_profile
+from behavior_controllers.profiles import profile
+
+plan, model_factory = plan_from_profile(profile(path), providers)
+```
 
 The adapter manifest determines reads and writes. The resolver reserves the union of all possible child claims, including conditional, cleanup and recovery paths. Writes dominate reads. This can hold an unused resource for the duration of a run. It also prevents a child from competing with its own parent. The resource endpoint shows root reservations. The receipt tree shows which children are active.
 
@@ -122,16 +129,16 @@ See [resource tests](../tests/test_resources.py) for loans, rollback, interrupti
 In the [laptop profile](../profiles/lamp_noodle/laptop.yaml), `&gestures` is a YAML **anchor**. It gives the borrower list a name. Each later `*gestures` is an **alias** for that exact list. Here is a shortened example with two gestures.
 
 ```yaml
-behaviors: [detect_objects, follow_object, nod, spin, scheduler, idle_motion]
+behaviors: [detect_objects, follow_object, acknowledge, spin, scheduler, idle_motion]
 loans:
   - lender: follow_object
-    borrower: &gestures [nod, spin]
+    borrower: &gestures [acknowledge, spin]
 interrupts:
   - requester: *gestures
     owner: idle_motion
     automatic: true
 ```
 
-The [profile loader](../src/behavior_controllers/runtime/dependency_resolver.py) reads `requester: *gestures` just like `requester: [nod, spin]`. It expands the lists into individual permissions. Both gestures can borrow motion from Follow on request. Both can also interrupt idle motion, even on an automatic start. The asterisk refers to a specific anchor and never matches names by pattern.
+The [profile loader](../src/behavior_controllers/profiles.py) reads `requester: *gestures` just like `requester: [acknowledge, spin]`. It expands the lists into individual permissions. Both gestures can borrow motion from Follow on request. Both can also interrupt idle motion, even on an automatic start. The asterisk refers to a specific anchor and never matches names by pattern.
 
 In the full profile, `*gestures` also appears as an owner list. The `&direct` list names the actions that can interrupt those owners. The `&dances` list is reused for motion, interruptions and the optional voice speaker loan. Editing an anchored list changes every rule that references it. To change just one rule, use an explicit list there. See [which behavior gets control](lifecycle.md#which-behavior-gets-control) for examples.

@@ -46,6 +46,14 @@ header { height:60px; flex:none; padding:0 22px 0 12px; background:var(--panel);
 #health.ready { color:var(--mint); background:#60ecb017 }
 #health.error,#notice { color:var(--red); background:#381f28 }
 #notice { padding:8px 18px; overflow-wrap:anywhere }
+#wake { font-weight:650; padding:7px 13px; border-radius:8px; white-space:nowrap }
+#reminders article { padding:12px 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere }
+#reminders article button { float:right; color:var(--red); margin-left:10px }
+#reminders small { display:block; color:#acb9c9; margin-top:4px }
+#delivered h3 { margin:18px 0 6px }
+@media(max-width:580px) {
+  body:has(#wake:not([hidden])) header .explorer, body:has(#wake:not([hidden])) header h1 { display:none }
+}
 main { flex:1; display:flex; min-height:0; position:relative }
 aside { flex:none; display:flex; flex-direction:column; width:clamp(245px,20vw,296px); background:var(--panel); border-right:1px solid var(--border); overflow:auto }
 #shade,.collapsed aside { display:none }

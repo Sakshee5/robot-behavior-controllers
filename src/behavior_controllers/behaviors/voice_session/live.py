@@ -87,6 +87,9 @@ async def converse(audio, tools, key, connected):
                 kind = event["type"]
                 if kind == "session.closed":
                     return
+                if kind in ("session.input_audio.speech_started", "session.input_audio.speech_stopped",
+                            "input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped"):
+                    tools.speech.set()
                 if kind == "session.output_audio.delta":
                     audio.play(base64.b64decode(event["delta"], validate=True))
                 elif kind == "response.event":

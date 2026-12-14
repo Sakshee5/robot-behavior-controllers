@@ -41,7 +41,7 @@ class EventDispatcher:
         for _ in range(len(self.events)):
             observation = self.events.popleft()
             for run in self.runtime.active.values():
-                if (run.phase in (Phase.RUNNING, Phase.SUSPENDED) and not run.cancel_reason
+                if (run.phase in (Phase.RUNNING, Phase.SUSPENDED) and not run.cancel_reason and not run.paused
                         and run.started_at <= observation.observed_at and run.name not in observation.path
                         and any(observation.matches(t) for t in run.spec.listens)):
                     run.inbox.append(deepcopy(observation))

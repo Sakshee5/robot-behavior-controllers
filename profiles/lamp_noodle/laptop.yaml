@@ -1,6 +1,11 @@
+sleep:
+  enabled: true
+  start: "23:00"
+  end: "07:00"
+  inactivity_timeout_s: 600
+
 behaviors:
   - acknowledge
-  - aim_light_at
   - blink
   - capture_frame
   - curious
@@ -14,10 +19,12 @@ behaviors:
   - follow_object
   - greet_person
   - idle_motion
-  - locate_face
-  - move_joints
+  - point_at_object
+  - rest
+  - set_reminder
+  - list_reminders
+  - cancel_reminder
   - neutral
-  - nod
   - pulse
   - scheduler
   - set_light
@@ -27,7 +34,7 @@ behaviors:
 
 loans:
   - lender: follow_object
-    borrower: &gestures [acknowledge, curious, excited, greet_person, nod, shy, spin]
+    borrower: &gestures [acknowledge, curious, excited, greet_person, shy, spin]
   - lender: follow_object
     borrower: &dances [dance_gangnam, dance_stayin_alive, dance_uptown_funk]
 
@@ -37,12 +44,15 @@ interrupts:
     automatic: true
   - requester: *dances
     owner: [idle_motion, greet_person]
-  - requester: &direct [aim_light_at, move_joints, neutral, stand, droop]
+  - requester: &direct [neutral, stand, droop]
     owner: [idle_motion, follow_object]
   - requester: *direct
     owner: *gestures
   - requester: *direct
     owner: *dances
+  - requester: point_at_object
+    owner: idle_motion
+    automatic: true
   - requester: follow_object
     owner: idle_motion
   - requester: set_light

@@ -1,4 +1,4 @@
-from ..playback import repeated
+from ..helpers.playback import repeated
 
 SPEC = repeated(
     "blink", "blink",

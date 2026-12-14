@@ -3,15 +3,11 @@
 from collections import deque
 from dataclasses import dataclass
 
-from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import launch_service
-from ...schema.composition import Condition
-from ...schema.dependencies import ready, stream
-from ..camera_worker import CAMERA_INVARIANTS, CameraWorker
+from ...schema.dependencies import stream
+from ..helpers.camera_worker import CAMERA_INVARIANTS, CameraWorker
+from ..helpers.face_target import FACE_SCENE
 from .model import Encounter, FaceClassifier
-
-FACE_SCENE = "face-scene.v1"
-FACES = ready("detect_face", FACE_SCENE)
 
 
 @dataclass(frozen=True)
@@ -22,18 +18,6 @@ class FaceScene:
     def target(self):
         x, y, aspect = self.targets[0]
         return {"x": float(x), "y": float(y), "aspect": aspect}
-
-
-class FaceTarget(BehaviorHandler):
-    def prepare(self, arguments):
-        self.scene = self.ctx.output("detect_face")
-
-
-FACE_PRECONDITIONS = (
-    Condition("stale_face", lambda h: 0 <= h.ctx.clock() - h.scene.timestamp <= h.configuration["max_age_s"]),
-    Condition("face_unavailable", lambda h: bool(h.scene.targets)),
-    Condition("ambiguous_face", lambda h: len(h.scene.targets) == 1),
-)
 
 
 class DetectFace(CameraWorker):

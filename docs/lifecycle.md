@@ -14,7 +14,7 @@ A **behavior** is the recipe. A **run** is one attempt to follow it. The [dance 
 | When does the lamp greet me or move on its own? | [Automatic behaviors](#automatic-behaviors-in-the-laptop-profile) |
 | What if something else is running? | [Concurrency and resource policy](#concurrency-and-resource-policy) |
 
-**Reading the numbers.** In **Explorer → Contract usage**, each number counts behaviors that declare a feature, including defaults and private children. In the [laptop profile](../profiles/lamp_noodle/laptop.yaml), `setup 3` means three dances declare setup. A single dance can run a hundred times and that number stays three. **In use** hides zero counts. **Overrides** also hides the default features. **Available** shows the whole checklist and **Unused** shows only zero counts.
+**Reading the numbers.** In **Explorer → Contract usage**, each number counts behaviors that declare a feature, including defaults and private children. In the [laptop profile](../profiles/lamp_noodle/laptop.yaml), `setup 4` counts the three dances and `rest`. A single dance can run a hundred times and that number stays four. **In use** hides zero counts. **Overrides** also hides the default features. **Available** shows the whole checklist and **Unused** shows only zero counts.
 
 ## Start permissions
 
@@ -27,14 +27,14 @@ Think of each trigger as a different way to press Play.
 | `launch` | The controller when the profile starts. | **Detect objects** starts once and stays available to other behaviors. |
 | `event` | A named event starts an independent run with the event data as its arguments. | `face_alert` can start **Greet person**. `idle_motion_due` can start **Idle motion**. |
 
-The laptop profile uses all four. **Neutral** accepts both `explicit` and `child`, so you can run it yourself or let a dance call it. A `launch` service has one instance and accepts no other triggers. Other behaviors can run alongside it.
+The laptop profile uses all four. **Neutral** and **Droop** accept both `explicit` and `child`. You can start them yourself, or another behavior can call them. A `launch` service has one instance and accepts no other triggers. Other behaviors can run alongside it.
 
 ## Execution type
 
 | Type | When is it done? | Example |
 |---|---|---|
 | `immediate` | The handler must give an answer the first time the controller asks for a result. | **Capture frame** returns the current image or fails. |
-| `finite` | It has a natural finish line. | **Acknowledge** finishes after three nods. A dance finishes when playback ends. |
+| `finite` | It has a natural finish line. | **Acknowledge** finishes after the requested number of nods (three by default). A dance finishes when playback ends. |
 | `ongoing` | It normally keeps working until stopped. | **Follow object** keeps steering as the target moves. |
 
 Start and finish are separate choices. **Follow object** and **Detect objects** are both ongoing. You start the first. The controller starts the second. A time limit is another choice. The dances allow 60 seconds including the wait for resources and setup.
@@ -53,7 +53,7 @@ Most preconditions run before the controller reserves resources. **Follow object
 | After | `postconditions` | Did I leave the lamp as promised? | Check that it actually reached neutral. |
 | If that check fails | `recovery` | What corrective action can I try once? | If another move is appropriate, request neutral again and recheck the pose. |
 
-In the laptop profile, **Contract usage** counts seven behaviors with preconditions. Follow object, Greet person, Locate face and Idle motion check before acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
+In the laptop profile, **Contract usage** counts seven behaviors with preconditions. Follow object, Point at object, Greet person and Idle motion check before acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
 
 ### What must stay true while a behavior runs?
 
@@ -68,7 +68,7 @@ An invariant failure appears as `INVARIANT_FAILURE` in the receipt. For example,
 
 1. **Before setup**, the controller validates the request and reserves motion, light and audio. If it never gets the resources, there is nothing to clean up.
 2. **During setup**, Stop cancels the active neutral move. **During playback**, Stop cancels the song. Neither path commands another move back to neutral.
-3. **On the way out**, the controller stops outstanding children and closes the handler. It then runs any declared cleanup and postconditions before releasing resources. This also happens on success or failure after acquisition. That's why `cleanup 0` can coexist with a working Stop button.
+3. **On the way out**, the controller stops outstanding children and closes the handler. It then runs any declared cleanup and postconditions before releasing resources. This also happens on success or failure after acquisition. The two behaviors with declared `cleanup` steps are `point_at_object` and `rest`. The dances rely on their handlers to stop playback.
 
 Recovery is specifically for a failed final check. If recovery restores the promised state, the run still reads `FAILED` with `recovered: true` and controller health normally becomes `DEGRADED`. If the check remains unresolved or there is no recovery, the controller requires assistance and blocks new work.
 
@@ -88,7 +88,7 @@ Read it aloud as **“If I'm away from neutral, run Neutral and wait for it.”*
 - **Already neutral?** Skip the call. The dance still checks its precondition.
 - **Away from neutral?** Start a child run with its own ID. If it succeeds, check the pose again. If the required child fails, skip playback and start finalization.
 
-This explains **one** behavior with `child` permission and **three** with `call` and `when`. Neutral grants permission. Each dance declares the instruction. The same child steps can go in setup, cleanup, recovery or the main `composition`. A `handler` implements the main work in Python instead.
+The laptop profile grants `child` permission to **two** behaviors, `neutral` and `droop`. **Five** behaviors use both `call` and `when`. The three dances conditionally call `neutral` during setup. `point_at_object` and `rest` conditionally call it during cleanup. `rest` also calls `droop` during setup. The same child steps can go in setup, cleanup, recovery or the main `composition`. A `handler` implements the main work in Python instead.
 
 ### Choosing a step
 
@@ -139,15 +139,18 @@ Follow a bottle to see how data moves between behaviors.
 
 ## Automatic behaviors in the laptop profile
 
-The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts two camera detectors and an idle scheduler. [Enabling voice](../README.md#automatic-behaviors-and-voice) adds a fourth service. The detectors publish observations that other behaviors can read. An event can also start a run or reach an existing listener.
+The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts two camera detectors and a scheduler. [Enabling voice](../README.md#automatic-behaviors-and-voice) adds a fourth launch service. Each uses [`launch_service()`](../src/behavior_controllers/schema/behavior.py) to declare an ongoing behavior with a launch trigger and a readiness timeout. The controller runs each through the standard behavior lifecycle.
+
+The detectors publish their latest observations. Greet person and Point at object use the [face](../src/behavior_controllers/behaviors/helpers/face_target.py) and [object](../src/behavior_controllers/behaviors/helpers/object_target.py) helpers to check for one fresh target before requesting motion. Both actions check again just before moving, since the target can change while they wait. These checks run inside the action and require no separate behavior or voice tool call.
 
 ```mermaid
 flowchart LR
     camera[camera.rgb] --> objects[detect_objects]
     objects -->|live tracks| follow[follow_object]
+    objects -->|live tracks| point[point_at_object]
     camera --> face[detect_face]
-    face -->|latest scene| locate[locate_face]
-    face -->|face_alert requests a greeting| greet[greet_person]
+    face -->|latest scene| greet[greet_person]
+    face -->|face_alert requests a greeting| greet
     face -->|same alert| voice[Optional voice_session]
     mic[audio.input] --> voice
     voice -->|completed tool call| controller[Controller]
@@ -166,7 +169,6 @@ flowchart LR
 |---|---|
 | **Greet person** | An alert requests a greeting. The lamp needs exactly one frontal face in a scene at most one second old. It checks before asking for motion and again before moving. The SDK projects the target into the lamp's base frame, turns toward it, blinks and returns to neutral. |
 | **Voice session** | The active conversation receives the same alert even if the greeting cannot start. It reports speaker availability and drops alerts older than two seconds. |
-| **Locate face** | On request, this returns the normalized center coordinates and image aspect ratio for exactly one frontal face in a scene at most 350 ms old. It can run independently of the alert. |
 
 ### When motion is free
 
@@ -178,9 +180,11 @@ Each free period has a generation number. [Idle motion](../src/behavior_controll
 
 **Same behavior twice?** The default is one instance. At capacity, `reject` refuses a duplicate, `reuse` shares an equivalent run, `replace` cancels the old run and `queue` waits in order. Raising `max_instances` allows multiple instances if their resources permit it. Ask to follow the same bottle twice and `reuse` gives you the same run ID.
 
-**Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits a loan from Follow to Acknowledge. Explorer counts both participants under `loans`. The lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
+**Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits a loan from Follow to Acknowledge. Explorer counts both participants under `loans`. With the default settings, the lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
 
 Other options include waiting for the resource (`wait`) or interrupting the owner. Interruption cancels the owner and requires a directional `interrupts` rule in the controller profile. Automatic starts need the rule to include `automatic: true`. Without an applicable policy a busy resource can block the request with `resource_busy`.
+
+See [scheduling competing behaviors](future-improvements.md#scheduling-competing-behaviors) for the same-tick greeting and reminder example and when to consider priority ordering.
 
 ### Which behavior gets control
 
@@ -193,7 +197,7 @@ These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.y
 | User requests a dance | Voice session and Follow object | The dance borrows the speaker and motion together. If tracking loses the target during the dance, only voice resumes. |
 | Greeting, including an automatic one | Idle motion | A valid greeting interrupts idle motion and waits for release. A missing face fails the first check and leaves idle motion alone. |
 | User requests a dance | Greeting or Idle motion | The dance interrupts the current owner and waits for release. |
-| User requests Aim light at, Move joints, Neutral, Stand or Droop | Follow, dance, gesture or Idle motion | The new action interrupts the conflicting owner and waits for release. |
+| User requests Neutral, Stand or Droop | Follow, dance, gesture or Idle motion | The new action interrupts the conflicting owner and waits for release. |
 | User requests Set light | Blink or Pulse | The light effect ends before the new setting takes effect. |
 
 To switch songs, finish or stop the current dance first. For the underlying rules, see [resource ownership](behavior-contract.md#resource-ownership-and-concurrency) and the [interaction tests](../tests/test_noodle.py).

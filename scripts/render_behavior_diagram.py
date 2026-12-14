@@ -1,13 +1,14 @@
 """Export a self-contained behavior explorer without opening device sessions."""
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.behaviors import CATALOG
+from behavior_controllers.deployment import build, plan_from_profile
 from behavior_controllers.explorer import render
-from behavior_controllers.runtime.dependency_resolver import profile
+from behavior_controllers.profiles import profile
 
 DEFAULT_PROFILE = Path("lamp_noodle/laptop")
 
@@ -21,13 +22,11 @@ def export(args):
 
         reference = args.profile is None and not args.enable
         deployment = profile(target, enable=args.enable, all_options=reference)
-        _, providers = load_profile(f"{deployment.robot}/{target.stem}")
-        names = set(deployment.names)
+        _, providers = load_profile(f"{deployment.robot}/{deployment.config}")
         if reference:
-            names.update(CATALOG)
-        plan, _ = plan_for(deployment.robot, names, providers, args.model, loans=deployment.loans,
-                           interrupts=deployment.interrupts)
-        plan.config = f"{target.stem} (full catalog)" if reference else target.stem
+            deployment = replace(deployment, names=tuple(sorted(set(deployment.names) | CATALOG.keys())),
+                                 config=f"{deployment.config} (full catalog)")
+        plan, _ = plan_from_profile(deployment, providers, args.model)
     page = render(plan, include_source=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     file = NamedTemporaryFile(mode="w", encoding="utf8", dir=args.output.parent, delete=False)

@@ -2,7 +2,7 @@
 
 from ...schema.behavior import launch_service
 from ...schema.dependencies import DependencyCheck, stream
-from ..camera_worker import CAMERA_INVARIANTS, CameraWorker
+from ..helpers.camera_worker import CAMERA_INVARIANTS, CameraWorker
 from .tracks import ObjectTracks
 
 

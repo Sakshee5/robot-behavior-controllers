@@ -20,19 +20,17 @@ from robot_lamp_sdk.adapter.service import publish_viewer, server
 from robot_lamp_sdk.audio import Microphone, Speaker
 from robot_lamp_sdk.camera import Camera, RealSense
 
-from behavior_controllers.__main__ import build, plan_for
 from behavior_controllers.adapters.discovery import visualizations
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
-from behavior_controllers.behaviors.detect_objects.model import (
-    COCO_LABELS,
-    TRACKABLE,
-    Yolo26,
-)
+from behavior_controllers.behaviors.detect_objects.model import COCO_LABELS, Yolo26
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
+from behavior_controllers.deployment import build, plan_for
+from behavior_controllers.profiles import Profile, profile
 from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.runtime.dependency_resolver import Profile, profile, resolve
+from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.schema.dependencies import DependencyCheck
+from behavior_controllers.schema.objects import TRACKABLE
 from behavior_controllers.schema.triggers import (
     CHILD,
     EXPLICIT,
@@ -40,30 +38,7 @@ from behavior_controllers.schema.triggers import (
     Trigger,
 )
 
-PROFILES = Path(__file__).resolve().parents[1] / "profiles"
-LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
-
-
-def robot_adapter(name, **options):
-    source = MagicMock(spec=["open", "latest_frame", "clock"], clock=monotonic)
-    source.latest_frame.side_effect = lambda: (source.clock(), np.zeros((24, 36, 3), np.uint8))
-    speaker = MagicMock(sample_rate=48000)
-    speaker.play.return_value.poll.return_value = {"status": "running"}
-    return RobotAdapter(name, robot=Robot(camera=source, speaker=speaker, **options))
-
-
-def detector():
-    return Mock(detect=lambda frame: [Box("bottle", .3, .4, .2, .2)])
-
-
-def local_plan(robot="lamp_noodle", names=None):
-    deployment = profile(LAPTOP) if names is None else None
-    plan, _ = plan_for(
-        robot, deployment.names if deployment else names, [robot_adapter(robot)],
-        model=Path(__file__), loans=deployment.loans if deployment else (),
-        interrupts=deployment.interrupts if deployment else (),
-    )
-    return plan, detector
+from helpers import LAPTOP, detector, local_plan, robot_adapter
 
 
 class ProfileTests(unittest.TestCase):
@@ -108,7 +83,7 @@ class ProfileTests(unittest.TestCase):
     def test_default_detector_and_model_override(self):
         robot = "lamp_noodle"
         providers = [robot_adapter(robot)]
-        with patch.object(Path, "is_file", return_value=True), patch("behavior_controllers.__main__.Yolo26") as load:
+        with patch.object(Path, "is_file", return_value=True), patch("behavior_controllers.deployment.Yolo26") as load:
             for override in (None, Path("custom.onnx")):
                 _, factory = plan_for(robot, ["detect_objects"], providers, model=override)
                 factory()
@@ -258,7 +233,7 @@ class ProfileTests(unittest.TestCase):
                 for path, robot, error in [("lamp_pepper/laptop", "lamp_pepper", "namespace mismatch"),
                                            ("lamp_noodle/other", "lamp_noodle", "Profile mismatch")]:
                     with (
-                        patch("behavior_controllers.__main__.profile", return_value=Profile(robot, ("acknowledge",))),
+                        patch("behavior_controllers.deployment.profile", return_value=Profile(robot, ("acknowledge",), config=Path(path).stem)),
                         self.assertRaisesRegex(RuntimeError, error),
                     ):
                         build(path, robot_port=port, adapter="lamp")
@@ -275,7 +250,7 @@ class ProfileTests(unittest.TestCase):
                     state = rt.sessions["robot"].latest("lamp.state")[1]
                     self.assertEqual(state["motion"], "nod")
                     self.assertEqual(rt.start("dance_gangnam")["reason"], "resource_busy")
-                    self.assertEqual(rt.start("nod")["reason"], "resource_busy")
+                    self.assertEqual(rt.start("spin")["reason"], "resource_busy")
                     with self.assertRaisesRegex(ValueError, "Unavailable explicit behavior: idle_shift"):
                         rt.start("idle_shift")
             finally:
@@ -341,6 +316,8 @@ class ProfileTests(unittest.TestCase):
             expected = {
                 "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
                 "scheduler": (LAUNCH,), "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
+                "rest": (EXPLICIT, on_event("sleep_due", source="scheduler")),
+                "droop": (EXPLICIT, CHILD),
                 "greet_person": (EXPLICIT, on_event("face_alert", source="detect_face")),
             }
             for name, entry in rt.plan.entries.items():
@@ -534,6 +511,19 @@ class RunTests(unittest.TestCase):
         self.rt.tick()
         self.assertEqual(self.rt.get(run)["reason"], "target_lost")
         self.assertEqual(self.rt.get(run)["category"], "INVARIANT_FAILURE")
+
+    def test_acknowledge_repeats_sdk_nod_for_each_cycle(self):
+        for invalid in (0, 1.5, 1001):
+            self.assertEqual(self.rt.start("acknowledge", {"cycles": invalid})["status"], "FAILED")
+        for count in (1, 2, 5):
+            with self.subTest(cycles=count), patch.object(self.rt.sessions["robot"], "start") as start:
+                start.return_value.poll.return_value = {"status": "completed"}
+                run = self.rt.start("acknowledge", {"cycles": count})["run_id"]
+                for _ in range(count):
+                    self.rt.tick()
+                self.assertEqual(self.rt.get(run)["result"], {"cycles": count})
+                self.assertEqual(start.call_count, count)
+                start.assert_called_with("nod", {})
 
     def test_capture_and_loan(self):
         run = self.follow()["run_id"]

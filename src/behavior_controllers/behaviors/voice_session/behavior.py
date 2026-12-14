@@ -1,5 +1,7 @@
 """One live conversation retains microphone input during speaker loans."""
 
+from collections import deque
+
 from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import launch_service
 from ...schema.dependencies import operation, stream
@@ -20,6 +22,8 @@ class VoiceSession(BehaviorHandler):
             raise BehaviorFailure("ordered_audio_required")
         self.lent = False
         self.pending_face = None
+        self.reminders = deque(maxlen=64)
+        self.just_woke = self.ctx.runtime.rest.mode == "waking"
         self.retries = 0
         self.connect()
 
@@ -42,6 +46,8 @@ class VoiceSession(BehaviorHandler):
 
     def poll(self):
         for observation in self.ctx.observations():
+            if observation.event == "reminder_due":
+                self.reminders.append(observation.payload)
             if observation.event == "face_alert":
                 self.pending_face = observation.observed_at
         if not self.worker.active():
@@ -65,6 +71,14 @@ class VoiceSession(BehaviorHandler):
             if samples is not None:
                 self.operation.append(samples)
 
+        if self.tools.speech.is_set():
+            self.tools.speech.clear()
+            self.ctx.sleep.activity()
+        if self.just_woke and self.ctx.runtime.rest.mode == "awake":
+            self.tools.commentary({"event": "woke_up"})
+            self.just_woke = False
+        if not self.lent and self.reminders:
+            self.tools.commentary({"event": "reminder_due", "message": self.reminders.popleft()["message"]})
         if self.pending_face is not None:
             if 0 <= self.ctx.clock() - self.pending_face <= self.configuration["max_face_age_s"]:
                 self.tools.commentary({"event": "face_alert", "speaker_available": not self.lent})
@@ -78,20 +92,31 @@ class VoiceSession(BehaviorHandler):
         finally:
             if self.worker is not None:
                 self.worker.close()
+                # Drop buffered audio, pending tool calls and the old conversation.
+                self.worker = self.tools = self.audio = None
+                self.reminders.clear()
 
+
+SAMPLE_RATE = {"type": "integer", "minimum": 1}
 
 SPEC = launch_service(
     "voice_session", VoiceSession, ready_timeout_s=30,
     description="Listen, converse and request lamp actions over live audio.",
     dependencies=(
-        stream("audio.input", "mono-f32.v1"),
-        operation("audio.stream", output="audio-stream.v1", access="write"),
+        stream("audio.input", "mono-f32.v1", metadata={
+            "required": ["ordered", "sample_rate"],
+            "properties": {"ordered": {"const": True}, "sample_rate": SAMPLE_RATE},
+        }),
+        operation("audio.stream", output="audio-stream.v1", access="write", metadata={
+            "required": ["sample_rate"], "properties": {"sample_rate": SAMPLE_RATE},
+        }),
     ),
-    listens=(on_event("face_alert"),),
+    listens=(on_event("face_alert"), on_event("reminder_due")),
     delegates=(
-        "acknowledge", "aim_light_at", "blink", "curious", "dance_gangnam", "dance_stayin_alive",
-        "dance_uptown_funk", "droop", "excited", "follow_object", "greet_person", "locate_face",
-        "move_joints", "neutral", "nod", "pulse", "set_light", "shy", "spin", "stand",
+        "rest", "set_reminder", "list_reminders", "cancel_reminder", "point_at_object",
+        "acknowledge", "blink", "curious", "dance_gangnam", "dance_stayin_alive",
+        "dance_uptown_funk", "droop", "excited", "follow_object", "greet_person",
+        "neutral", "pulse", "set_light", "shy", "spin", "stand",
     ),
     configuration={"max_face_age_s": 2, "reconnects": 2},
 )
