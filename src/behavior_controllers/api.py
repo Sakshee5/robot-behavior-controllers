@@ -66,8 +66,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(dict(catalog, viewer_url=legacy, catalog_id=self.server.catalog_id))
         if path == "/api/v1/resources":
             return self.send_data(rt.resources.snapshot())
-        if path == "/api/v1/schedules":
-            return self.send_data([rt.triggers.describe(k) for k in rt.triggers.schedules])
         if path == "/api/v1/state":
             rt.tick()
             state = None
@@ -137,14 +135,6 @@ class Handler(BaseHTTPRequestHandler):
             rt = self.server.runtime
             if self.path == "/api/v1/actions/run_behavior":
                 receipt = rt.start(body["name"], body.get("arguments"))
-            elif self.path == "/api/v1/actions/schedule_behavior":
-                if not rt.ready:
-                    raise RuntimeError(rt.fault or "Profile not running")
-                receipt = rt.triggers.schedule(
-                    body["name"], body.get("arguments"), body.get("delay_s", 0), body.get("interval_s")
-                )
-            elif self.path == "/api/v1/actions/cancel_schedule":
-                receipt = rt.triggers.cancel(body["schedule_id"])
             elif self.path == "/api/v1/actions/cancel_run":
                 receipt = rt.cancel(body["run_id"])
             else:

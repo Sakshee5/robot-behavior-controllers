@@ -14,11 +14,11 @@ from ..schema.lifecycle import FailureCategory as Category
 from ..schema.triggers import EXPLICIT
 from .behavior_context import BehaviorContext
 from .behavior_run import BehaviorRun
+from .events import EventDispatcher
 from .handler import BehaviorHandler
 from .lifecycle import abort_exit, advance, work
 from .requests import Requests
 from .resource_manager import ResourceManager
-from .scheduler import Scheduler
 from .validation import validate_payload
 
 
@@ -35,7 +35,7 @@ class Runtime:
         self.requests = Requests(self)
         self.max_depth = max_depth
         self.health = Health.READY
-        self.triggers = Scheduler(self)
+        self.events = EventDispatcher(self)
         self.active = {}
         self.history = OrderedDict()
         self.ready = False
@@ -81,7 +81,6 @@ class Runtime:
                         sleep(0.01)
             if self.fault:
                 raise RuntimeError(self.fault)
-            self.triggers.initialize()
             self.ready = True
             return self
         except BaseException:
@@ -93,7 +92,6 @@ class Runtime:
 
     def close(self):
         self.ready = False
-        self.triggers.schedules.clear()
         self.requests.dispatch()
         try:
             # Keep launch workers available until dependent exit routines finish.
@@ -216,7 +214,7 @@ class Runtime:
             if run.parent is None:
                 self.advance(run)
         if self.ready:
-            self.triggers.dispatch()
+            self.events.dispatch()
         self.requests.dispatch()
 
     def complete(self, run):

@@ -38,13 +38,8 @@ def validate_payload(schema, data, *, defaults=False):
     return data
 
 
-def duration(value, *, allow_zero=False):
-    if (
-        type(value) not in (int, float)
-        or not math.isfinite(value)
-        or value < 0
-        or (value == 0 and not allow_zero)
-    ):
+def duration(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
         raise ValueError(f"Invalid duration {value!r}")
     return value
 
@@ -140,7 +135,7 @@ def validate_spec(spec, catalog):
     for index, trigger in enumerate(spec.triggers):
         if trigger in spec.triggers[:index]:
             raise ValueError("Duplicate trigger")
-        if trigger.kind not in {"launch", "explicit", "child", "scheduled", "event"}:
+        if trigger.kind not in {"launch", "explicit", "child", "event"}:
             raise ValueError("Unknown trigger")
         if trigger.kind == "event":
             if (

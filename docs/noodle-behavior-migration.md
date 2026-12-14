@@ -26,7 +26,7 @@ flowchart LR
 |---|---|
 | Gestures and poses | `nod`, `curious`, `excited`, `shy`, `spin`, `stand` and `droop` each declare their own behavior and use the [shared playback helpers](../src/behavior_controllers/behaviors/playback.py). `neutral` can also run as a dance setup child. |
 | Parameterized playbacks | `move_joints`, `aim_light_at` and `set_light` use the adapter's published parameter schemas. Aiming takes normalized image coordinates and aspect. |
-| Repeated playbacks | `acknowledge` runs three nods. `blink` and `pulse` accept 1–1,000 cycles and default to three. Both support timers. |
+| Repeated playbacks | `acknowledge` runs three nods. `blink` and `pulse` accept 1–1,000 cycles and default to three. Both start only on explicit request. |
 | Dance | `dance_gangnam`, `dance_stayin_alive` and `dance_uptown_funk` check neutral before starting the SDK soundtrack and choreography. |
 | Perception | `capture_frame` returns a PNG. `detect_objects` produces tracks for `follow_object`. The original `detect_person` is now `detect_face`. Its live scene supports `locate_face` and `greet_person`. |
 | Autonomy | `scheduler` waits without holding motion, then requests `idle_motion` through an event. |
@@ -55,7 +55,7 @@ The dashboard already provides a camera view. There are no separate preview, rec
 
 The original `runtime/behaviors/catalog.py` stored borrow and replacement permissions on each behavior. This controller declares each direction once in YAML. A loan temporarily transfers shared writes. An interruption ends the conflicting root. Studio and Explorer show the derived relationships. Matching a follow reuses the existing run. There is no automatic transfer between consecutive songs. Finish or stop the current dance before switching.
 
-The idle rule watches motion ownership. After 60 uninterrupted free seconds it emits one event for a 5–10 second movement. After an idle movement the next delay is 30–60 seconds. A generation check rejects stale events even if a brief intervening action has already finished. [HTTP timers](adding-a-behavior.md#schedule-via-http) remain available separately.
+The idle rule watches motion ownership. After 60 uninterrupted free seconds it emits one event for a 5–10 second movement. After an idle movement the next delay is 30–60 seconds. A generation check rejects stale events even if a brief intervening action has already finished.
 
 ## Voice session boundaries
 

@@ -10,7 +10,7 @@ const keys = Object.keys;
 const joined = items => items.join(" · ");
 const seconds = n => n + " s";
 const privateChild = s => s.triggers.every(t => t.kind === "child");
-const onDemand = s => s.triggers.some(t => ["explicit", "scheduled"].includes(t.kind));
+const onDemand = s => s.triggers.some(t => t.kind === "explicit");
 const duplicatePolicy = (s, child) =>
   child && ["reuse", "replace"].includes(s.concurrency_policy) ? "reject" : s.concurrency_policy;
 const startPhase = s => s.setup || s.preconditions.length ? "preparing" : "running";
@@ -166,7 +166,7 @@ function startText(s, child) {
   const triggers = s.triggers.filter(t => t.kind !== "child");
   if (!triggers.length) return "Called by a parent";
   const labels = triggers.map(t => ({
-    explicit: "on request", scheduled: "on a timer", launch: "at startup",
+    explicit: "on request", launch: "at startup",
     event: "on “" + t.event + "”",
   })[t.kind]);
   return capitalize(labels.join(" or "));
@@ -302,7 +302,7 @@ function inspectPhase(s, path, child, stages) {
       add(note("A matching key can return an active root without starting a new run."));
     add(heading("Declared triggers"));
     for (const t of s.triggers) {
-      const detail = {explicit: "Direct API request from Studio or another client", scheduled: "Timer set by caller", launch: "Profile startup",
+      const detail = {explicit: "Direct API request from Studio or another client", launch: "Profile startup",
         event: (t.source || "Any source") + " → " + t.event,
         child: s.callers.length ? "Called by a parent" : "Allowed, no callers"};
       add(row(t.kind, detail[t.kind]));
@@ -388,10 +388,9 @@ function inspectPhase(s, path, child, stages) {
 const groups = {
   "Start permissions": {
     explicit: "You can start this behavior directly from Studio or through an API request. For example, press Acknowledge to make the lamp nod.",
-    scheduled: "A timer can start this behavior once or repeatedly. For example, you could schedule a photo every minute.",
     launch: "The controller starts this behavior automatically when the profile loads. For example, detect_objects starts with the laptop profile.",
     child: "A parent behavior can start this behavior and wait for it to finish. For example, a dance can call neutral before the music starts.",
-    event: "A named event can start a new run. The behavior receives the event data as its arguments.",
+    event: "A named event can start a new run. For example, face_alert can start greet_person and idle_motion_due can start idle_motion.",
   },
   "Execution type": {
     immediate: "The behavior must return a result the first time the controller checks. For example, capture_frame returns the current image or fails.",

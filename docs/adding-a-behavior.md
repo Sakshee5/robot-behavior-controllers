@@ -147,7 +147,6 @@ Import the trigger constants and factories from [schema/triggers.py](../src/beha
 |---|---|
 | `(EXPLICIT,)` | Default. Studio and other API clients can start the behavior directly through `POST /api/v1/actions/run_behavior`. |
 | `(EXPLICIT, CHILD)` | Allow direct starts and calls by parents. The dances call `neutral` this way. |
-| `(EXPLICIT, SCHEDULED)` | Allow direct starts and timers created through the scheduling API. |
 | `(CHILD,)` | Private to compositions. The resolver includes the behavior when an enabled parent calls it. |
 | `(LAUNCH,)` | Singleton ongoing service. Supply a positive `ready_timeout_s`. Override `ready()` to test worker readiness. |
 | `(on_event("pose_checked", source="read_neutral"),)` | Receive the example handler's payload as the argument object. Set the receiver's `arguments` schema to accept it. Omit source to accept any producer of that name. |
@@ -160,19 +159,9 @@ An ongoing handler can declare `listens=(on_event("face_alert"),)` separately fr
 
 A launch service declares `delegates` as an allowlist. `self.ctx.commands()` intersects it with enabled explicit behaviors. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id, requested=False)`. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. An equivalent reused run remains under the original caller's control. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
 
-### Schedule via HTTP
+### Start a behavior after an idle period
 
-The laptop profile supports blink and pulse. This example requests two blinks after five seconds and then every thirty seconds. Omit `interval_s` for a one-shot timer.
-
-```powershell
-$api = 'http://127.0.0.1:8765/api/v1'
-$task = Invoke-RestMethod -Method Post -Uri "$api/actions/schedule_behavior" -ContentType application/json -Body '{"name":"blink","arguments":{"cycles":2},"delay_s":5,"interval_s":30}'
-Invoke-RestMethod -Uri "$api/schedules"
-$body = @{schedule_id=$task.schedule_id} | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri "$api/actions/cancel_schedule" -ContentType application/json -Body $body
-```
-
-Schedules use relative seconds, are held in memory and disappear on shutdown. Missed intervals coalesce into one start. One-shot entries disappear when fired. Cancelling a schedule stops future starts. Use `cancel_run` separately for an active invocation.
+The [idle scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) starts at launch. It tracks how long motion has been free and emits `idle_motion_due` when the wait ends. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) declares `on_event("idle_motion_due", source="scheduler")` and checks that the same idle period is still active before moving.
 
 ## Extending the behavior contract itself
 
@@ -180,6 +169,6 @@ A new handler, condition, configuration value or composed behavior normally need
 
 1. Define the field or type under [schema](../src/behavior_controllers/schema/). Use an explicit unit, a meaningful default and a stable public name. Decide how existing declarations migrate.
 2. In [validation.py](../src/behavior_controllers/runtime/validation.py) reject unsupported combinations and describe the public data without leaking callbacks. In [dependency_resolver.py](../src/behavior_controllers/runtime/dependency_resolver.py) include any new child edges and physical claims before cycle detection and startup.
-3. Implement enforcement in the module that owns it. Use [lifecycle.py](../src/behavior_controllers/runtime/lifecycle.py) for phase transitions, [composition.py](../src/behavior_controllers/runtime/composition.py) for child policies, [resource_manager.py](../src/behavior_controllers/runtime/resource_manager.py) for grants or [scheduler.py](../src/behavior_controllers/runtime/scheduler.py) for triggers.
+3. Implement enforcement in the module that owns it. Use [lifecycle.py](../src/behavior_controllers/runtime/lifecycle.py) for phase transitions, [composition.py](../src/behavior_controllers/runtime/composition.py) for child policies, [resource_manager.py](../src/behavior_controllers/runtime/resource_manager.py) for grants or [events.py](../src/behavior_controllers/runtime/events.py) for event delivery.
 4. Define outcomes on validation failure, cancellation, timeout and cleanup failure. Update receipts, [HTTP routes](../src/behavior_controllers/api.py), the dashboard and this documentation in the same change.
 5. Test the declaration through `resolve`, inspect the JSON plan and run the behavior with mocks. Add a negative test that would fail if the field were silently ignored. Run `uv run --inexact python -m unittest discover -s tests -v` and, for dashboard changes, `uv run --inexact --with playwright python scripts/browser_smoke.py`.

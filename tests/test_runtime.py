@@ -37,7 +37,6 @@ from behavior_controllers.schema.triggers import (
     CHILD,
     EXPLICIT,
     LAUNCH,
-    SCHEDULED,
     Trigger,
 )
 
@@ -343,18 +342,10 @@ class ProfileTests(unittest.TestCase):
                 "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
                 "scheduler": (LAUNCH,), "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
                 "greet_person": (EXPLICIT, on_event("face_alert", source="detect_face")),
-                "blink": (EXPLICIT, SCHEDULED), "pulse": (EXPLICIT, SCHEDULED),
             }
             for name, entry in rt.plan.entries.items():
                 with self.subTest(name=name):
                     self.assertEqual(entry.spec.triggers, expected.get(name, (EXPLICIT,)))
-                    if name in ("blink", "pulse"):
-                        task = rt.triggers.schedule(name)
-                        rt.triggers.cancel(task["schedule_id"])
-                    else:
-                        with self.assertRaisesRegex(ValueError, "Unavailable scheduled behavior"):
-                            rt.triggers.schedule(name)
-            self.assertFalse(rt.triggers.schedules)
             run = rt.start("neutral")
             self.assertIsNone(run["parent_run_id"])
             self.assertEqual(run["status"], "SUCCESS")
@@ -574,9 +565,7 @@ class RunTests(unittest.TestCase):
 
 class HttpTests(unittest.TestCase):
     def test_browser_routes(self):
-        capture = replace(CATALOG["capture_frame"], triggers=(EXPLICIT, SCHEDULED))
-        with patch.dict(CATALOG, capture_frame=capture):
-            plan, factory = local_plan()
+        plan, factory = local_plan()
         with Runtime(plan, factory) as rt, Server(rt, 0) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
             thread.start()
@@ -613,16 +602,8 @@ class HttpTests(unittest.TestCase):
                     urlopen(stale, timeout=3)
                 self.assertEqual(mismatch.exception.code, 409)
                 self.assertFalse(rt.history)
-                with self.assertRaises(HTTPError) as denied:
-                    post("schedule_behavior", {"name": "neutral"})
-                self.assertEqual(denied.exception.code, 400)
-                task = post("schedule_behavior", {"name": "capture_frame", "interval_s": 30})
-                with urlopen(base + "/api/v1/schedules", timeout=3) as response:
-                    scheduled = json.load(response)[0]
-                self.assertEqual(scheduled["schedule_id"], task["schedule_id"])
-                self.assertEqual(rt.get(scheduled["last_run_id"])["status"], "SUCCESS")
-                post("cancel_schedule", {"schedule_id": task["schedule_id"]})
-                self.assertFalse(rt.triggers.schedules)
+                capture = post("run_behavior", {"name": "capture_frame"})
+                self.assertEqual(capture["status"], "SUCCESS")
                 lamp = rt.sessions["robot"]
                 with patch.object(lamp, "latest", wraps=lamp.latest) as read:
                     with urlopen(base+"/api/v1/state?pose=0", timeout=3) as response:
@@ -632,7 +613,7 @@ class HttpTests(unittest.TestCase):
                         trace = state["history"][0]
                         self.assertEqual(trace["events"][-1], "completed")
                         self.assertEqual(len(trace["events"]), len(trace["event_ms"]))
-                        self.assertEqual(trace["trigger"], "scheduled")
+                        self.assertEqual(trace["trigger"], "explicit")
                         self.assertEqual(trace["result_mime_type"], "image/png")
                         self.assertNotIn("result", trace)
                     self.assertNotIn(("lamp.state",), [c.args for c in read.call_args_list])

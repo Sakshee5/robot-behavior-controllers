@@ -22,7 +22,7 @@ from behavior_controllers.schema.composition import (
 from behavior_controllers.schema.dependencies import DependencyCheck, ready
 from behavior_controllers.schema.lifecycle import BehaviorFailure
 from behavior_controllers.schema.resources import ResourcePolicy
-from behavior_controllers.schema.triggers import CHILD, EXPLICIT, SCHEDULED, on_event
+from behavior_controllers.schema.triggers import CHILD, EXPLICIT, on_event
 
 
 class Done(BehaviorHandler):
@@ -202,8 +202,7 @@ class ContractTests(unittest.TestCase):
         spec = Behavior("sample", "immediate", Done)
         rt = self.runtime(spec)
         self.assertEqual(rt.start("sample")["trigger"], "explicit")
-        with self.assertRaisesRegex(ValueError, "Unavailable scheduled behavior"):
-            rt.triggers.schedule("sample")
+        self.assertEqual(spec.triggers, (EXPLICIT,))
         with self.assertRaisesRegex(ValueError, "Unavailable child sample"):
             self.runtime(spec, Behavior("parent", "finite", composition=Call("sample")))
 
@@ -297,14 +296,14 @@ class ContractTests(unittest.TestCase):
         rt.tick()
         self.assertEqual([r["name"] for r in rt.history.values()], ["sender", "both", "other", "both", "other"])
 
-    def test_events_and_schedules(self):
+    def test_event_delivers_payload_on_next_tick(self):
         class Sender(Done):
             def start(self):
                 self.ctx.emit("seen", {"id": 5})
 
         payload = {"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}}
         rt = self.runtime(
-            Behavior("sender", "immediate", Sender, triggers=(SCHEDULED,), emits={"seen": payload}),
+            Behavior("sender", "immediate", Sender, emits={"seen": payload}),
             Behavior(
                 "receiver",
                 "immediate",
@@ -313,20 +312,14 @@ class ContractTests(unittest.TestCase):
                 arguments=payload,
             ),
         )
-        self.assertFalse(rt.triggers.schedules)
-        task = rt.triggers.schedule("sender", delay_s=1, interval_s=10)
-        self.now = 1
-        rt.tick()
+        sender = rt.start("sender")
         self.assertEqual(len(rt.history), 1)
         rt.tick()
-        self.assertEqual(list(rt.history.values())[-1]["result"], {"id": 5})
-        self.now = 11
-        rt.tick()
-        rt.tick()
-        rt.triggers.cancel(task["schedule_id"])
-        self.now = 21
-        rt.tick()
-        self.assertEqual([r["name"] for r in rt.history.values()], ["sender", "receiver"] * 2)
+        self.assertEqual([r["name"] for r in rt.history.values()], ["sender", "receiver"])
+        receiver = list(rt.history.values())[-1]
+        self.assertEqual(receiver["trigger"], "event")
+        self.assertEqual(receiver["source_run_id"], sender["run_id"])
+        self.assertEqual(receiver["result"], {"id": 5})
         with self.assertRaises(ValueError):
             rt.start("receiver")
 

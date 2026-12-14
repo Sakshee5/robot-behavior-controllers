@@ -24,10 +24,9 @@ Think of each trigger as a different way to press Play.
 | `explicit` | You, through Studio or an API client. This is the default. | Press **Dance gangnam**. |
 | `child` | A parent behavior that calls this one and waits for it. | The dance calls **Neutral**. |
 | `launch` | The controller when the profile starts. | **Detect objects** starts once and stays available to other behaviors. |
-| `scheduled` | A timer, once or repeatedly. | A timer can start **Blink** or **Pulse**. |
-| `event` | A named event starts an independent run with the event data as its arguments. | A face alert can start **Greet person**. |
+| `event` | A named event starts an independent run with the event data as its arguments. | `face_alert` can start **Greet person**. `idle_motion_due` can start **Idle motion**. |
 
-The laptop profile uses all five. **Neutral** accepts both `explicit` and `child`, so you can run it yourself or let a dance call it. A `launch` service has one instance and accepts no other triggers. Other behaviors can run alongside it.
+The laptop profile uses all four. **Neutral** accepts both `explicit` and `child`, so you can run it yourself or let a dance call it. A `launch` service has one instance and accepts no other triggers. Other behaviors can run alongside it.
 
 ## Execution type
 

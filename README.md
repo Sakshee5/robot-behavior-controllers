@@ -98,11 +98,8 @@ The actions and state responses share a `catalog_id` for each controller instanc
 | POST /api/v1/actions/run_behavior | Start an `explicit` behavior directly from Studio or another API client |
 | GET /api/v1/runs/{run_id} | Live or retained receipt |
 | POST /api/v1/actions/cancel_run | Request cancellation of a root by run_id |
-| POST /api/v1/actions/schedule_behavior | Schedule one or more starts for a behavior that allows `scheduled`, using delay_s and optional interval_s |
-| GET /api/v1/schedules | List active timers and their last run IDs |
-| POST /api/v1/actions/cancel_schedule | Stop future starts by schedule_id |
 
-The laptop profile exposes 21 Studio actions. Only `neutral` also allows child calls, which the dances use during setup. Timers can start `blink` and `pulse`. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) to enable scheduling for a behavior.
+The laptop profile exposes 21 Studio actions. Only `neutral` also allows child calls, which the dances use during setup. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) for the available start permissions.
 
 ```powershell
 $body = '{"name":"follow_object","arguments":{"object":"bottle"}}'

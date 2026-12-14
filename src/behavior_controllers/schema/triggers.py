@@ -12,7 +12,6 @@ class Trigger:
 
 LAUNCH = Trigger("launch")
 EXPLICIT = Trigger("explicit")
-SCHEDULED = Trigger("scheduled")
 CHILD = Trigger("child")
 
 
