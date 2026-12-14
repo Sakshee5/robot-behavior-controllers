@@ -3,7 +3,7 @@ from ...schema.behavior import Behavior
 from ...schema.composition import Condition
 from ...schema.triggers import on_event
 from ..playback import playback
-from ..scheduler.behavior import IDLE_EVENT, MOTION
+from ..scheduler.idle import IDLE_EVENT, MOTION
 
 
 class IdleMotion(BehaviorHandler):

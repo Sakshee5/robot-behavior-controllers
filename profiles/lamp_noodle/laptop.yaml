@@ -1,3 +1,9 @@
+sleep:
+  enabled: true
+  start: "23:00"
+  end: "07:00"
+  inactivity_timeout_s: 600
+
 behaviors:
   - acknowledge
   - aim_light_at
@@ -15,6 +21,12 @@ behaviors:
   - greet_person
   - idle_motion
   - locate_face
+  - locate_object
+  - point_at_object
+  - rest
+  - set_reminder
+  - list_reminders
+  - cancel_reminder
   - move_joints
   - neutral
   - nod
@@ -43,6 +55,9 @@ interrupts:
     owner: *gestures
   - requester: *direct
     owner: *dances
+  - requester: point_at_object
+    owner: idle_motion
+    automatic: true
   - requester: follow_object
     owner: idle_motion
   - requester: set_light

@@ -45,6 +45,8 @@ def work(run):
     spec = run.spec
     run.transition(Phase.PREPARING)
     run.category = Category.PRECONDITION
+    if run is run.runtime.rest.run:
+        yield from run.runtime.rest.suspend()
     yield from execute(run, spec.setup)
     check_preconditions(run, after_setup=True)
     run.transition(Phase.RUNNING)
@@ -54,7 +56,10 @@ def work(run):
     if spec.composition is not None:
         result = yield from execute(run, spec.composition)
     else:
+        while run.paused:
+            yield
         run.handler.start()
+        run.handler_started = True
         while True:
             result = run.handler.poll()
             if result is not None:
@@ -93,7 +98,14 @@ def finish(run):
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run)
     try:
+        if run is run.runtime.rest.run:
+            run.runtime.rest.mode = "waking"
+            # A wake may arrive while the SDK is still closing devices.
+            if run.runtime.rest.transition is not None:
+                yield from run.runtime.rest.wait_device()
         yield from execute(run, spec.cleanup)
+        if run is run.runtime.rest.run:
+            yield from run.runtime.rest.resume()
     except Exception as exc:  # noqa: BLE001 - always drain children and verify postconditions
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run)

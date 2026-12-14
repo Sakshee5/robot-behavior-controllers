@@ -5,10 +5,12 @@ from collections import OrderedDict
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import gettempdir
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 
 from filelock import FileLock, Timeout
 
+from ..behaviors.scheduler.reminders import Reminders
+from ..behaviors.scheduler.sleep import SleepPolicy
 from ..schema.lifecycle import BehaviorFailure, Health, Phase
 from ..schema.lifecycle import FailureCategory as Category
 from ..schema.triggers import EXPLICIT
@@ -19,13 +21,14 @@ from .handler import BehaviorHandler
 from .lifecycle import abort_exit, advance, check_preconditions, work
 from .requests import Requests
 from .resource_manager import ResourceManager
+from .rest import RestControl
 from .validation import validate_payload
 
 
 class Runtime:
     advance = staticmethod(advance)
 
-    def __init__(self, plan, model_factory, *, clock=monotonic, max_depth=16):
+    def __init__(self, plan, model_factory, *, clock=monotonic, wall_clock=time, reminder_path=None, max_depth=16):
         self.plan = plan
         self.model_factory = model_factory
         self.clock = clock
@@ -40,6 +43,12 @@ class Runtime:
         self.history = OrderedDict()
         self.ready = False
         self.fault = None
+        self.closing = False
+        self.rest = RestControl(self)
+        self.sleep = SleepPolicy(plan.sleep, clock, wall_clock)
+        self.reminders = Reminders(wall_clock)
+        self.reminder_path = reminder_path
+        self.notices = []
 
     def __enter__(self):
         lock = FileLock(str(Path(gettempdir()) / f"robot-profile-{self.plan.robot}.lock"), timeout=0)
@@ -57,7 +66,12 @@ class Runtime:
                     self.sessions[key] = self.stack.enter_context(provider.open())
                 except Exception as exc:
                     raise RuntimeError(f"{self.plan.robot} -> {key}: {exc}") from exc
+            self.rest.configure()
+            if self.reminder_path and "scheduler" in self.plan.entries:
+                self.reminders = Reminders(self.reminders.clock, self.reminder_path)
             for entry in self.plan.entries.values():
+                if self.rest.booting_asleep:
+                    break
                 for check in entry.spec.dependencies:
                     if check.kind == "streams":
                         try:
@@ -74,7 +88,7 @@ class Runtime:
                         run = self.by_name(name)
                         if run is None:
                             raise RuntimeError(f"{name}: {self.get(receipt['run_id'])}")
-                        if run.phase == Phase.RUNNING and run.handler.ready():
+                        if run.phase == Phase.RUNNING and (run.paused or run.handler.ready()):
                             break
                         if monotonic() >= deadline:
                             raise RuntimeError(f"{name}: startup readiness timeout")
@@ -82,6 +96,8 @@ class Runtime:
             if self.fault:
                 raise RuntimeError(self.fault)
             self.ready = True
+            if self.rest.booting_asleep:
+                self.tick()
             return self
         except BaseException:
             self.close()
@@ -91,6 +107,7 @@ class Runtime:
         self.close()
 
     def close(self):
+        self.closing = True
         self.ready = False
         self.requests.dispatch()
         try:
@@ -125,7 +142,7 @@ class Runtime:
 
     def ready_producer(self, name):
         worker = self.by_name(name)
-        if worker is not None and worker.phase in (Phase.RUNNING, Phase.SUSPENDED):
+        if worker is not None and not worker.paused and worker.phase in (Phase.RUNNING, Phase.SUSPENDED):
             try:
                 if worker.handler.ready():
                     return worker.handler
@@ -144,6 +161,8 @@ class Runtime:
         run = self.active[run_id]
         if run.spec.launch or run.parent:
             raise ValueError("Cancel the root run or stop the profile for launch services")
+        if run is self.rest.run:
+            return self.rest.wake()
         run.cancel()
         self.advance(run)
         return run.receipt()
@@ -167,6 +186,9 @@ class Runtime:
         try:
             if run.depth > self.max_depth:
                 raise BehaviorFailure("max_depth_exceeded")
+            if not parent and not run.spec.launch and self.rest.mode != "awake":
+                raise BehaviorFailure("robot_resting")
+            run.paused = run.spec.launch and name != "scheduler" and self.rest.booting_asleep
             run.arguments = validate_payload(run.spec.arguments, arguments, defaults=True)
             run.handler = (run.spec.handler or BehaviorHandler)(BehaviorContext(self, run), run.spec)
             run.key = run.handler.prepare(run.arguments)
@@ -176,6 +198,8 @@ class Runtime:
             run.fail(exc, Category.VALIDATION if invalid else Category.PRECONDITION)
             self.complete(run)
             return run
+        if run.requested:
+            self.sleep.activity()
         if not parent and run.spec.concurrency_policy == "reuse":
             for previous in self.active.values():
                 if (
@@ -201,7 +225,7 @@ class Runtime:
             if other.name == run.name:
                 peers.append(other)
         if len(peers) < run.spec.max_instances:
-            return True
+            return run.name != "rest" or self.rest.drain(run)
         policy = run.spec.concurrency_policy
         if policy == "replace" and run.requested and not run.parent and not peers[0].parent:
             peers[0].cancel("replaced")
@@ -211,8 +235,10 @@ class Runtime:
         raise BehaviorFailure("already_running", peers[0].id)
 
     def tick(self):
+        if self.sleep.override_until is not None and any(r.requested and r.name != "rest" for r in self.active.values()):
+            self.sleep.activity()
         for run in list(self.active.values()):
-            if run.parent is None:
+            if run.parent is None and not run.paused:
                 self.advance(run)
         if self.ready:
             self.events.dispatch()
@@ -227,6 +253,7 @@ class Runtime:
                 self.fault_run(run, Health.ASSISTANCE_REQUIRED)
         if run.spec.launch:
             self.fault_run(run)
+        self.rest.release(run)
         self.active.pop(run.id, None)
         if run.parent:
             run.parent.children.pop(run.id, None)

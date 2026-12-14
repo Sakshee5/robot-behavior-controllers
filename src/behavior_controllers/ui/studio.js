@@ -111,10 +111,46 @@ async function command(action, data) {
     $('scope').value = 'all';
     $('feed').scrollTop = 0;
     renderTrace();
-    if (run.result?.mime_type === 'image/png') showFrame(run);
+    if (run.result?.reminders) showReminders(run.result.reminders);
+    else if (run.result?.next_due) notify('Reminder set for ' + new Date(run.result.next_due).toLocaleString());
+    else if (run.result?.mime_type === 'image/png') showFrame(run);
     else notify(behaviorTitle(run.name) + ' · ' + label(run.reason || (data.run_id ? 'stopping' : run.phase.toLowerCase())));
   } catch (error) { notify(error.message); }
   finally { pending.delete(key); }
+}
+
+$('wake').onclick = () => command('wake_up', {});
+$('new-reminder').onclick = () => {
+  $('reminders').close();
+  configure(catalog.behaviors.set_reminder, args => command('run_behavior', {name:'set_reminder', arguments:args}));
+};
+function showReminders(items) {
+  const list = $('upcoming');
+  list.replaceChildren();
+  if (!items.length) add(list, 'p', 'No upcoming reminders.');
+  for (const item of items) {
+    const row = add(list, 'article');
+    if (catalog.behaviors.cancel_reminder) {
+      const cancel = add(row, 'button', 'Cancel');
+      cancel.onclick = () => {
+        $('reminders').close();
+        command('run_behavior', {name:'cancel_reminder', arguments:{id:item.id}});
+      };
+    }
+    add(row, 'strong', item.message);
+    const when = item.schedule.type === 'interval' ? 'Every ' + item.schedule.every_s / 60 + ' min' : label(item.schedule.type);
+    add(row, 'small', when + ' · ' + new Date(item.next_due).toLocaleString());
+    if (item.cue) add(row, 'small', 'Point at ' + item.cue.object);
+  }
+  const past = $('delivered');
+  past.replaceChildren();
+  const notices = current.reminder_notices || [];
+  if (notices.length) add(past, 'h3', 'Recent reminders');
+  for (const entry of [...notices].reverse()) {
+    add(past, 'p', new Date(entry.occurred_at * 1000).toLocaleTimeString() + ' · ' + entry.message);
+  }
+  $('new-reminder').hidden = !catalog.behaviors.set_reminder;
+  $('reminders').showModal();
 }
 
 function buildLibrary() {
@@ -133,7 +169,11 @@ function buildLibrary() {
     const row = add(groups.get(group),'div','','action');
     row.dataset.name = spec.name;
     const run = args => command('run_behavior',{name:spec.name, arguments:args});
-    const options = () => configure(spec,run);
+    const options = () => {
+      if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
+        command('run_behavior', {name:'list_reminders', arguments:{}});
+      } else configure(spec,run);
+    };
     const launch = add(row,'button','','launch');
     launch.title = spec.description || title;
     launch.append(icon(spec.presentation?.icon),title + (spec.accepts_empty ? '' : '…'));
@@ -197,7 +237,7 @@ function duration(ms) {
 function renderRun(parent, run, expanded) {
   const active = run.status === 'RUNNING';
   const service = catalog.launch.includes(run.name);
-  const state = active ? run.phase : run.status;
+  const state = run.paused ? 'PAUSED' : active ? run.phase : run.status;
   const row = add(parent,'div','','entry ' + state);
   const details = add(row,'details');
   details.dataset.id = run.run_id;
@@ -237,7 +277,7 @@ function renderRun(parent, run, expanded) {
     stop.onclick = () => command('cancel_run',{run_id:run.run_id});
     row.prepend(stop);
   }
-  if (run.result_mime_type === 'image/png' && run.status === 'SUCCESS') {
+  if (run.result_mime_type === 'image/png' && run.status === 'SUCCESS' && current.mode === 'awake') {
     const view = add(row,'button','View frame','view');
     view.onclick = async () => {
       try { showFrame(await api('runs/' + run.run_id)); }
@@ -247,6 +287,15 @@ function renderRun(parent, run, expanded) {
 }
 
 let current;
+let lastActivity = -Infinity;
+function activity() {
+  if (current?.temporary_wake && current.mode === 'awake' && performance.now() - lastActivity >= 1000) {
+    lastActivity = performance.now();
+    api('actions/activity', {}).catch(error => notify(error.message));
+  }
+}
+document.addEventListener('pointerdown', activity);
+document.addEventListener('keydown', activity);
 function renderTrace() {
   if (!current) return;
   const {active,history} = current;
@@ -290,6 +339,7 @@ async function refresh() {
         $('scope').value = 'all';
         $('feed').scrollTop = 0;
         $('capture').close();
+        $('reminders').close();
         $('options').close();
         $('message').hidden = true;
       }
@@ -301,7 +351,22 @@ async function refresh() {
     const next = JSON.stringify(state);
     if (signature !== next) {
       health(label(state.health.toLowerCase()),state.ready ? (state.health === 'READY' ? 'ready' : '') : 'error',state.fault || '');
-      enableActions(state.ready);
+      const resting = state.mode && state.mode !== 'awake';
+      if (resting) {
+        $('options').close();
+        $('reminders').close();
+        $('capture').close();
+        $('snapshot').removeAttribute('src');
+        $('download').removeAttribute('href');
+        if (state.ready) health(state.mode === 'asleep' ? (state.rest_reason === 'nap' ? 'Napping' : 'Sleeping') : label(state.mode), '');
+      } else if (state.ready && state.temporary_wake) health('Awake temporarily', '');
+      $('wake').hidden = !state.ready || !resting || state.mode === 'waking';
+      enableActions(state.ready && !resting);
+      const previous = current?.reminder_notices?.at(-1);
+      const notices = state.reminder_notices || [];
+      if (current?.catalog_id === state.catalog_id && notices.at(-1)?.occurred_at !== previous?.occurred_at) {
+        notify(notices.filter(n => !previous || n.occurred_at > previous.occurred_at).map(n => n.message).join(' · '));
+      }
       current = state;
       renderResources(state.active,state.resources);
       renderTrace();

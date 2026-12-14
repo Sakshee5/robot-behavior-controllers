@@ -18,6 +18,7 @@
     <h1>Behavior studio</h1>
     <a class="explorer" href="/explorer" target="_blank" rel="noopener">Explorer ↗</a>
     <span class="device"><i data-icon="cpu"></i><code id="robot"></code></span>
+    <button id="wake" class="primary" hidden>Wake up</button>
     <span id="health" role="status">Connecting</span>
   </header>
   <div id="notice" role="alert" hidden></div>
@@ -66,6 +67,12 @@
     <span class="hint" hidden></span>
   </template>
   <div id="message" role="status" hidden></div>
+  <dialog id="reminders" aria-labelledby="reminder-title">
+    <div class="bar"><h2 id="reminder-title">Reminders</h2><button aria-label="Close" data-close><i data-icon="close"></i></button></div>
+    <div id="upcoming"></div>
+    <div id="delivered"></div>
+    <footer><button id="new-reminder" class="primary">Add reminder</button></footer>
+  </dialog>
   <dialog id="options" aria-labelledby="dialog-title">
     <form id="parameters">
       <div class="bar"><h2 id="dialog-title"></h2><button type="button" aria-label="Close" data-close><i data-icon="close"></i></button></div>

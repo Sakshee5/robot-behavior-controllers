@@ -79,6 +79,10 @@ class Handler(BaseHTTPRequestHandler):
                     "robot_id": rt.plan.robot,
                     "catalog_id": self.server.catalog_id,
                     "ready": rt.ready,
+                    "mode": rt.rest.mode,
+                    "rest_reason": rt.rest.run.handler.mode if rt.rest.run else None,
+                    "temporary_wake": rt.sleep.override_until is not None,
+                    "reminder_notices": rt.notices,
                     "health": rt.health,
                     "fault": rt.fault,
                     "state": state,
@@ -135,6 +139,12 @@ class Handler(BaseHTTPRequestHandler):
             rt = self.server.runtime
             if self.path == "/api/v1/actions/run_behavior":
                 receipt = rt.start(body["name"], body.get("arguments"))
+            elif self.path == "/api/v1/actions/activity":
+                if rt.ready and rt.rest.mode == "awake":
+                    rt.sleep.activity()
+                return self.send_data({})
+            elif self.path == "/api/v1/actions/wake_up":
+                receipt = rt.rest.wake()
             elif self.path == "/api/v1/actions/cancel_run":
                 receipt = rt.cancel(body["run_id"])
             else:

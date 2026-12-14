@@ -39,7 +39,7 @@ class Requests:
                 if name in source.spec.delegates and EXPLICIT in entry.spec.triggers}
 
     def active(self, source):
-        return (self.runtime.ready and not source.cancel_reason
+        return (self.runtime.ready and not source.cancel_reason and not source.paused
                 and source.phase in (Phase.RUNNING, Phase.SUSPENDED))
 
     def submit(self, source, name, arguments, call_id, requested):

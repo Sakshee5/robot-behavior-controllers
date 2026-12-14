@@ -29,6 +29,8 @@ class BehaviorRun:
         self.handler = self.key = None
         self.acquired = False
         self.closed = False
+        self.paused = False
+        self.handler_started = False
         self.started_at = runtime.clock()
         self.started_at_unix = time()
         self.transition(Phase.VALIDATING)
@@ -85,6 +87,7 @@ class BehaviorRun:
             trigger=self.trigger,
             **self.origin,
             phase=self.phase,
+            **({"paused": True} if self.paused else {}),
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",
             started_at_unix=self.started_at_unix,
             events=[name for name, _ in self.events],

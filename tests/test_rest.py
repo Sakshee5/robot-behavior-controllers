@@ -1,0 +1,167 @@
+"""Elapsed and local clock tests with fake camera, microphone and speaker."""
+import unittest
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+
+from behavior_controllers.behaviors.scheduler.reminders import Reminders
+from behavior_controllers.behaviors.scheduler.sleep import SleepWindow
+from behavior_controllers.runtime.controller import Runtime
+
+from test_runtime import local_plan
+
+
+class ReminderTests(unittest.TestCase):
+    def test_persistence_daily_and_sleep_policy(self):
+        now = datetime(2026, 12, 14, 22, 59).timestamp()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "store.json"
+            store = Reminders(lambda: now, path)
+            for schedule in (dict(type="daily", time="23:00"), dict(type="interval", every_s=120),
+                             dict(type="once", after_s=90)):
+                store.create({"message": schedule["type"], "schedule": schedule})
+            now += 300
+            loaded = Reminders(lambda: now, path)
+            self.assertEqual(loaded.advance(False), [])
+            self.assertEqual([x["message"] for x in loaded.advance(True)], ["once"])
+            remaining = Reminders(lambda: now, path).listing()
+            self.assertEqual([x["message"] for x in remaining], ["interval", "daily"])
+            self.assertIn("23:05:00", remaining[0]["next_due"])
+            self.assertIn("2026-12-15T23:00:00", remaining[1]["next_due"])
+
+    def test_sleep_window_validation(self):
+        for bad in ({"start": "24:00"}, {"enabled": "yes"}, {"end": "23:00"}, {"inactivity_timeout_s": 0}):
+            with self.assertRaises(ValueError):
+                SleepWindow.parse(bad)
+
+
+class RestTests(unittest.TestCase):
+    def make(self, hour=12, full=False):
+        self.now = 100.0
+        self.wall = datetime(2026, 12, 14, hour).timestamp()
+        plan, factory = local_plan(names=None if full else [
+            "scheduler", "rest", "droop", "neutral", "nod", "set_reminder", "cancel_reminder", "list_reminders"])
+        plan.sleep = SleepWindow(enabled=True)
+        self.robot = plan.providers["robot"].robot
+        self.robot.camera.clock = lambda: self.now
+        self.robot.body.clock = lambda: self.now
+        # Rebuild simulated timelines in the same clock domain.
+        from robot_lamp_sdk.body.lamp import Lamp
+        self.robot.body = Lamp(clock=lambda: self.now)
+        plan.providers["robot"].readers["lamp.state"] = self.robot.body.latest_state
+        self.rt = Runtime(plan, factory, clock=lambda: self.now, wall_clock=lambda: self.wall)
+        self.rt.__enter__()
+        self.addCleanup(self.rt.close)
+
+    def advance(self, seconds):
+        self.now += seconds
+        self.wall += seconds
+        self.rt.tick()
+
+    def until(self, mode):
+        limit = monotonic() + 4
+        while self.rt.rest.mode != mode:
+            self.assertFalse(self.rt.fault, self.rt.fault)
+            self.assertLess(monotonic(), limit, (self.rt.rest.mode, self.rt.history))
+            self.advance(.02)
+            sleep(.002)
+
+    def test_nap_cancels_work_blocks_others_and_wakes(self):
+        self.make()
+        action = self.rt.start("nod")
+        nap = self.rt.start("rest", {"duration_s": 900})
+        self.until("asleep")
+        self.assertEqual(self.rt.get(action["run_id"])["status"], "CANCELLED")
+        self.assertFalse(self.robot.state()["is_neutral"])
+        self.assertEqual(self.rt.start("nod")["reason"], "robot_resting")
+        self.advance(899)
+        self.assertEqual(self.rt.rest.mode, "asleep")
+        self.advance(1)
+        self.until("awake")
+        self.assertTrue(self.robot.state()["is_neutral"])
+        self.assertEqual(self.rt.get(nap["run_id"])["status"], "SUCCESS")
+
+    def test_early_wake_during_setup(self):
+        self.make()
+        nap = self.rt.start("rest", {"duration_s": 30})
+        self.rt.cancel(nap["run_id"])
+        self.until("awake")
+        self.assertIsNone(self.robot.rest_owner)
+        self.assertEqual(self.rt.get(nap["run_id"])["status"], "CANCELLED")
+        self.advance(31)
+        self.assertEqual(self.rt.rest.mode, "awake")
+
+    def test_boot_asleep_and_restart_detectors(self):
+        self.make(1, full=True)
+        self.until("asleep")
+        self.robot.camera.open.assert_not_called()
+        self.rt.rest.wake()
+        self.until("awake")
+        self.assertTrue(self.rt.by_name("detect_objects").handler.ready())
+        self.assertTrue(self.rt.by_name("detect_face").handler.ready())
+
+    def test_reconnect_does_not_reopen_devices_until_wake(self):
+        self.make()
+        self.rt.start("rest", {"duration_s": 60})
+        self.until("asleep")
+        plan, factory = self.rt.plan, self.rt.model_factory
+        self.rt.close()
+        self.rt = Runtime(plan, factory, clock=lambda: self.now, wall_clock=lambda: self.wall)
+        self.rt.__enter__()
+        self.addCleanup(self.rt.close)
+        self.until("asleep")
+        self.assertIsNotNone(self.robot.rest_owner)
+        self.rt.rest.wake()
+        self.until("awake")
+
+    def test_nap_crossing_bedtime_does_not_wake_sensors(self):
+        self.make(22)
+        self.advance(3595)
+        self.rt.start("rest", {"duration_s": 30})
+        self.until("asleep")
+        owner = self.robot.rest_owner
+        self.advance(31)
+        self.assertEqual(self.rt.rest.run.handler.mode, "sleep")
+        self.assertIs(self.robot.rest_owner, owner)
+        self.assertEqual(self.rt.rest.mode, "asleep")
+
+    def test_manual_override_activity_then_morning(self):
+        self.make(23)
+        self.until("asleep")
+        self.rt.rest.wake()
+        self.until("awake")
+        self.advance(590)
+        self.rt.start("list_reminders")
+        self.advance(599)
+        self.assertEqual(self.rt.rest.mode, "awake")
+        self.advance(2)
+        self.until("asleep")
+        self.wall = datetime(2026, 12, 15, 7).timestamp()
+        self.until("awake")
+        self.assertIsNone(self.rt.sleep.override_until)
+
+    def test_reminders_and_optional_point(self):
+        self.make(full=True)
+        args = {"message": "Water", "schedule": {"type": "interval", "every_s": 1},
+                "cue": {"type": "point_at_object", "object": "bottle"}}
+        row = self.rt.start("set_reminder", args)["result"]
+        self.assertEqual(self.rt.start("list_reminders")["result"]["reminders"], [row])
+        self.assertEqual(self.rt.start("locate_object", {"object": "bottle"})["status"], "SUCCESS")
+        self.wall += 1
+        self.rt.tick()
+        self.assertEqual(self.rt.notices[-1]["message"], "Water")
+        point = self.rt.by_name("point_at_object")
+        self.assertIsNotNone(point)
+        self.rt.start("cancel_reminder", {"id": row["id"]})
+        self.assertFalse(self.rt.reminders.listing())
+        self.rt.cancel(point.id)
+        self.until_idle()
+
+    def until_idle(self):
+        for _ in range(30):
+            self.advance(.1)
+            sleep(.01)
+            if not self.rt.by_name("point_at_object"):
+                return
+        self.fail("Point did not settle")

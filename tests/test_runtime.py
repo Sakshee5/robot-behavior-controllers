@@ -341,6 +341,8 @@ class ProfileTests(unittest.TestCase):
             expected = {
                 "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
                 "scheduler": (LAUNCH,), "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
+                "rest": (EXPLICIT, on_event("sleep_due", source="scheduler")),
+                "droop": (EXPLICIT, CHILD),
                 "greet_person": (EXPLICIT, on_event("face_alert", source="detect_face")),
             }
             for name, entry in rt.plan.entries.items():

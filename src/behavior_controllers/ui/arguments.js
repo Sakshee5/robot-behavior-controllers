@@ -101,6 +101,34 @@ function fields(parent, schema, defaults = {}) {
   };
 }
 
+function reminderFields(container, spec) {
+  const readMessage = field(container, 'message', spec.arguments.properties.message, true);
+  const readKind = field(container, 'schedule', {enum:['once','interval','daily']}, true, 'interval');
+  const kind = container.querySelector('select');
+  const timing = document.createElement('div');
+  container.append(timing);
+  let readTime;
+  kind.onchange = () => {
+    timing.replaceChildren();
+    const daily = readKind() === 'daily';
+    readTime = daily
+      ? field(timing, 'local_time', {type:'string', title:'Local time (HH:MM)', pattern:'^([01][0-9]|2[0-3]):[0-5][0-9]$'}, true, '09:00')
+      : field(timing, 'minutes', {type:'integer', title:readKind() === 'once' ? 'In minutes' : 'Every (minutes)',
+          minimum:1, maximum:525600}, true, 120);
+  };
+  kind.onchange();
+  const readTarget = field(container, 'object', {...spec.arguments.properties.cue.properties.object,
+    title:'Point briefly at'}, false);
+  return () => {
+    const type = readKind();
+    const schedule = type === 'daily' ? {type, time:readTime()}
+      : {type, [type === 'once' ? 'after_s' : 'every_s']:readTime() * 60};
+    const args = {message:readMessage(), schedule};
+    if (readTarget()) args.cue = {type:'point_at_object', object:readTarget()};
+    return args;
+  };
+}
+
 export function configure(spec, run) {
   const dialog = document.getElementById('options');
   const container = document.getElementById('fields');
@@ -109,7 +137,12 @@ export function configure(spec, run) {
   document.getElementById('description').textContent = spec.description;
   error.textContent = '';
   container.replaceChildren();
-  const read = fields(container, spec.arguments, spec.arguments.default ?? spec.arguments.examples?.[0]);
+  let read;
+  if (spec.name === 'set_reminder') read = reminderFields(container, spec);
+  else if (spec.name === 'rest') {
+    const minutes = field(container, 'minutes', {type:'integer', minimum:1, maximum:1440}, true, 15);
+    read = () => ({mode:'nap', duration_s:minutes() * 60});
+  } else read = fields(container, spec.arguments, spec.arguments.default ?? spec.arguments.examples?.[0]);
   dialog.querySelector('form').onsubmit = event => {
     event.preventDefault();
     try {

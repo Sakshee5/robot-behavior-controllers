@@ -21,6 +21,7 @@ def build(path, *, model=None, robot_port=8764, adapter=None, enable=()):
     plan, factory = plan_for(deployment.robot, deployment.names, providers, model, loans=deployment.loans,
                              interrupts=deployment.interrupts)
     plan.config = Path(path).stem
+    plan.sleep = deployment.sleep
     return plan, factory
 
 
@@ -54,7 +55,8 @@ def main():
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))
             return
-        with Runtime(plan, factory) as runtime:
+        reminders = Path.home() / ".behavior_controllers" / plan.robot / f"{plan.config}.reminders.json"
+        with Runtime(plan, factory, reminder_path=reminders) as runtime:
             print(f"READY {plan.robot} | {', '.join(plan.entries)}", flush=True)
             if args.command == "serve":
                 from .api import serve

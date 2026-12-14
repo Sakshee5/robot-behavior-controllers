@@ -132,6 +132,64 @@ class LaptopTests(unittest.TestCase):
             if response["type"] == "response.item.create":
                 return json.loads(response["item"]["output"])
 
+    def test_water_reminder_notifies_voice_while_follow_owns_motion(self):
+        self.rt.reminders.clock = lambda: 1800000000 + self.now
+        values = {"name": "set_reminder", "arguments": {
+            "message": "Water break", "schedule": {"type": "interval", "every_s": 7200},
+            "cue": {"type": "point_at_object", "object": "bottle"}}}
+        self.assertEqual(self.call("unrequested", values)["status"], "FAILED")
+        registered = self.call("requested", dict(values, user_requested=True))
+        self.assertEqual(registered["status"], "SUCCESS", registered)
+        self.rt.start("follow_object", {"object": "bottle"})
+        self.rt.reminders.clock = lambda: 1800000000 + self.now + 7200
+        self.rt.tick()
+        self.rt.tick()
+        self.assertEqual(self.rt.by_name("follow_object").phase, "RUNNING")
+        self.assertIsNone(self.rt.by_name("point_at_object"))
+        notice, = [r for r in self.tools.replies.queue if "reminder_due" in r.get("content", "")]
+        self.assertEqual(json.loads(notice["content"])["message"], "Water break")
+        self.assertEqual(self.call("cancel", {"name": "cancel_reminder", "user_requested": True,
+                                              "arguments": {"id": registered["result"]["id"]}})["status"], "SUCCESS")
+
+    def test_voice_nap_disconnects_and_reconnects_with_fresh_audio(self):
+        from time import monotonic, sleep
+
+        def wait_mode(mode):
+            end = monotonic() + 5
+            while self.rt.rest.mode != mode:
+                self.assertFalse(self.rt.fault, self.rt.fault)
+                self.assertLess(monotonic(), end)
+                self.now += .02
+                self.rt.tick()
+                sleep(.002)
+
+        args = {"name": "rest", "arguments": {"duration_s": 15}}
+        self.assertEqual(self.call("auto", args)["status"], "FAILED")
+        self.call("nap", dict(args, user_requested=True))
+        wait_mode("asleep")
+        self.worker.close.assert_called_once()
+        calls = self.robot.microphone.read_since.call_count
+        self.now += 14
+        self.rt.tick()
+        self.assertEqual(self.robot.microphone.read_since.call_count, calls)
+        self.rt.rest.wake()
+        wait_mode("awake")
+        self.assertIsNot(self.voice.handler.tools, self.tools)
+        self.assertIsNone(self.robot.microphone.read_since.call_args_list[calls].args[0])
+        self.rt.tick()
+        message = self.voice.handler.tools.replies.get_nowait()
+        self.assertEqual(json.loads(message["content"]), {"event": "woke_up"})
+
+    def test_object_cue_rejects_ambiguous_missing_or_stale_detections(self):
+        from behavior_controllers.behaviors.detect_objects.tracks import Box
+        target = Box("bottle", .25, .5, .1, .1)
+        for boxes, age, reason in (([], 0, "target_unavailable"), ([target, target], 0, "ambiguous_target"),
+                                    ([target], 1, "stale_detections")):
+            self.objects.tracks.clear()
+            self.objects.tracks.update(self.now - age, 1.5, boxes)
+            for name in ("locate_object", "point_at_object"):
+                self.assertEqual(self.rt.start(name, {"object": "bottle"})["reason"], reason)
+
     def test_expired_face_and_stale_session_requests(self):
         self.face.output = FaceScene(self.now - 1.1, ((.5, .5, 1.5),))
         for name in ("greet_person", "locate_face"):

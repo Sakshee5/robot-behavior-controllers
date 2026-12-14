@@ -15,6 +15,14 @@ class BehaviorContext:
     def accepting_requests(self):
         return self.runtime.ready
 
+    @property
+    def reminders(self):
+        return self.runtime.reminders
+
+    @property
+    def sleep(self):
+        return self.runtime.sleep
+
     def observations(self):
         while self.run.inbox:
             yield self.run.inbox.popleft()

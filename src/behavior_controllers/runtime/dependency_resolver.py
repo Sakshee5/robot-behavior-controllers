@@ -11,6 +11,7 @@ from jsonschema.exceptions import SchemaError
 
 from ..adapters.discovery import inventory, visualizations
 from ..adapters.protocols import Provider
+from ..behaviors.scheduler.sleep import SleepWindow
 from ..schema.behavior import Behavior
 from ..schema.resources import Interrupt, Loan
 from ..schema.triggers import CHILD
@@ -23,6 +24,7 @@ class Profile:
     names: tuple[str, ...]
     loans: tuple[Loan, ...] = ()
     interrupts: tuple[Interrupt, ...] = ()
+    sleep: SleepWindow = SleepWindow()
 
 
 def profile(path, *, enable=(), all_options=False):
@@ -37,6 +39,7 @@ def profile(path, *, enable=(), all_options=False):
         data = {"behaviors": data}
     if not isinstance(data, dict):
         raise ValueError("Expected a behavior profile")
+    sleep = SleepWindow.parse(data.pop("sleep", {}))
     options = data.pop("options", {})
     if not isinstance(options, dict) or set(enable) - options.keys():
         raise ValueError("Unknown profile option")
@@ -56,7 +59,9 @@ def profile(path, *, enable=(), all_options=False):
                     interrupts.append(Interrupt(requester, owner, rule.get("automatic", False)))
     if len(names) != len(set(names)):
         raise ValueError("Duplicate behavior")
-    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts))
+    if sleep.enabled and not {"scheduler", "rest"} <= set(names):
+        raise ValueError("Scheduled sleep requires scheduler and rest")
+    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep)
 
 
 def _rules(group, field, required, optional=frozenset()):
@@ -108,6 +113,7 @@ class ExecutionPlan:
     state_stream: tuple[str, str] | None = None
     visualizations: list[dict] = field(default_factory=list)
     config: str | None = None
+    sleep: SleepWindow = SleepWindow()
 
     def describe(self):
         return {

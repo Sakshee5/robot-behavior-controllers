@@ -35,7 +35,7 @@ The launcher automatically loads the sole installed adapter. If several are inst
 | robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables 25 [behaviors](src/behavior_controllers/behaviors/__init__.py) by default. **Neutral** can interrupt a gesture, dance or follow to return to rest. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
+The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables 31 [behaviors](src/behavior_controllers/behaviors/__init__.py) by default. **Neutral** can interrupt a gesture, dance or follow to return to rest. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
 
 Open [Behavior studio](http://127.0.0.1:8765/). Use the sidebar button to show or hide behaviors. Press **/** to search. Actions with a play icon run immediately. A name ending in **…** opens a form with suggested arguments. A separate **…** button changes optional arguments for a single run.
 
@@ -52,6 +52,14 @@ uv run --inexact --extra voice behaviors serve lamp_noodle/laptop --enable voice
 ```
 
 Enabling voice sends microphone audio to OpenAI after the live connection opens, including while a dance owns the speaker. It also sends encounter notices, tool definitions and action results. Camera frames stay local. Stop the controller to end the conversation. The transport requires access to its configured models. See [voice sessions and permissions](docs/communication.md#voice-sessions-and-permissions) for which actions voice can start or stop. The offline Explorer includes voice by default without connecting.
+
+## Naps, sleep and reminders
+
+Run the matching SDK and controller. To keep the camera and microphone closed from the first instant the SDK starts, add `--start-asleep` to the SDK serve command. The standard SDK command opens configured devices before the controller connects.
+
+In Studio choose **Take a nap** and enter minutes. **Wake up** ends the nap early. The [laptop profile](profiles/lamp_noodle/laptop.yaml) enables sleep from 11 PM to 7 AM local time. Waking during bedtime grants ten minutes of inactivity before sleep resumes. Set `sleep.enabled` to false to disable automatic bedtime.
+
+Choose **Set reminder** to schedule a message once, at intervals or daily. For water, choose **Interval**, **120** minutes and **Bottle**. **List reminders** shows upcoming reminders, recent messages and cancel buttons. Voice is optional. See the [implementation plan and operating details](docs/rest-and-reminders.md) for persistence, privacy and tests.
 
 ## Explore a behavior
 
