@@ -24,12 +24,11 @@ def features(spec):
     used = {spec.execution, spec.concurrency_policy}
     used.update(t.kind for t in spec.triggers)
     for field in ("setup", "preconditions", "invariants", "cleanup", "postconditions", "recovery",
-                  "emits", "provides", "configuration"):
+                  "listens", "delegates", "emits", "provides", "configuration"):
         if getattr(spec, field):
             used.add(field)
-    for field in ("wait", "interrupts", "interruptible_by", "priority"):
-        if getattr(spec.resources, field):
-            used.add(field)
+    if spec.resources.wait:
+        used.add("wait")
     if spec.max_instances > 1:
         used.add("multiple instances")
     if spec.result_schema != {"type": "object"}:
@@ -76,6 +75,9 @@ def catalog(plan, *, include_source=False):
         del declaration["timeout_s"]
         steps = declaration.pop("composition")
         used = features(spec)
+        for field in ("interrupts", "interruptible_by"):
+            if getattr(entry, field):
+                used.add(field)
         if entry.lends_to or entry.borrows_from:
             used.add("loans")
         entries[name] = dict(
@@ -96,7 +98,7 @@ def catalog(plan, *, include_source=False):
             entries[name]["listeners"][event] = [
                 peer for peer, other in plan.entries.items()
                 if peer != name and any(t.kind == "event" and t.event == event and t.source in ("", name)
-                                        for t in other.spec.triggers)
+                                        for t in (*other.spec.triggers, *other.spec.listens))
             ]
     return {"robot": plan.robot, "config": plan.config, "entries": entries, "defaults": sorted(DEFAULT_FEATURES)}
 

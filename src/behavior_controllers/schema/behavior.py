@@ -18,12 +18,13 @@ class Behavior:
     composition: Step | None = None
 
     description: str = ""
-    version: int = 1
     triggers: tuple[Trigger, ...] = (EXPLICIT,)
     dependencies: tuple[DependencyCheck, ...] = ()
     provides: str = ""
-    arguments: dict = field(default_factory=lambda: {"type": "object", "additionalProperties": False})
+    arguments: dict | None = field(default_factory=lambda: {"type": "object", "additionalProperties": False})
     result_schema: dict = field(default_factory=lambda: {"type": "object"})
+    delegates: tuple[str, ...] = ()
+    listens: tuple[Trigger, ...] = ()
     emits: dict[str, dict] = field(default_factory=dict)
     configuration: dict = field(default_factory=dict)
     resources: ResourcePolicy = field(default_factory=ResourcePolicy)

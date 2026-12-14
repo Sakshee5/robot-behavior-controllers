@@ -21,5 +21,10 @@ where = ["src"]
 [project.scripts]
 behaviors = "behavior_controllers.__main__:main"
 
+[project.optional-dependencies]
+voice = [
+    "websockets>=15,<16",
+]
+
 [tool.setuptools.package-data]
-behavior_controllers = ["ui/*"]
+behavior_controllers = ["ui/*", "behaviors/voice_session/prompts/*.md"]

@@ -1,4 +1,4 @@
-"""Activation sources. Each event payload is the receiving run's argument object."""
+"""Start permissions and event selectors for active listeners."""
 
 from dataclasses import dataclass
 
@@ -12,7 +12,6 @@ class Trigger:
 
 LAUNCH = Trigger("launch")
 EXPLICIT = Trigger("explicit")
-SCHEDULED = Trigger("scheduled")
 CHILD = Trigger("child")
 
 

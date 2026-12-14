@@ -11,13 +11,37 @@ class BehaviorContext:
         self.clock = runtime.clock
         self.model_factory = runtime.model_factory
 
-    def emit(self, name, payload=None):
+    @property
+    def accepting_requests(self):
+        return self.runtime.ready
+
+    def observations(self):
+        while self.run.inbox:
+            yield self.run.inbox.popleft()
+
+    def free_period(self, resource):
+        return self.runtime.resources.free_period(resource)
+
+    def commands(self):
+        return self.runtime.requests.commands(self.run)
+
+    def request(self, name, arguments, call_id, *, requested=False):
+        return self.runtime.requests.submit(self.run, name, arguments, call_id, requested)
+
+    def interface(self, name):
+        manifest = self.runtime.plan.manifests[self.run.entry.ports[name]]
+        return manifest["streams"].get(name) or manifest["operations"][name]
+
+    def read_since(self, name, cursor):
+        return self.runtime.sessions[self.run.entry.ports[name]].read_since(name, cursor)
+
+    def emit(self, name, payload=None, *, observed_at=None):
         if self.run.phase not in (Phase.RUNNING, Phase.SUSPENDED):
             raise BehaviorFailure("event_outside_execution")
         if name not in self.run.spec.emits:
             raise ValueError(f"Undeclared event {name}")
         data = validate_payload(self.run.spec.emits[name], {} if payload is None else payload)
-        self.runtime.triggers.publish(self.run, name, data)
+        self.runtime.events.publish(self.run, name, data, observed_at)
         self.run.record(name)
 
     def output(self, name):

@@ -1,0 +1,97 @@
+"""One live conversation retains microphone input during speaker loans."""
+
+from ...runtime.handler import BehaviorHandler
+from ...schema.behavior import launch_service
+from ...schema.dependencies import operation, stream
+from ...schema.lifecycle import BehaviorFailure
+from ...schema.triggers import on_event
+from .audio import VoiceAudio
+from .live import LiveWorker
+from .tools import LampTools
+
+
+class VoiceSession(BehaviorHandler):
+    worker = None
+
+    def start(self):
+        self.microphone = self.ctx.interface("audio.input")
+        self.speaker = self.ctx.interface("audio.stream")
+        if not self.microphone.get("ordered"):
+            raise BehaviorFailure("ordered_audio_required")
+        self.lent = False
+        self.pending_face = None
+        self.retries = 0
+        self.connect()
+
+    def connect(self):
+        self.cursor = None
+        self.audio = VoiceAudio(self.microphone["sample_rate"], self.speaker["sample_rate"], enabled=not self.lent)
+        self.tools = LampTools(self.ctx)
+        self.worker = LiveWorker(self.audio, self.tools)
+        self.worker.start()
+
+    def ready(self):
+        return self.worker.connected.is_set() and self.cursor is not None
+
+    def lend(self, resources, enabled):
+        if "audio.output" in resources:
+            self.audio.set_playback(not enabled)
+            if enabled:
+                super().close()  # Cancel and discard queued speech before transfer.
+            self.lent = enabled
+
+    def poll(self):
+        for observation in self.ctx.observations():
+            if observation.event == "face_alert":
+                self.pending_face = observation.observed_at
+        if not self.worker.active():
+            if self.ctx.accepting_requests and self.retries < self.configuration["reconnects"]:
+                self.retries += 1
+                super().close()
+                self.connect()
+                return
+            raise BehaviorFailure("voice_disconnected", str(self.worker.error or "Session ended"))
+        if not self.worker.connected.is_set():
+            return
+
+        self.cursor, blocks = self.ctx.read_since("audio.input", self.cursor)
+        self.audio.receive(blocks)
+        if not self.lent:
+            if self.operation is None:
+                self.operation = self.ctx.start("audio.stream", {})
+            if self.ctx.finished(self.operation):
+                raise BehaviorFailure("voice_playback_stopped")
+            samples = self.audio.take_output()
+            if samples is not None:
+                self.operation.append(samples)
+
+        if self.pending_face is not None:
+            if 0 <= self.ctx.clock() - self.pending_face <= self.configuration["max_face_age_s"]:
+                self.tools.commentary({"event": "face_alert", "speaker_available": not self.lent})
+            self.pending_face = None
+        if self.ctx.accepting_requests:
+            self.tools.service()
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            if self.worker is not None:
+                self.worker.close()
+
+
+SPEC = launch_service(
+    "voice_session", VoiceSession, ready_timeout_s=30,
+    description="Listen, converse and request lamp actions over live audio.",
+    dependencies=(
+        stream("audio.input", "mono-f32.v1"),
+        operation("audio.stream", output="audio-stream.v1", access="write"),
+    ),
+    listens=(on_event("face_alert"),),
+    delegates=(
+        "acknowledge", "aim_light_at", "blink", "curious", "dance_gangnam", "dance_stayin_alive",
+        "dance_uptown_funk", "droop", "excited", "follow_object", "greet_person", "locate_face",
+        "move_joints", "neutral", "nod", "pulse", "set_light", "shy", "spin", "stand",
+    ),
+    configuration={"max_face_age_s": 2, "reconnects": 2},
+)

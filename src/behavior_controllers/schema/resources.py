@@ -11,9 +11,15 @@ class Loan:
 
 @dataclass(frozen=True)
 class ResourcePolicy:
-    """Per-behavior conflict handling. The profile owns loan permissions."""
+    """Per-behavior conflict handling. The profile owns loan and interruption permissions."""
 
-    interrupts: tuple[str, ...] = ()
-    interruptible_by: tuple[str, ...] = ()
-    priority: int = 0
     wait: bool = False
+
+
+@dataclass(frozen=True)
+class Interrupt:
+    """A requester may end a conflicting owner. Automatic requests require opt-in."""
+
+    requester: str
+    owner: str
+    automatic: bool = False

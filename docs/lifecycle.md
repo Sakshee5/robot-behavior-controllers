@@ -11,6 +11,7 @@ A **behavior** is the recipe. A **run** is one attempt to follow it. The [dance 
 | What must happen before, during and after? | [Lifecycle](#lifecycle) |
 | How can it use other behaviors? | [Child steps](#child-steps) and [how to choose one](#choosing-a-step) |
 | What does it need and what does it give back? | [Inputs, outputs and dependencies](#inputs-outputs-and-dependencies) |
+| When does the lamp greet me or move on its own? | [Automatic behaviors](#automatic-behaviors-in-the-laptop-profile) |
 | What if something else is running? | [Concurrency and resource policy](#concurrency-and-resource-policy) |
 
 **Reading the numbers.** In **Explorer → Contract usage**, each number counts behaviors that declare a feature, including defaults and private children. In the [laptop profile](../profiles/lamp_noodle/laptop.yaml), `setup 3` means three dances declare setup. A single dance can run a hundred times and that number stays three. **In use** hides zero counts. **Overrides** also hides the default features. **Available** shows the whole checklist and **Unused** shows only zero counts.
@@ -24,10 +25,9 @@ Think of each trigger as a different way to press Play.
 | `explicit` | You, through Studio or an API client. This is the default. | Press **Dance gangnam**. |
 | `child` | A parent behavior that calls this one and waits for it. | The dance calls **Neutral**. |
 | `launch` | The controller when the profile starts. | **Detect objects** starts once and stays available to other behaviors. |
-| `scheduled` | A timer, once or repeatedly. | A possible extension could capture a frame every minute. |
-| `event` | A named event starts an independent run with the event data as its arguments. | A possible extension could nod when a detector announces a new object. |
+| `event` | A named event starts an independent run with the event data as its arguments. | `face_alert` can start **Greet person**. `idle_motion_due` can start **Idle motion**. |
 
-The laptop profile uses the first three. **Neutral** accepts both `explicit` and `child`, so you can run it yourself or let a dance call it. A `launch` service has one instance and accepts no other triggers. Other behaviors can run alongside it.
+The laptop profile uses all four. **Neutral** accepts both `explicit` and `child`, so you can run it yourself or let a dance call it. A `launch` service has one instance and accepts no other triggers. Other behaviors can run alongside it.
 
 ## Execution type
 
@@ -41,18 +41,28 @@ Start and finish are separate choices. **Follow object** and **Detect objects** 
 
 ## Lifecycle
 
-Remember **do, then check**. Before the main work, prepare the lamp and check it. During the work, keep checking what must stay true. Afterwards, tidy up and check the result.
+Most preconditions run before the controller reserves resources. **Follow object** checks for one fresh match before it can interrupt idle motion. A dance needs to move first, so it marks its pose check with `after_setup=True`. Explorer shows the first kind under **Validating** and the second under **Preparing**.
 
 | When | Field | Question | Example |
 |---|---|---|---|
-| Before | `setup` | What should I change? | Move to neutral if needed. |
-| Before | `preconditions` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
-| During | `invariants` | What must stay true on every controller tick? | A tracking behavior could require fresh camera data throughout the run. |
+| Before acquisition | `preconditions` | Can I request resources? | Check that exactly one matching object is visible in a fresh frame. |
+| With resources held | `setup` | What should I change? | Move to neutral if needed. |
+| After setup | `preconditions` with `after_setup=True` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
+| During | `invariants` | What must stay true on every controller tick? | Follow object must retain the original track and see at most one matching object. |
 | After | `cleanup` | What should I do on the way out? | A dance could return to neutral, even after cancellation. |
 | After | `postconditions` | Did I leave the lamp as promised? | Check that it actually reached neutral. |
 | If that check fails | `recovery` | What corrective action can I try once? | If another move is appropriate, request neutral again and recheck the pose. |
 
-Only the first two rows are declared by today's dances. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
+In the laptop profile, **Contract usage** counts seven behaviors with preconditions. Follow object, Greet person, Locate face and Idle motion check before acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
+
+### What must stay true while a behavior runs?
+
+**Contract usage** lists three behaviors under `invariants`. Select one to inspect the checks in **Running**.
+
+- **Follow object** needs exactly one visible match to start. Once running, it can tolerate a brief gap. It pauses steering if the target disappears or its observation is over 0.5 seconds old. Losing the original track or going more than one second without seeing it ends the run with `target_lost`. Multiple matches end the run with `ambiguous_target`. These checks continue in **Suspended** while another behavior borrows motion.
+- **Detect objects** and **Detect face** wait for their first frame under their startup deadlines. After that, each needs a scene at most two seconds old. An empty scene is valid. A stalled feed fails the launch service with `detector_stalled` and faults the controller.
+
+An invariant failure appears as `INVARIANT_FAILURE` in the receipt. For example, two bottles at the time of a follow request fail a precondition. A second bottle appearing during tracking fails an invariant.
 
 ### What happens when I press Stop?
 
@@ -127,13 +137,66 @@ Follow a bottle to see how data moves between behaviors.
 - **Dependencies** answer “What do I need?” **Detect objects** needs a camera feed (`streams`) and a detector file (`model`). **Follow object** needs the detector to stay ready (`ready`) and permission to aim the lamp (`operations`).
 - **Outputs** answer “Who needs the answer, and when?” A detector `provides` live tracks. A behavior that `emits` an event can trigger a separate run. Result constraints (`result_schema`) check the final answer, such as the number of nods returned by **Acknowledge**.
 
+## Automatic behaviors in the laptop profile
+
+The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts two camera detectors and an idle scheduler. [Enabling voice](../README.md#automatic-behaviors-and-voice) adds a fourth service. The detectors publish observations that other behaviors can read. An event can also start a run or reach an existing listener.
+
+```mermaid
+flowchart LR
+    camera[camera.rgb] --> objects[detect_objects]
+    objects -->|live tracks| follow[follow_object]
+    camera --> face[detect_face]
+    face -->|latest scene| locate[locate_face]
+    face -->|face_alert requests a greeting| greet[greet_person]
+    face -->|same alert| voice[Optional voice_session]
+    mic[audio.input] --> voice
+    voice -->|completed tool call| controller[Controller]
+    controller -->|requested dance| dance[Dance]
+    controller -->|receipt and outcome| voice
+    follow -.->|lends motion| dance
+    voice -.->|lends speaker| dance
+    scheduler -->|idle_motion_due| idle[idle_motion]
+```
+
+### When the lamp sees a face
+
+[Detect face](../src/behavior_controllers/behaviors/detect_face/model.py) samples about five times per second. It emits one `face_alert` after at least 0.5 seconds of continuous frontal detection. Turning sideways can keep the same encounter active. Another alert requires three seconds of observed absence followed by a new frontal detection period. Duplicate frames are ignored. A gap longer than one second resets both timers, so missing camera data cannot count as time away.
+
+| Reaction | What the lamp checks |
+|---|---|
+| **Greet person** | An alert requests a greeting. The lamp needs exactly one frontal face in a scene at most one second old. It checks before asking for motion and again before moving. The SDK projects the target into the lamp's base frame, turns toward it, blinks and returns to neutral. |
+| **Voice session** | The active conversation receives the same alert even if the greeting cannot start. It reports speaker availability and drops alerts older than two seconds. |
+| **Locate face** | On request, this returns the normalized center coordinates and image aspect ratio for exactly one frontal face in a scene at most 350 ms old. It can run independently of the alert. |
+
+### When motion is free
+
+The [scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) watches `lamp.motion` without reserving it. After 60 uninterrupted seconds of free motion it emits one `idle_motion_due` event for a 5–10 second movement. If the last owner was Idle motion, the next delay is randomly chosen from 30–60 seconds.
+
+Each free period has a generation number. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) checks that number before acquiring motion. If another action took and released motion after the event was queued, the old event fails with `stale_idle_period`.
+
 ## Concurrency and resource policy
 
 **Same behavior twice?** The default is one instance. At capacity, `reject` refuses a duplicate, `reuse` shares an equivalent run, `replace` cancels the old run and `queue` waits in order. Raising `max_instances` allows multiple instances if their resources permit it. Ask to follow the same bottle twice and `reuse` gives you the same run ID.
 
-**Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits one loan from Follow to Acknowledge. Explorer counts both participants under `loans`. The lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
+**Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits a loan from Follow to Acknowledge. Explorer counts both participants under `loans`. The lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
 
-Other options include waiting for the resource (`wait`) or interrupting the owner. Interruption cancels the owner and requires matching `interrupts` and `interruptible_by` permissions plus higher `priority`. Without an applicable policy a busy resource can block the request with `resource_busy`.
+Other options include waiting for the resource (`wait`) or interrupting the owner. Interruption cancels the owner and requires a directional `interrupts` rule in the controller profile. Automatic starts need the rule to include `automatic: true`. Without an applicable policy a busy resource can block the request with `resource_busy`.
+
+### Which behavior gets control
+
+These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.yaml). A user request can come from Studio, the API or a [voice tool](communication.md#voice-sessions-and-permissions).
+
+| Incoming request | Current owner | Result |
+|---|---|---|
+| User requests a gesture or greeting | Follow object | The gesture borrows motion if it can acquire all its other resources. |
+| Automatic greeting or volunteered gesture | Follow object | Tracking continues. The new request fails with `resource_busy`. |
+| User requests a dance | Voice session and Follow object | The dance borrows the speaker and motion together. If tracking loses the target during the dance, only voice resumes. |
+| Greeting, including an automatic one | Idle motion | A valid greeting interrupts idle motion and waits for release. A missing face fails the first check and leaves idle motion alone. |
+| User requests a dance | Greeting or Idle motion | The dance interrupts the current owner and waits for release. |
+| User requests Aim light at, Move joints, Neutral, Stand or Droop | Follow, dance, gesture or Idle motion | The new action interrupts the conflicting owner and waits for release. |
+| User requests Set light | Blink or Pulse | The light effect ends before the new setting takes effect. |
+
+To switch songs, finish or stop the current dance first. For the underlying rules, see [resource ownership](behavior-contract.md#resource-ownership-and-concurrency) and the [interaction tests](../tests/test_noodle.py).
 
 ## Read a run in Studio
 

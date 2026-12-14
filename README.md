@@ -35,32 +35,50 @@ The launcher automatically loads the sole installed adapter. If several are inst
 | robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables all eight [declared behaviors](src/behavior_controllers/behaviors/__init__.py). Select **Neutral** to return the lamp to its resting pose when motion is free. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
+The SDK owns the devices and serves the read-only simulator without opening a browser. The controller dashboard embeds the simulator alongside the controls. The [laptop controller](profiles/lamp_noodle/laptop.yaml) enables 25 [behaviors](src/behavior_controllers/behaviors/__init__.py) by default. **Neutral** can interrupt a gesture, dance or follow to return to rest. Only the controller needs the model file. To use the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command if you have those weights.
 
 Open [Behavior studio](http://127.0.0.1:8765/). Use the sidebar button to show or hide behaviors. Press **/** to search. Actions with a play icon run immediately. A name ending in **…** opens a form with suggested arguments. A separate **…** button changes optional arguments for a single run.
 
 Drag the simulator to orbit, scroll to zoom and double-click to reset the view. Expand the simulator or camera for a closer look. Open a **Behavior trace** entry to inspect its trigger, resource claims and elapsed time at each event. Captured frames can be reopened from recent runs. Each dance moves the lamp to neutral if needed, then starts the choreography, lights and music together. Use **Stop** on the active run to cancel all three. Stop each process with Ctrl+C in its own terminal.
 
+## Automatic behaviors and voice
+
+Object detection, face detection and the idle scheduler start with the laptop profile. A sustained frontal face can trigger one greeting. After a minute of free motion, the lamp can move briefly on its own. See [automatic behaviors](docs/lifecycle.md#automatic-behaviors-in-the-laptop-profile) for timing and [resource conflicts](docs/lifecycle.md#which-behavior-gets-control) for what happens when the lamp is already busy.
+
+Voice is an optional fourth launch service. Install the extra with `uv sync --inexact --extra voice` and set `OPENAI_API_KEY` in the controller environment. Keep the SDK command unchanged. To enable live voice, use the following controller command.
+
+```powershell
+uv run --inexact --extra voice behaviors serve lamp_noodle/laptop --enable voice
+```
+
+Enabling voice sends microphone audio to OpenAI after the live connection opens, including while a dance owns the speaker. It also sends encounter notices, tool definitions and action results. Camera frames stay local. Stop the controller to end the conversation. The transport requires access to its configured models. See [voice sessions and permissions](docs/communication.md#voice-sessions-and-permissions) for which actions voice can start or stop. The offline Explorer includes voice by default without connecting.
+
 ## Explore a behavior
 
 Open **Explorer** in Behavior Studio or visit [the lifecycle explorer](http://127.0.0.1:8765/explorer) while the controller runs. The page shows a read-only snapshot of the resolved profile. Reload after restarting the controller. Use **Behavior trace** in Studio to see what actually happened in a run.
 
-To inspect the laptop profile offline, use the controller environment with the lamp SDK installed and the model file in place. This command resolves the local manifests without opening device sessions or starting either service.
+For the **full offline catalog**, run this from the controller checkout with the lamp SDK installed and the model file in place. It combines every registered behavior with the laptop profile's rules and all its optional groups. It reads local manifests without starting services, opening devices or using an API key.
 
 ```powershell
-uv run --inexact python scripts/render_behavior_diagram.py
+uv run python scripts/render_behavior_diagram.py
 ```
 
-Open `build/behavior-explorer.html`. The export includes available Python predicate source. Review it before sharing. The Studio version omits Python source. For another adapter, run the script with `<robot>/<config> --discover` against its running service. Both paths support `--model PATH` and `--output PATH`.
+Open `build/behavior-explorer.html`. After changing behaviors, schemas, profiles or the Explorer UI, rerun the command and refresh the browser. Each successful export replaces the same file. If validation fails, the previous export stays available.
+
+To inspect a specific deployment, pass `lamp_noodle/laptop` and optionally `--enable voice`. For another adapter, use `<robot>/<config> --discover` against its running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model. Offline exports include available Python predicate source. Review them before sharing. Studio omits Python source.
 
 - Follow the arrows in **Flow preview** to see the main steps. The animation illustrates their order. It runs independently of the robot and you can pause it.
 - In **Dance gangnam**, select **Neutral** under **Get ready** to follow the child behavior. Use the breadcrumb to return. Open **Technical details** to inspect individual lifecycle phases, checks and implementation details.
+- **Validating** shows preconditions checked before reserving resources, such as a unique target for **Follow object**. **Preparing** shows checks marked `after_setup=True`, such as the neutral pose required for a dance.
+- **Running** shows invariants and their failure reasons. **Follow object** keeps checking the original target while motion is on loan. Open **Suspended** to see those checks. Both camera detectors check for stalled scenes after the first frame.
 - Links below the flow show related behaviors. **Follow object** needs **Detect objects** to be ready and can lend motion control to **Acknowledge**. These behaviors run separately.
-- **Contract usage** opens on **In use** and counts each feature once per resolved behavior, including private children and defaults. **Overrides** hides default features. **Available** shows the full checklist and **Unused** shows only zero counts. The loans row counts participating behaviors, so one lender and one borrower count as two. A child trigger grants permission, while **Called by** shows actual declarations. A handler's Python checks and `close()` hook do not count as declared postconditions or cleanup steps. Review notes flag unmatched interruption permissions and events without subscribers. They do not fail profile validation.
+- **Contract usage** opens on **In use** and counts each feature once per resolved behavior, including private children and defaults. **Overrides** hides default features. **Available** shows the full checklist and **Unused** shows only zero counts. The loans row counts participating behaviors, so one lender and one borrower count as two. A child trigger grants permission, while **Called by** shows actual declarations. A handler's Python checks and `close()` hook do not count as declared postconditions or cleanup steps. Review notes flag events without subscribers. The resolver rejects invalid interruption rules.
 
 ## Profiles
 
-Use the same `<robot>/<config>` in both commands. The lamp adapter reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for enabled behaviors and optional [loan rules](docs/behavior-contract.md#resource-ownership-and-concurrency). A different robot or filename fails discovery. Explicit YAML paths work too.
+Use the same `<robot>/<config>` in both commands. The lamp adapter reads `adapter/profiles/<robot>/<config>.yaml` for devices, resources and allowed capabilities. The controller reads `profiles/<robot>/<config>.yaml` for enabled behaviors and optional [loan and interruption rules](docs/behavior-contract.md#resource-ownership-and-concurrency). A different robot or filename fails discovery. Explicit YAML paths work too.
+
+The [laptop profile](profiles/lamp_noodle/laptop.yaml) uses [YAML anchors and aliases](docs/behavior-contract.md#yaml-anchors-and-aliases) to reuse lists. For example, `&gestures` names a list and `*gestures` refers to that same list in later rules.
 
 Behavior Studio displays the active profile, its behaviors, resource ownership and run traces. The adapter can [publish optional views](docs/adapter-v1.md#dashboard-discovery) such as a static diagram, interactive CAD model or camera preview. With no views the trace fills the workspace.
 
@@ -84,18 +102,15 @@ The actions and state responses share a `catalog_id` for each controller instanc
 | POST /api/v1/actions/run_behavior | Start an `explicit` behavior directly from Studio or another API client |
 | GET /api/v1/runs/{run_id} | Live or retained receipt |
 | POST /api/v1/actions/cancel_run | Request cancellation of a root by run_id |
-| POST /api/v1/actions/schedule_behavior | Schedule one or more starts for a behavior that allows `scheduled`, using delay_s and optional interval_s |
-| GET /api/v1/schedules | List active timers and their last run IDs |
-| POST /api/v1/actions/cancel_schedule | Stop future starts by schedule_id |
 
-The laptop profile allows direct starts for all seven Studio actions. Only `neutral` also allows child calls, which the dances use during setup. The controller starts `detect_objects` at launch. No laptop behavior accepts schedules. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) to enable scheduling for a behavior.
+The laptop profile exposes 21 Studio actions. Only `neutral` also allows child calls, which the dances use during setup. See [Choose triggers](docs/adding-a-behavior.md#choose-triggers) for the available start permissions.
 
 ```powershell
 $body = '{"name":"follow_object","arguments":{"object":"bottle"}}'
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_behavior -ContentType application/json -Body $body
 ```
 
-**Follow object** takes only `object`. Choose a supported type from the dropdown and keep exactly one matching object in view. Multiple matches prevent a start or end an active run with `ambiguous_target`. Objects of other types can remain in view.
+**Follow object** takes only `object`. Choose a supported type from the dropdown and keep exactly one matching object in view. Multiple matches prevent a start or end an active run with `ambiguous_target`. Objects of other types can remain in view. If the target disappears, steering pauses. Following can resume on the same track for up to one second. Losing the original track ID or exceeding that time ends the run with `target_lost`.
 
 The controller terminal logs one line per follow request. For a fresh frame it shows the match count, confidence and cutoff, plus any competing label that won the same box. Confidence refers to the strongest accepted match, or the highest score for the requested type if none qualified. A stale frame is flagged separately.
 

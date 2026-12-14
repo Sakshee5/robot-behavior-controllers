@@ -27,6 +27,7 @@ def fixture():
     check = Condition("needs_work", lambda h: True)
     specs = [
         Behavior("parent", "finite", setup=when(check, Call("leaf")),
+                 preconditions=(Condition("early", lambda h: True), Condition("late", lambda h: True, after_setup=True)),
                  composition=sequence(Call("branch"), Call("branch", optional=True)), timeout_s=15,
                  cleanup=Call("leaf"), postconditions=(check,), recovery=Call("leaf")),
         Behavior("branch", "finite", triggers=(CHILD,),
@@ -53,6 +54,15 @@ class ExplorerTests(unittest.TestCase):
         self.assertTrue({"parallel", "retry", "forward_arguments"} <= set(entries["branch"]["features"]))
         self.assertTrue({"setup", "when", "optional", "recovery"} <= set(entries["parent"]["features"]))
         self.assertEqual(entries["leaf"]["listeners"], {"done": ["listener"], "ignored": []})
+
+    def test_precondition_timing_is_visible_but_counts_once(self):
+        plan = fixture()
+        entry = catalog(plan)["entries"]["parent"]
+        self.assertEqual(entry["preconditions"], [
+            {"reason": "early", "after_setup": False}, {"reason": "late", "after_setup": True},
+        ])
+        self.assertEqual(entry["preconditions"], plan.entries["parent"].describe()["preconditions"])
+        self.assertEqual(entry["features"].count("preconditions"), 1)
 
     def test_usage_defaults_follow_the_behavior_contract(self):
         self.assertCountEqual(catalog(fixture())["defaults"], ["finite", "explicit", "reject"])

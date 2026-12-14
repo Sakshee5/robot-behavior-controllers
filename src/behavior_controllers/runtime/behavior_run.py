@@ -22,6 +22,8 @@ class BehaviorRun:
         self.children = {}
         self.child_ids = deque(maxlen=128)
         self.events = deque(maxlen=64)
+        self.inbox = deque(maxlen=64)
+        self.origin = {}
         self.fields = {}
         self.outcome = self.phase = self.cancel_reason = None
         self.handler = self.key = None
@@ -31,7 +33,12 @@ class BehaviorRun:
         self.started_at_unix = time()
         self.transition(Phase.VALIDATING)
 
+    @property
+    def requested(self):
+        return self.trigger in ("explicit", "delegated")
+
     def close_handler(self):
+        self.inbox.clear()
         if not self.closed:
             self.closed = True
             self.handler.close()
@@ -76,6 +83,7 @@ class BehaviorRun:
             root_run_id=self.root_id,
             child_run_ids=list(self.child_ids),
             trigger=self.trigger,
+            **self.origin,
             phase=self.phase,
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",
             started_at_unix=self.started_at_unix,

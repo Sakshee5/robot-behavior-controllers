@@ -37,7 +37,6 @@ from behavior_controllers.schema.triggers import (
     CHILD,
     EXPLICIT,
     LAUNCH,
-    SCHEDULED,
     Trigger,
 )
 
@@ -62,6 +61,7 @@ def local_plan(robot="lamp_noodle", names=None):
     plan, _ = plan_for(
         robot, deployment.names if deployment else names, [robot_adapter(robot)],
         model=Path(__file__), loans=deployment.loans if deployment else (),
+        interrupts=deployment.interrupts if deployment else (),
     )
     return plan, detector
 
@@ -275,8 +275,9 @@ class ProfileTests(unittest.TestCase):
                     state = rt.sessions["robot"].latest("lamp.state")[1]
                     self.assertEqual(state["motion"], "nod")
                     self.assertEqual(rt.start("dance_gangnam")["reason"], "resource_busy")
-                    with self.assertRaisesRegex(ValueError, "Unavailable explicit behavior: nod"):
-                        rt.start("nod")
+                    self.assertEqual(rt.start("nod")["reason"], "resource_busy")
+                    with self.assertRaisesRegex(ValueError, "Unavailable explicit behavior: idle_shift"):
+                        rt.start("idle_shift")
             finally:
                 host.shutdown()
                 worker.join()
@@ -323,7 +324,7 @@ class ProfileTests(unittest.TestCase):
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
             names = profile(LAPTOP).names
-            self.assertCountEqual(names, CATALOG)
+            self.assertCountEqual(profile(LAPTOP, enable=["voice"]).names, CATALOG)
             a, _ = local_plan(names=names)
             b, _ = local_plan(names=reversed(names))
             self.assertEqual(a.describe(), b.describe())
@@ -336,13 +337,15 @@ class ProfileTests(unittest.TestCase):
 
     def test_laptop_start_permissions(self):
         with Runtime(*local_plan()) as rt:
-            expected = {"neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,)}
+            from behavior_controllers.schema.triggers import on_event
+            expected = {
+                "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
+                "scheduler": (LAUNCH,), "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
+                "greet_person": (EXPLICIT, on_event("face_alert", source="detect_face")),
+            }
             for name, entry in rt.plan.entries.items():
                 with self.subTest(name=name):
                     self.assertEqual(entry.spec.triggers, expected.get(name, (EXPLICIT,)))
-                    with self.assertRaisesRegex(ValueError, "Unavailable scheduled behavior"):
-                        rt.triggers.schedule(name)
-            self.assertFalse(rt.triggers.schedules)
             run = rt.start("neutral")
             self.assertIsNone(run["parent_run_id"])
             self.assertEqual(run["status"], "SUCCESS")
@@ -415,6 +418,8 @@ class RunTests(unittest.TestCase):
         plan.providers["robot"].robot.camera.clock = lambda: self.now
         self.rt = Runtime(plan, model, clock=lambda: self.now)
         self.enter_runtime()
+        self.faces = self.rt.by_name("detect_face").handler
+        self.faces.close()
         self.detector = self.rt.by_name("detect_objects").handler
         self.detector.stop.set()
         self.detector.thread.join()
@@ -427,6 +432,7 @@ class RunTests(unittest.TestCase):
         self.addCleanup(self.rt.close)
 
     def scene(self, boxes):
+        self.faces.output = replace(self.faces.output, timestamp=self.now)
         self.detector.tracks.update(self.now, 1.5, boxes)
 
     def follow(self):
@@ -465,10 +471,20 @@ class RunTests(unittest.TestCase):
                 run = self.rt.start("follow_object", args)
                 self.assertEqual(run["category"], "VALIDATION_FAILURE")
 
+    def test_stale_follow_request_cannot_reuse_active_track(self):
+        run = self.follow()
+        self.now += .51
+        rejected = self.follow()
+        self.assertEqual(rejected["reason"], "stale_detections")
+        self.assertEqual(rejected["failure_phase"], "VALIDATING")
+        self.assertEqual(self.rt.get(run["run_id"])["phase"], "RUNNING")
+
     def test_follow_requires_one_visible_match_throughout(self):
         other = replace(self.bottle, x=.8)
         self.scene([self.bottle, other])
-        self.assertEqual(self.follow()["reason"], "ambiguous_target")
+        rejected = self.follow()
+        self.assertEqual(rejected["reason"], "ambiguous_target")
+        self.assertEqual(rejected["category"], "PRECONDITION_FAILURE")
         self.now += .1
         self.scene([self.bottle, replace(other, label="book")])
         run = self.follow()
@@ -476,14 +492,54 @@ class RunTests(unittest.TestCase):
         self.now += .1
         self.scene([self.bottle, other])
         self.rt.tick()
-        self.assertEqual(self.rt.get(run["run_id"])["reason"], "ambiguous_target")
+        failed = self.rt.get(run["run_id"])
+        self.assertEqual(failed["reason"], "ambiguous_target")
+        self.assertEqual(failed["category"], "INVARIANT_FAILURE")
+        self.assertEqual(failed["failure_phase"], "RUNNING")
         self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
+
+    def test_follow_rechecks_on_entry_before_steering(self):
+        self.now += 60
+        self.scene([self.bottle])
+        self.rt.tick()
+        self.assertEqual(self.rt.by_name("idle_motion").phase, "RUNNING")
+        request = self.follow()
+        self.assertEqual(request["phase"], "ACQUIRING")
+        self.now += .1
+        self.scene([self.bottle, replace(self.bottle, x=.8)])
+        with patch.object(self.rt.sessions["robot"], "start") as start:
+            self.rt.tick()
+            start.assert_not_called()
+        failed = self.rt.get(request["run_id"])
+        self.assertEqual(failed["reason"], "ambiguous_target")
+        self.assertEqual(failed["category"], "INVARIANT_FAILURE")
+        self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
+
+    def test_follow_checks_and_steers_from_one_scene_per_tick(self):
+        run = self.follow()["run_id"]
+        follower = self.rt.active[run].handler
+        with patch.object(follower.ctx, "output", wraps=follower.ctx.output) as output:
+            self.now += .1
+            self.scene([replace(self.bottle, x=.8)])  # Different bottle, original briefly hidden.
+            self.rt.tick()
+            output.assert_called_once_with("detect_objects")
+            self.assertIsNone(follower.operation)
+            self.now += .1
+            self.scene([self.bottle])
+            self.rt.tick()
+            self.assertEqual(output.call_count, 2)
+            self.assertIsNotNone(follower.operation)
+        self.now += .1
+        self.detector.tracks.update(self.now, 2., [self.bottle])  # Aspect change retires the original ID.
+        self.rt.tick()
+        self.assertEqual(self.rt.get(run)["reason"], "target_lost")
+        self.assertEqual(self.rt.get(run)["category"], "INVARIANT_FAILURE")
 
     def test_capture_and_loan(self):
         run = self.follow()["run_id"]
         self.assertEqual(self.follow()["run_id"], run)
         self.assertEqual(self.rt.start("capture_frame")["result"]["mime_type"], "image/png")
-        self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 2)
+        self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 3)
         self.assertNotIn("camera.session", self.rt.resources.snapshot())
         bad = self.rt.start("follow_object", {"object": "book"})
         self.assertEqual(bad["reason"], "target_unavailable")
@@ -494,6 +550,7 @@ class RunTests(unittest.TestCase):
             self.now += .1
             self.scene([self.bottle])
             self.rt.tick()
+        self.assertTrue(self.rt.ready)
         self.assertEqual(self.rt.get(nod)["result"]["cycles"], 3)
         self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {run: "write"})
         self.assertIn("returned", self.rt.get(run)["events"])
@@ -519,7 +576,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.rt.get(run)["status"], "RUNNING")
         self.now += .01
         self.rt.tick()
-        self.assertEqual(self.rt.get(run)["reason"], "target_lost")
+        failed = self.rt.get(run)
+        self.assertEqual(failed["reason"], "target_lost")
+        self.assertEqual(failed["category"], "INVARIANT_FAILURE")
+        self.assertEqual(failed["failure_phase"], "SUSPENDED")
         self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {nod: "write"})
         self.rt.cancel(nod)
         self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
@@ -529,7 +589,7 @@ class RunTests(unittest.TestCase):
         for age in (.21, -.01):
             source.clock = lambda age=age: self.now - age
             self.assertEqual(self.rt.start("capture_frame")["reason"], "stale_frame")
-            self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 1)
+            self.assertEqual(len(self.rt.resources.snapshot()["camera.rgb"]), 2)
 
     def test_failed_borrower_start_restores_motion(self):
         run = self.follow()["run_id"]
@@ -548,19 +608,38 @@ class RunTests(unittest.TestCase):
         self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
         self.assertIsNone(lamp.state()["motion"])
 
+    def test_detectors_allow_empty_scenes_then_fault_on_stall(self):
+        workers = [self.rt.by_name(name) for name in ("detect_objects", "detect_face")]
+        self.scene([])
+        self.now += 2
+        self.rt.tick()
+        self.assertTrue(self.rt.ready)
+        self.now += .01
+        self.rt.tick()
+        for worker in workers:
+            failed = self.rt.get(worker.id)
+            self.assertEqual(failed["reason"], "detector_stalled")
+            self.assertEqual(failed["category"], "INVARIANT_FAILURE")
+        self.assertEqual(self.rt.health, "FAULTED")
+        self.assertFalse(self.rt.ready)
+
     def test_detector_failure(self):
         run = self.follow()["run_id"]
+        worker = self.rt.by_name("detect_objects")
         self.detector.error = RuntimeError("camera disconnected")
+        self.detector.tracks.update(self.now - 3, 1.5, [])
         self.rt.tick()
         self.assertFalse(self.rt.ready)
+        failed = self.rt.get(worker.id)
+        self.assertEqual(failed["reason"], "detector_failed")
+        self.assertEqual(failed["category"], "EXECUTION_FAILURE")
+        self.assertIn("camera disconnected", failed["detail"])
         self.assertEqual(self.rt.get(run)["reason"], "dependency_failed")
 
 
 class HttpTests(unittest.TestCase):
     def test_browser_routes(self):
-        capture = replace(CATALOG["capture_frame"], triggers=(EXPLICIT, SCHEDULED))
-        with patch.dict(CATALOG, capture_frame=capture):
-            plan, factory = local_plan()
+        plan, factory = local_plan()
         with Runtime(plan, factory) as rt, Server(rt, 0) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
             thread.start()
@@ -597,16 +676,8 @@ class HttpTests(unittest.TestCase):
                     urlopen(stale, timeout=3)
                 self.assertEqual(mismatch.exception.code, 409)
                 self.assertFalse(rt.history)
-                with self.assertRaises(HTTPError) as denied:
-                    post("schedule_behavior", {"name": "neutral"})
-                self.assertEqual(denied.exception.code, 400)
-                task = post("schedule_behavior", {"name": "capture_frame", "interval_s": 30})
-                with urlopen(base + "/api/v1/schedules", timeout=3) as response:
-                    scheduled = json.load(response)[0]
-                self.assertEqual(scheduled["schedule_id"], task["schedule_id"])
-                self.assertEqual(rt.get(scheduled["last_run_id"])["status"], "SUCCESS")
-                post("cancel_schedule", {"schedule_id": task["schedule_id"]})
-                self.assertFalse(rt.triggers.schedules)
+                capture = post("run_behavior", {"name": "capture_frame"})
+                self.assertEqual(capture["status"], "SUCCESS")
                 lamp = rt.sessions["robot"]
                 with patch.object(lamp, "latest", wraps=lamp.latest) as read:
                     with urlopen(base+"/api/v1/state?pose=0", timeout=3) as response:
@@ -616,7 +687,7 @@ class HttpTests(unittest.TestCase):
                         trace = state["history"][0]
                         self.assertEqual(trace["events"][-1], "completed")
                         self.assertEqual(len(trace["events"]), len(trace["event_ms"]))
-                        self.assertEqual(trace["trigger"], "scheduled")
+                        self.assertEqual(trace["trigger"], "explicit")
                         self.assertEqual(trace["result_mime_type"], "image/png")
                         self.assertNotIn("result", trace)
                     self.assertNotIn(("lamp.state",), [c.args for c in read.call_args_list])

@@ -10,12 +10,14 @@ The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines
 
 | Fields | Contract |
 |---|---|
-| `name`, `description`, `version` | Unique catalog name, human-readable description and positive integer version |
+| `name`, `description` | Unique catalog name and human-readable description |
 | `execution` | The default is `finite`. An `immediate` behavior must return a result on its first poll. Use `finite` for tasks expected to finish and `ongoing` for work that usually runs until stopped. |
 | `handler` or `composition` | Choose one implementation. A handler class implements custom logic. A composition runs a tree of child steps during `RUNNING`. Immediate behaviors require a handler. |
-| `triggers` | Defaults to `(EXPLICIT,)` for direct starts from Studio or another API client. Child calls, schedules and events require opt-in. Launch services use `(LAUNCH,)` alone. |
+| `triggers` | Defaults to `(EXPLICIT,)` for direct starts from Studio or another API client. Child calls and events require opt-in. Launch services use `(LAUNCH,)` alone. |
 | `dependencies` | Adapter schema checks, live producers and deployment checks |
 | `arguments`, `result_schema`, `emits` | JSON Schema objects for input, final result and each named event payload. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. |
+| `listens` | Event selectors that deliver to an active ongoing handler through `ctx.observations()` |
+| `delegates` | Allowlist of behaviors a launch service can request as independent roots through `ctx.request()` |
 | `configuration` | Handler constants, including thresholds and counts. Treat these as read-only. |
 | `provides`, `ready_timeout_s` | Live output schema ID and bounded startup wait for a launch service |
 | `resources`, `concurrency_policy`, `max_instances` | Resource arbitration, duplicate handling and per-name capacity |
@@ -27,12 +29,14 @@ The resolver checks operation and stream schema IDs and access, along with the o
 
 ## One run from request to receipt
 
-In the [dance lifecycle](adding-a-behavior.md#set-up-a-dance-before-playback), moving to neutral is a setup action. It has a child run ID and can be cancelled. Checking the resulting pose is a read-only precondition. Both happen in `PREPARING` before the SDK starts the music.
+Each precondition runs once at its declared time, in declaration order within that phase. The first failure stops the run. By default the controller checks preconditions in `VALIDATING`, after `prepare()` and before reuse, replacement, interruption or resource acquisition. A rejected request leaves existing owners alone.
+
+Set `after_setup=True` on a precondition to check it in `PREPARING`, with resources held. In the [dance lifecycle](adding-a-behavior.md#set-up-a-dance-before-playback), moving to neutral is a cancellable setup action. The dance then verifies the resulting pose, even if the lamp was already neutral and skipped the move. A failed check here goes through finalization.
 
 ```mermaid
 flowchart TD
-    V[Validate arguments and prepare identity] --> A[Admit run and acquire reservations]
-    A --> P[Run setup and check preconditions]
+    V[Validate arguments, prepare identity and check default preconditions] --> A[Admit run and acquire reservations]
+    A --> P[Run setup and check after_setup preconditions]
     P --> R[Execute handler or child tree]
     R <-->|Lend and return| S[Monitor while suspended]
     R --> F[Drain children, close handler, run cleanup]
@@ -56,9 +60,9 @@ A receipt has `run_id`, `parent_run_id`, `root_run_id`, `child_run_ids`, `robot_
 
 | Phase | What happens |
 |---|---|
-| `VALIDATING` | Validate the argument object. Call side-effect-free `prepare(arguments)` for business checks and a reuse key. |
+| `VALIDATING` | Validate arguments, call side-effect-free `prepare(arguments)` for observations and a reuse key, then evaluate default preconditions. |
 | `ACQUIRING` | Enforce instance limits, wait or reject on conflicts, acquire claims or receive a child grant. Runs that never acquire have no cleanup. |
-| `PREPARING` | Perform setup actions under reservation, then evaluate preconditions. |
+| `PREPARING` | Perform setup actions under reservation, then evaluate only preconditions marked `after_setup=True`. |
 | `RUNNING` | Check invariants, call `start()` once and `poll()` on each tick, or drive the child tree. Check invariants again before accepting a result. |
 | `SUSPENDED` | A lender still gets ticks, can monitor its inputs and can fail. Its handler must stop using the transferred outputs. |
 | `FINALIZING` | Stop outstanding children, close the handler, execute cleanup and verify postconditions on every acquired exit. |
@@ -73,7 +77,7 @@ Cancel a root with `POST /api/v1/actions/cancel_run` and its `run_id`. A stop ca
 
 A failed receipt carries `category`, `failure_phase`, `reason`, `detail` and optionally `cause`. [FailureCategory](../src/behavior_controllers/schema/lifecycle.py) separates validation, resources, dependencies, preconditions, execution, invariants, postconditions, cleanup, recovery and timeouts. A handler can raise `BehaviorFailure("target_lost")` and the lifecycle supplies the category. An exit failure supersedes the earlier outcome and keeps it in the cause chain. A result schema error fails the task. Physical state verification is controlled separately by postconditions.
 
-`GET /api/v1/state` exposes `ready`, `health` and `fault`. Ordinary task failures can leave the controller `READY`. Successful recovery preserves the failed task and records `recovered: true` with `DEGRADED` health. A launch or cleanup failure faults the controller. An unresolved postcondition, exit timeout or resource return failure requires assistance. Both `FAULTED` and `ASSISTANCE_REQUIRED` block new requests and timer delivery. Inspect the fault and the robot, resolve the underlying issue and restart the controller. Restarting by itself cannot establish a physical pose.
+`GET /api/v1/state` exposes `ready`, `health` and `fault`. Ordinary task failures can leave the controller `READY`. Successful recovery preserves the failed task and records `recovered: true` with `DEGRADED` health. A launch or cleanup failure faults the controller. An unresolved postcondition, exit timeout or resource return failure requires assistance. Both `FAULTED` and `ASSISTANCE_REQUIRED` block new requests and event delivery. Inspect the fault and the robot, resolve the underlying issue and restart the controller. Restarting by itself cannot establish a physical pose.
 
 Deadlines are cooperative. The work budget starts at creation and includes admission and setup. Parent deadlines apply to descendants through cancellation. Finalization and recovery have their own budgets so that cancellation can still restore state. At exit timeout the controller stops descendants, closes outstanding handlers and records the fault. A blocking driver or Python hook cannot be forcibly interrupted by this loop. Keep callbacks short and use asynchronous handles or bounded workers.
 
@@ -88,9 +92,18 @@ loans:
     borrower: acknowledge
 ```
 
-A plain list of behavior names still works and grants no loans. Both endpoints must be distinct enabled roots with at least one common write claim. The lender must implement `lend`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection. Move old Python loan permissions out of `ResourcePolicy` and into each profile that needs them.
+Interruption permissions also live in the deployment. Each rule defines the direction once. A requester or owner can be a name or a list. Lists expand into pairs. An option group added with `--enable NAME` extends the same profile before validation.
 
-Python callers can use `deployment = profile(path)` followed by `plan_for(deployment.robot, deployment.names, providers, loans=deployment.loans)`. The CLI and offline Explorer already do this.
+```yaml
+behaviors: [blink, pulse, set_light]
+interrupts:
+  - requester: set_light
+    owner: [blink, pulse]
+```
+
+A plain list of behavior names still works and grants no loans or interruptions. Both endpoints must be distinct enabled roots with at least one common write claim. The lender must implement `lend`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection. Move old Python loan permissions out of `ResourcePolicy` and into each profile that needs them.
+
+Python callers can use `deployment = profile(path)` followed by `plan_for(deployment.robot, deployment.names, providers, loans=deployment.loans, interrupts=deployment.interrupts)`. The CLI and offline Explorer already do this.
 
 The adapter manifest determines reads and writes. The resolver reserves the union of all possible child claims, including conditional, cleanup and recovery paths. Writes dominate reads. This can hold an unused resource for the duration of a run. It also prevents a child from competing with its own parent. The resource endpoint shows root reservations. The receipt tree shows which children are active.
 
@@ -98,7 +111,27 @@ The adapter manifest determines reads and writes. The resolver reserves the unio
 - The default conflict response is `resource_busy`. Set `ResourcePolicy(wait=True)` to wait up to the acquisition deadline.
 - Only active handler owners with no current children lend writes. An already borrowed resource cannot be lent again. The manager checks all conflicts first, then calls each lender with `lend(frozenset_of_resources, True)`. If any call fails it reverses those calls before changing ownership. The rollback hook must tolerate partial preparation. A failed rollback faults the controller.
 - A borrower can receive multiple resources from multiple peers. Return callbacks use `False`. A lender whose run has ended receives no return. Track the outstanding set if separate borrowers can use different outputs.
-- Interruption needs `interrupts` on the requester, `interruptible_by` on the owner and a strictly higher numeric priority. It cancels the owner and waits for release. Launch workers cannot be interrupted. A permitted loan takes precedence.
+- A profile interruption cancels the whole conflicting root and waits for release. Launch owners, self-pairs, private children, duplicate pairs, nonconflicting pairs and a simultaneous loan and interruption in the same direction fail resolution. Explorer derives both ends from the rule. This supersedes Python interruption lists and numeric priority.
+- Direct and user-requested delegated starts can use loans, replacement and interruptions. Events and volunteered requests can only interrupt on rules with `automatic: true`. They cannot borrow or replace. The laptop grants this exception for gestures that displace idle motion.
 - The instance limit defaults to one. `reject` refuses duplicates, `reuse` shares an equivalent active root as identified by `prepare`, `replace` cancels an older root, and `queue` waits in arrival order. Set `max_instances` above one to admit more runs when their claims allow it. Child runs never adopt an unrelated run. Child-only declarations can reject or queue duplicates and cannot set root resource policies. A behavior that also accepts root starts can use those policies for its root runs. Launch services are singletons and cannot accept duplicate starts or be interrupted.
 
-See [resource tests](../tests/test_resources.py) for loans, rollback, priority and delegation.
+See [resource tests](../tests/test_resources.py) for loans, rollback, interruption and delegation.
+
+### YAML anchors and aliases
+
+In the [laptop profile](../profiles/lamp_noodle/laptop.yaml), `&gestures` is a YAML **anchor**. It gives the borrower list a name. Each later `*gestures` is an **alias** for that exact list. Here is a shortened example with two gestures.
+
+```yaml
+behaviors: [detect_objects, follow_object, nod, spin, scheduler, idle_motion]
+loans:
+  - lender: follow_object
+    borrower: &gestures [nod, spin]
+interrupts:
+  - requester: *gestures
+    owner: idle_motion
+    automatic: true
+```
+
+The [profile loader](../src/behavior_controllers/runtime/dependency_resolver.py) reads `requester: *gestures` just like `requester: [nod, spin]`. It expands the lists into individual permissions. Both gestures can borrow motion from Follow on request. Both can also interrupt idle motion, even on an automatic start. The asterisk refers to a specific anchor and never matches names by pattern.
+
+In the full profile, `*gestures` also appears as an owner list. The `&direct` list names the actions that can interrupt those owners. The `&dances` list is reused for motion, interruptions and the optional voice speaker loan. Editing an anchored list changes every rule that references it. To change just one rule, use an explicit list there. See [which behavior gets control](lifecycle.md#which-behavior-gets-control) for examples.
