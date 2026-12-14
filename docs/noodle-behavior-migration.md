@@ -24,7 +24,7 @@ flowchart LR
 
 | Behavior family | Implementation |
 |---|---|
-| Gestures and poses | [Lamp playbacks](../src/behavior_controllers/behaviors/lamp/behavior.py) wrap `nod`, `curious`, `excited`, `shy`, `spin`, `stand` and `droop`. `neutral` can also run as a dance setup child. |
+| Gestures and poses | `nod`, `curious`, `excited`, `shy`, `spin`, `stand` and `droop` each declare their own behavior and use the [shared playback helpers](../src/behavior_controllers/behaviors/playback.py). `neutral` can also run as a dance setup child. |
 | Parameterized playbacks | `move_joints`, `aim_light_at` and `set_light` use the adapter's published parameter schemas. Aiming takes normalized image coordinates and aspect. |
 | Repeated playbacks | `acknowledge` runs three nods. `blink` and `pulse` accept 1–1,000 cycles and default to three. Both support timers. |
 | Dance | `dance_gangnam`, `dance_stayin_alive` and `dance_uptown_funk` check neutral before starting the SDK soundtrack and choreography. |
