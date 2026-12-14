@@ -3,10 +3,11 @@
 from collections import deque
 from dataclasses import dataclass
 
+from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import launch_service
+from ...schema.composition import Condition
 from ...schema.dependencies import ready, stream
-from ...schema.lifecycle import BehaviorFailure
-from ..camera_worker import CameraWorker
+from ..camera_worker import CAMERA_INVARIANTS, CameraWorker
 from .model import Encounter, FaceClassifier
 
 FACE_SCENE = "face-scene.v1"
@@ -18,13 +19,21 @@ class FaceScene:
     timestamp: float = float("-inf")
     targets: tuple = ()
 
-    def target(self, now, max_age):
-        if not 0 <= now - self.timestamp <= max_age:
-            raise BehaviorFailure("stale_face")
-        if len(self.targets) != 1:
-            raise BehaviorFailure("ambiguous_face" if self.targets else "face_unavailable")
+    def target(self):
         x, y, aspect = self.targets[0]
         return {"x": float(x), "y": float(y), "aspect": aspect}
+
+
+class FaceTarget(BehaviorHandler):
+    def prepare(self, arguments):
+        self.scene = self.ctx.output("detect_face")
+
+
+FACE_PRECONDITIONS = (
+    Condition("stale_face", lambda h: 0 <= h.ctx.clock() - h.scene.timestamp <= h.configuration["max_age_s"]),
+    Condition("face_unavailable", lambda h: bool(h.scene.targets)),
+    Condition("ambiguous_face", lambda h: len(h.scene.targets) == 1),
+)
 
 
 class DetectFace(CameraWorker):
@@ -55,6 +64,7 @@ class DetectFace(CameraWorker):
 
 SPEC = launch_service(
     "detect_face", DetectFace, ready_timeout_s=5,
+    invariants=CAMERA_INVARIANTS,
     description="Watch for a new frontal face encounter.",
     dependencies=(stream("camera.rgb", "bgr8.v1"),),
     provides=FACE_SCENE,

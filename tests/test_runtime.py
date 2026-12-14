@@ -471,10 +471,20 @@ class RunTests(unittest.TestCase):
                 run = self.rt.start("follow_object", args)
                 self.assertEqual(run["category"], "VALIDATION_FAILURE")
 
+    def test_stale_follow_request_cannot_reuse_active_track(self):
+        run = self.follow()
+        self.now += .51
+        rejected = self.follow()
+        self.assertEqual(rejected["reason"], "stale_detections")
+        self.assertEqual(rejected["failure_phase"], "VALIDATING")
+        self.assertEqual(self.rt.get(run["run_id"])["phase"], "RUNNING")
+
     def test_follow_requires_one_visible_match_throughout(self):
         other = replace(self.bottle, x=.8)
         self.scene([self.bottle, other])
-        self.assertEqual(self.follow()["reason"], "ambiguous_target")
+        rejected = self.follow()
+        self.assertEqual(rejected["reason"], "ambiguous_target")
+        self.assertEqual(rejected["category"], "PRECONDITION_FAILURE")
         self.now += .1
         self.scene([self.bottle, replace(other, label="book")])
         run = self.follow()
@@ -482,8 +492,48 @@ class RunTests(unittest.TestCase):
         self.now += .1
         self.scene([self.bottle, other])
         self.rt.tick()
-        self.assertEqual(self.rt.get(run["run_id"])["reason"], "ambiguous_target")
+        failed = self.rt.get(run["run_id"])
+        self.assertEqual(failed["reason"], "ambiguous_target")
+        self.assertEqual(failed["category"], "INVARIANT_FAILURE")
+        self.assertEqual(failed["failure_phase"], "RUNNING")
         self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
+
+    def test_follow_rechecks_on_entry_before_steering(self):
+        self.now += 60
+        self.scene([self.bottle])
+        self.rt.tick()
+        self.assertEqual(self.rt.by_name("idle_motion").phase, "RUNNING")
+        request = self.follow()
+        self.assertEqual(request["phase"], "ACQUIRING")
+        self.now += .1
+        self.scene([self.bottle, replace(self.bottle, x=.8)])
+        with patch.object(self.rt.sessions["robot"], "start") as start:
+            self.rt.tick()
+            start.assert_not_called()
+        failed = self.rt.get(request["run_id"])
+        self.assertEqual(failed["reason"], "ambiguous_target")
+        self.assertEqual(failed["category"], "INVARIANT_FAILURE")
+        self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
+
+    def test_follow_checks_and_steers_from_one_scene_per_tick(self):
+        run = self.follow()["run_id"]
+        follower = self.rt.active[run].handler
+        with patch.object(follower.ctx, "output", wraps=follower.ctx.output) as output:
+            self.now += .1
+            self.scene([replace(self.bottle, x=.8)])  # Different bottle, original briefly hidden.
+            self.rt.tick()
+            output.assert_called_once_with("detect_objects")
+            self.assertIsNone(follower.operation)
+            self.now += .1
+            self.scene([self.bottle])
+            self.rt.tick()
+            self.assertEqual(output.call_count, 2)
+            self.assertIsNotNone(follower.operation)
+        self.now += .1
+        self.detector.tracks.update(self.now, 2., [self.bottle])  # Aspect change retires the original ID.
+        self.rt.tick()
+        self.assertEqual(self.rt.get(run)["reason"], "target_lost")
+        self.assertEqual(self.rt.get(run)["category"], "INVARIANT_FAILURE")
 
     def test_capture_and_loan(self):
         run = self.follow()["run_id"]
@@ -526,7 +576,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.rt.get(run)["status"], "RUNNING")
         self.now += .01
         self.rt.tick()
-        self.assertEqual(self.rt.get(run)["reason"], "target_lost")
+        failed = self.rt.get(run)
+        self.assertEqual(failed["reason"], "target_lost")
+        self.assertEqual(failed["category"], "INVARIANT_FAILURE")
+        self.assertEqual(failed["failure_phase"], "SUSPENDED")
         self.assertEqual(self.rt.resources.snapshot()["lamp.motion"], {nod: "write"})
         self.rt.cancel(nod)
         self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
@@ -555,11 +608,32 @@ class RunTests(unittest.TestCase):
         self.assertFalse(self.rt.resources.snapshot()["lamp.motion"])
         self.assertIsNone(lamp.state()["motion"])
 
+    def test_detectors_allow_empty_scenes_then_fault_on_stall(self):
+        workers = [self.rt.by_name(name) for name in ("detect_objects", "detect_face")]
+        self.scene([])
+        self.now += 2
+        self.rt.tick()
+        self.assertTrue(self.rt.ready)
+        self.now += .01
+        self.rt.tick()
+        for worker in workers:
+            failed = self.rt.get(worker.id)
+            self.assertEqual(failed["reason"], "detector_stalled")
+            self.assertEqual(failed["category"], "INVARIANT_FAILURE")
+        self.assertEqual(self.rt.health, "FAULTED")
+        self.assertFalse(self.rt.ready)
+
     def test_detector_failure(self):
         run = self.follow()["run_id"]
+        worker = self.rt.by_name("detect_objects")
         self.detector.error = RuntimeError("camera disconnected")
+        self.detector.tracks.update(self.now - 3, 1.5, [])
         self.rt.tick()
         self.assertFalse(self.rt.ready)
+        failed = self.rt.get(worker.id)
+        self.assertEqual(failed["reason"], "detector_failed")
+        self.assertEqual(failed["category"], "EXECUTION_FAILURE")
+        self.assertIn("camera disconnected", failed["detail"])
         self.assertEqual(self.rt.get(run)["reason"], "dependency_failed")
 
 

@@ -12,6 +12,10 @@ def check(conditions, handler):
             raise BehaviorFailure(condition.reason)
 
 
+def check_preconditions(run, *, after_setup):
+    check((c for c in run.spec.preconditions if c.after_setup == after_setup), run.handler)
+
+
 def acquire(run):
     runtime = run.runtime
     run.transition(Phase.ACQUIRING)
@@ -42,7 +46,7 @@ def work(run):
     run.transition(Phase.PREPARING)
     run.category = Category.PRECONDITION
     yield from execute(run, spec.setup)
-    check(spec.preconditions, run.handler)
+    check_preconditions(run, after_setup=True)
     run.transition(Phase.RUNNING)
     run.category = Category.INVARIANT
     check(spec.invariants, run.handler)

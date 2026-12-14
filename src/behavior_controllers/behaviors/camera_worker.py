@@ -3,10 +3,13 @@
 from threading import Event, Thread
 
 from ..runtime.handler import BehaviorHandler
+from ..schema.composition import Condition
 from ..schema.lifecycle import BehaviorFailure
 
 
 class CameraWorker(BehaviorHandler):
+    thread = None
+
     def start(self):
         self.stop = Event()
         self.error = None
@@ -28,15 +31,25 @@ class CameraWorker(BehaviorHandler):
         stamp = self.output.timestamp
         return 0 <= self.ctx.clock() - stamp <= self.configuration["max_scene_age_s"]
 
+    def not_stalled(self):
+        # Entry precedes start(). The readiness deadline covers the first frame,
+        # and poll() reports worker exceptions with their original detail.
+        if self.thread is None or self.error is not None:
+            return True
+        return self.output.timestamp == float("-inf") or self.ready()
+
     def poll(self):
         if self.error:
             raise BehaviorFailure("detector_failed", str(self.error))
-        if self.output.timestamp != float("-inf") and not self.ready():
-            raise BehaviorFailure("detector_stalled")
 
     def close(self):
+        if self.thread is None:
+            return
         self.stop.set()
         if self.thread.ident is not None:
             self.thread.join(timeout=2)
             if self.thread.is_alive():
                 raise BehaviorFailure("worker_shutdown_timeout")
+
+
+CAMERA_INVARIANTS = (Condition("detector_stalled", CameraWorker.not_stalled),)

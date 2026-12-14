@@ -134,8 +134,11 @@ class LaptopTests(unittest.TestCase):
 
     def test_expired_face_and_stale_session_requests(self):
         self.face.output = FaceScene(self.now - 1.1, ((.5, .5, 1.5),))
-        self.assertEqual(self.rt.start("greet_person")["reason"], "stale_face")
-        self.assertEqual(self.rt.start("locate_face")["reason"], "stale_face")
+        for name in ("greet_person", "locate_face"):
+            rejected = self.rt.start(name)
+            self.assertEqual(rejected["reason"], "stale_face")
+            self.assertEqual(rejected["failure_phase"], "VALIDATING")
+            self.assertEqual(rejected["category"], "PRECONDITION_FAILURE")
         ticket = self.voice.handler.ctx.request("nod", {}, "old")
         self.voice.cancel("shutdown")
         self.rt.tick()
@@ -224,6 +227,7 @@ class LaptopTests(unittest.TestCase):
         scheduler.ctx.emit("idle_motion_due", stale)
         self.rt.tick()
         self.assertEqual(list(self.rt.history.values())[-1]["reason"], "stale_idle_period")
+        self.assertEqual(list(self.rt.history.values())[-1]["failure_phase"], "VALIDATING")
         self.now += 60
         self.face.output = FaceScene(self.now)
         self.objects.process(detector(), self.now, self.robot.camera.latest_frame()[1])
@@ -236,6 +240,18 @@ class LaptopTests(unittest.TestCase):
         self.rt.tick()
         self.assertEqual(self.rt.get(idle.id)["reason"], "interrupted")
         self.assertEqual(self.rt.by_name("nod").phase, "RUNNING")
+
+    def test_greeting_rechecks_face_after_waiting_for_motion(self):
+        self.now += 60
+        self.face.output = FaceScene(self.now, ((.5, .5, 1.5),))
+        self.objects.process(detector(), self.now, self.robot.camera.latest_frame()[1])
+        self.rt.tick()
+        self.assertEqual(self.rt.by_name("idle_motion").phase, "RUNNING")
+        greeting = self.rt.start("greet_person")
+        self.assertEqual(greeting["phase"], "ACQUIRING")
+        self.face.output = FaceScene(self.now)
+        self.rt.tick()
+        self.assertEqual(self.rt.get(greeting["run_id"])["reason"], "face_unavailable")
 
     def test_sdk_schema_reuse_and_light_interrupt(self):
         spec = self.rt.plan.entries["move_joints"].spec

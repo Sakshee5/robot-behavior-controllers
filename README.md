@@ -69,6 +69,8 @@ To inspect a specific deployment, pass `lamp_noodle/laptop` and optionally `--en
 
 - Follow the arrows in **Flow preview** to see the main steps. The animation illustrates their order. It runs independently of the robot and you can pause it.
 - In **Dance gangnam**, select **Neutral** under **Get ready** to follow the child behavior. Use the breadcrumb to return. Open **Technical details** to inspect individual lifecycle phases, checks and implementation details.
+- **Validating** shows preconditions checked before reserving resources, such as a unique target for **Follow object**. **Preparing** shows checks marked `after_setup=True`, such as the neutral pose required for a dance.
+- **Running** shows invariants and their failure reasons. **Follow object** keeps checking the original target while motion is on loan. Open **Suspended** to see those checks. Both camera detectors check for stalled scenes after the first frame.
 - Links below the flow show related behaviors. **Follow object** needs **Detect objects** to be ready and can lend motion control to **Acknowledge**. These behaviors run separately.
 - **Contract usage** opens on **In use** and counts each feature once per resolved behavior, including private children and defaults. **Overrides** hides default features. **Available** shows the full checklist and **Unused** shows only zero counts. The loans row counts participating behaviors, so one lender and one borrower count as two. A child trigger grants permission, while **Called by** shows actual declarations. A handler's Python checks and `close()` hook do not count as declared postconditions or cleanup steps. Review notes flag events without subscribers. The resolver rejects invalid interruption rules.
 
@@ -106,7 +108,7 @@ $body = '{"name":"follow_object","arguments":{"object":"bottle"}}'
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_behavior -ContentType application/json -Body $body
 ```
 
-**Follow object** takes only `object`. Choose a supported type from the dropdown and keep exactly one matching object in view. Multiple matches prevent a start or end an active run with `ambiguous_target`. Objects of other types can remain in view.
+**Follow object** takes only `object`. Choose a supported type from the dropdown and keep exactly one matching object in view. Multiple matches prevent a start or end an active run with `ambiguous_target`. Objects of other types can remain in view. If the target disappears, steering pauses. Following can resume on the same track for up to one second. Losing the original track ID or exceeding that time ends the run with `target_lost`.
 
 The controller terminal logs one line per follow request. For a fresh frame it shows the match count, confidence and cutoff, plus any competing label that won the same box. Confidence refers to the strongest accepted match, or the highest score for the requested type if none qualified. A stale frame is flagged separately.
 

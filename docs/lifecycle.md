@@ -40,18 +40,28 @@ Start and finish are separate choices. **Follow object** and **Detect objects** 
 
 ## Lifecycle
 
-Remember **do, then check**. Before the main work, prepare the lamp and check it. During the work, keep checking what must stay true. Afterwards, tidy up and check the result.
+Most preconditions run before the controller reserves resources. **Follow object** checks for one fresh match before it can interrupt idle motion. A dance needs to move first, so it marks its pose check with `after_setup=True`. Explorer shows the first kind under **Validating** and the second under **Preparing**.
 
 | When | Field | Question | Example |
 |---|---|---|---|
-| Before | `setup` | What should I change? | Move to neutral if needed. |
-| Before | `preconditions` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
-| During | `invariants` | What must stay true on every controller tick? | A tracking behavior could require fresh camera data throughout the run. |
+| Before acquisition | `preconditions` | Can I request resources? | Check that exactly one matching object is visible in a fresh frame. |
+| With resources held | `setup` | What should I change? | Move to neutral if needed. |
+| After setup | `preconditions` with `after_setup=True` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
+| During | `invariants` | What must stay true on every controller tick? | Follow object must retain the original track and see at most one matching object. |
 | After | `cleanup` | What should I do on the way out? | A dance could return to neutral, even after cancellation. |
 | After | `postconditions` | Did I leave the lamp as promised? | Check that it actually reached neutral. |
 | If that check fails | `recovery` | What corrective action can I try once? | If another move is appropriate, request neutral again and recheck the pose. |
 
-Only the first two rows are declared by today's dances. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
+In the laptop profile, **Contract usage** counts seven behaviors with preconditions. Follow object, Greet person, Locate face and Idle motion check before acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
+
+### What must stay true while a behavior runs?
+
+**Contract usage** lists three behaviors under `invariants`. Select one to inspect the checks in **Running**.
+
+- **Follow object** needs exactly one visible match to start. Once running, it can tolerate a brief gap. It pauses steering if the target disappears or its observation is over 0.5 seconds old. Losing the original track or going more than one second without seeing it ends the run with `target_lost`. Multiple matches end the run with `ambiguous_target`. These checks continue in **Suspended** while another behavior borrows motion.
+- **Detect objects** and **Detect face** wait for their first frame under their startup deadlines. After that, each needs a scene at most two seconds old. An empty scene is valid. A stalled feed fails the launch service with `detector_stalled` and faults the controller.
+
+An invariant failure appears as `INVARIANT_FAILURE` in the receipt. For example, two bottles at the time of a follow request fail a precondition. A second bottle appearing during tracking fails an invariant.
 
 ### What happens when I press Stop?
 

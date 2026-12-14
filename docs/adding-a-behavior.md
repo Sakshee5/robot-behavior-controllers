@@ -91,6 +91,27 @@ Use `prepare(arguments)` for side-effect-free validation and identity. Use `self
 
 For live data, use `launch_service` from `schema.behavior` with a handler, `ready_timeout_s` and a `provides` schema ID. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. The consumer declares `ready("detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
 
+### Choose when to check preconditions
+
+Use one `preconditions` tuple. By default a predicate sees the handler just after `prepare(arguments)`. Save a snapshot there if several checks and the reuse key must refer to the same observation. A false predicate fails the request before it can displace another run. Use `after_setup=True` for checks that need the reservation or the result of a setup step.
+
+```python
+preconditions=(
+    Condition("target_unavailable", lambda h: bool(h.matches)),
+    Condition("not_neutral", is_neutral, after_setup=True),
+)
+```
+
+This example checks for a target before acquiring motion and verifies the pose after setup. The runtime evaluates each predicate once at its specified time. If a target can change during a wait, recheck it before acting, as [Greet person](../src/behavior_controllers/behaviors/greet_person/behavior.py) does.
+
+**Migrating an existing behavior** — Add `after_setup=True` to any precondition that relied on the old timing. The flag applies only to preconditions. Conditions on branches, invariants and postconditions retain their original timing.
+
+### Declare checks that must keep passing
+
+Use `invariants` for conditions that must hold on entry to `RUNNING`, on each active tick including `SUSPENDED`, and before accepting a result. The first check runs **before** `start()`. Initialize any state it needs in `prepare()` or account for startup in the predicate. The [camera workers](../src/behavior_controllers/behaviors/camera_worker.py) allow time for the first frame, then check the age of each scene.
+
+When a worker publishes data asynchronously, make the checks and the action use the same observation. [Follow object](../src/behavior_controllers/behaviors/follow_object/behavior.py) caches one scene for its two tracking invariants and steering, then discards it at each poll, including while motion is lent.
+
 ## Set up a dance before playback
 
 [Gangnam](../src/behavior_controllers/behaviors/dance/gangnam.py), [Stayin' Alive](../src/behavior_controllers/behaviors/dance/stayin_alive.py) and [Uptown Funk](../src/behavior_controllers/behaviors/dance/uptown_funk.py) use one [dance declaration](../src/behavior_controllers/behaviors/dance/behavior.py). Each song supplies its name and description.
@@ -98,7 +119,7 @@ For live data, use `launch_service` from `schema.behavior` with a handler, `read
 | Phase | Declaration | What happens |
 |---|---|---|
 | `PREPARING` | `setup` | Read `lamp.state`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
-| `PREPARING` | `preconditions` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
+| `PREPARING` | `Condition("not_neutral", is_neutral, after_setup=True)` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
 | `RUNNING` | `handler` | The SDK capability handler starts the operation with the song's name and polls its handle. |
 
 The dance reserves motion, lighting and audio before setup. Stopping the dance during setup cancels the neutral child. Stopping during playback cancels the song. Neither action starts another move.

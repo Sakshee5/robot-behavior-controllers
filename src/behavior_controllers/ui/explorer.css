@@ -89,6 +89,8 @@ main svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width
 .card strong { display:block; font-size:clamp(16px,2cqw,19px); letter-spacing:-.025em }
 .card p,.connection p { margin:4px 0 0; line-height:1.45 }
 .card p { text-wrap:balance }
+.card .invariants { margin-top:12px; padding-top:10px; border-top:1px solid var(--stroke); font-size:13px }
+.invariants small { color:var(--gold); font-weight:600 }
 .arrow { position:relative; align-self:center; flex:0 0 min(7cqw,86px); height:2px; background:#586375; color:var(--gold) }
 .arrow::after { content:""; position:absolute; right:2px; top:-4px; width:8px; height:8px; border-top:2px solid #909eb1; border-right:2px solid #909eb1; transform:rotate(45deg) }
 .arrow i { position:absolute; opacity:0; top:50%; left:0; width:8px; height:8px; border-radius:50%; transform:translate(-50%,-50%); background:currentColor; box-shadow:0 0 10px 2px #ffcd7b99; animation:travel var(--period) var(--delay) infinite linear }

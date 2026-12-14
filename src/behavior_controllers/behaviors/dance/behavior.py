@@ -16,6 +16,6 @@ def dance(name, description):
         presentation={"group": "Dances", "icon": "music"},
         dependencies=(stream("lamp.state", "lamp-state.v1"),),
         setup=when(Condition("needs_neutral", lambda h: not is_neutral(h)), Call("neutral")),
-        preconditions=(Condition("not_neutral", is_neutral),),
+        preconditions=(Condition("not_neutral", is_neutral, after_setup=True),),
         timeout_s=60,
     )

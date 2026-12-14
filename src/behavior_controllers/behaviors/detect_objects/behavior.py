@@ -2,7 +2,7 @@
 
 from ...schema.behavior import launch_service
 from ...schema.dependencies import DependencyCheck, stream
-from ..camera_worker import CameraWorker
+from ..camera_worker import CAMERA_INVARIANTS, CameraWorker
 from .tracks import ObjectTracks
 
 
@@ -28,6 +28,7 @@ class Detect(CameraWorker):
 SPEC = launch_service(
     "detect_objects",
     Detect,
+    invariants=CAMERA_INVARIANTS,
     dependencies=(
         stream("camera.rgb", "bgr8.v1"),
         DependencyCheck("model", "object_detector"),

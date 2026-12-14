@@ -1,17 +1,17 @@
-from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import Behavior
-from ..detect_face.behavior import FACES
+from ..detect_face.behavior import FACE_PRECONDITIONS, FACES, FaceTarget
 
 
-class LocateFace(BehaviorHandler):
+class LocateFace(FaceTarget):
     def poll(self):
-        return self.ctx.output("detect_face").target(self.ctx.clock(), self.configuration["max_age_s"])
+        return self.scene.target()
 
 
 SPEC = Behavior(
     "locate_face", "immediate", LocateFace,
     description="Return the normalized center of a single fresh frontal face.",
     dependencies=(FACES,),
+    preconditions=FACE_PRECONDITIONS,
     configuration={"max_age_s": 0.35},
     result_schema={"type": "object", "required": ["x", "y", "aspect"]},
 )

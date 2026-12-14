@@ -13,7 +13,9 @@ const privateChild = s => s.triggers.every(t => t.kind === "child");
 const onDemand = s => s.triggers.some(t => t.kind === "explicit");
 const duplicatePolicy = (s, child) =>
   child && ["reuse", "replace"].includes(s.concurrency_policy) ? "reject" : s.concurrency_policy;
-const startPhase = s => s.setup || s.preconditions.length ? "preparing" : "running";
+const beforeClaims = s => s.preconditions.filter(c => !c.after_setup);
+const afterSetup = s => s.preconditions.filter(c => c.after_setup);
+const startPhase = s => beforeClaims(s).length ? "validating" : s.setup || afterSetup(s).length ? "preparing" : "running";
 const stepPhase = {setup:"preparing", execution:"running", cleanup:"finalizing", recovery:"recovering"};
 const href = path => "#flow/" + path.map(encodeURIComponent).join("/");
 const route = (s, phase = startPhase(s)) => href([s.name, phase]);
@@ -139,6 +141,24 @@ function tree(step, path, compact = false) {
 
 const reasons = checks => checks.map(c => c.reason).join(", ");
 
+function checkText(s, checks) {
+  const freshness = (name, limit) => limit == null ? "Fresh " + name : name + " at most " + seconds(limit) + " old";
+  const labels = {
+    stale_detections: freshness("Detections", s.configuration.fresh_s),
+    target_unavailable: "Selected object in view",
+    ambiguous_target: "At most one match",
+    target_lost: s.configuration.lost_s == null ? "Original track retained" :
+      "Original track seen within " + seconds(s.configuration.lost_s),
+    detector_stalled: "After the first frame, " + freshness("scene", s.configuration.max_scene_age_s),
+    stale_face: freshness("Face data", s.configuration.max_age_s),
+    face_unavailable: "Face in view",
+    ambiguous_face: "Only one face",
+    stale_idle_period: "Motion has stayed free since the idle request",
+    not_neutral: "Confirm the lamp is neutral",
+  };
+  return checks.map(c => Object.hasOwn(labels, c.reason) ? labels[c.reason] : "Stop if " + readable(c.reason)).join(". ");
+}
+
 function phases(s, child) {
   const args = keys(s.arguments.properties || {});
   const claims = Object.values(s.claims);
@@ -147,10 +167,12 @@ function phases(s, child) {
     return n ? n + " " + mode + (n > 1 ? "s" : "") : "";
   }).filter(Boolean);
   const capacity = duplicatePolicy(s, child);
+  const preparation = [s.setup && "Setup", afterSetup(s).length && "Check preconditions"].filter(Boolean);
   const stages = [
-    ["validating", args.length ? "Input · " + args.join(", ") : "Validate input"],
+    ["validating", joined([args.length ? "Input · " + args.join(", ") : "Validate input",
+      beforeClaims(s).length && "Check preconditions"].filter(Boolean))],
     ["acquiring", joined([child ? "Parent grant" : "Reserve", modes.join(", ") || "No claims", "Duplicates · " + capacity])],
-    ["preparing", s.setup ? "Setup" : s.preconditions.length ? "Check preconditions" : "No setup or preconditions", s.setup],
+    ["preparing", joined(preparation) || "No setup or checks at this stage", s.setup],
     ["running", "Execution type · " + s.execution, s.steps],
   ];
   if (!child && s.resources.lends_to.length)
@@ -181,7 +203,7 @@ function actionText(s) {
   if (s.name === "capture_frame" && config.max_frame_age_s)
     return ["camera", "Take a snapshot", "Check that the frame is fresh", "Return a PNG image"];
   if (s.name === "follow_object" && config.lost_s)
-    return ["target", "Aim the light", "Track the selected object", "On request or after losing the target for " + seconds(config.lost_s)];
+    return ["target", "Aim the light", "Track the selected object", "On request or if a tracking check fails"];
   if (s.name === "detect_face")
     return ["detect", "Watch for a face", "Emit one alert per encounter", "At shutdown or on error"];
   if (s.name === "voice_session")
@@ -253,10 +275,16 @@ function preview(s, path, child) {
     steps.push(card);
   }
   add("validating", "play", "Start", startText(s, path.at(-4)));
-  if (s.setup || s.preconditions.length)
-    add("preparing", "branch", "Get ready", s.setup ? "" : "Check starting conditions", s.setup);
+  const early = beforeClaims(s), late = afterSetup(s);
+  if (early.length) add("validating", "check", "Before reserving resources", checkText(s, early));
+  if (s.setup || late.length) {
+    add("preparing", "branch", "Get ready", "", s.setup);
+    if (late.length) steps.at(-1).append(note(checkText(s, late)));
+  }
   const [image, action, caption, result] = actionText(s);
   add("running", image, action, caption, s.steps);
+  if (s.invariants.length)
+    steps.at(-1).append(el("div", "invariants", smallLabel("While running"), note(checkText(s, s.invariants))));
   if (s.cleanup || s.postconditions.length)
     add("finalizing", "check", "Wrap up", s.postconditions.length ? "Check the final state" : "", s.cleanup);
   add("terminated", "finish", s.execution === "ongoing" ? "Stop" : "Finish", result);
@@ -295,9 +323,15 @@ function inspectPhase(s, path, child, stages) {
   const panel = $("inspector");
   panel.replaceChildren(el("h2", "", capitalize(phase)), note(summary));
   const add = (...items) => panel.append(...items);
+  function conditions(checks, label) {
+    if (!checks.length) return;
+    add(heading(label));
+    for (const c of checks) add(row(checkText(s, [c]), code(c.reason)));
+  }
   if (step) add(tree(step, path));
   if (phase === "validating") {
     add(note("Apply defaults and validate inputs before reserving resources. Failure goes directly to Terminated."));
+    conditions(beforeClaims(s), "Preconditions before acquisition");
     if (s.concurrency_policy === "reuse" && !child)
       add(note("A matching key can return an active root without starting a new run."));
     add(heading("Declared triggers"));
@@ -328,15 +362,18 @@ function inspectPhase(s, path, child, stages) {
     add(note("Admission failure skips setup and finalization and goes directly to Terminated."));
   }
   if (phase === "preparing") {
-    add(note("With resources held, finish setup before checking preconditions. A failure here goes to Finalizing."));
-    if (s.preconditions.length) add(heading("Preconditions"), note("Each predicate must pass. A false result records the reason below."));
-    for (const c of s.preconditions) add(row("Failure", code(c.reason)));
+    add(note("Resources are held. A failure here goes to Finalizing."));
+    conditions(afterSetup(s), "Preconditions after setup");
+  }
+  if ((phase === "running" || phase === "suspended") && s.invariants.length) {
+    conditions(s.invariants, "Invariants");
+    add(note(phase === "suspended" ? "Checks continue on every tick while resources are lent." :
+      "Checked before start, on each tick and before accepting a result."));
   }
   if (phase === "running") {
     const execution = {immediate: "The first poll must return a result.", finite: "Work is expected to finish.",
       ongoing: "Work usually continues until stopped."};
     add(note(execution[s.execution]));
-    if (s.invariants.length) add(row("Invariants", reasons(s.invariants)), note("Checked on entry, on active ticks and before accepting the result."));
     for (const t of s.listens) add(row("Listens while active", (t.source || "Any source") + " → " + t.event));
     for (const n of s.delegates) if (Object.hasOwn(entries, n)) add(row("Can request", peer(n)));
     if (s.provides) add(row("Provides", code(s.provides)));
@@ -399,8 +436,8 @@ const groups = {
   },
   "Lifecycle": {
     setup: "Steps that prepare the robot before the main work starts. A dance can move the lamp to neutral first.",
-    preconditions: "Checks that must pass after setup for the main work to start. A dance checks that the lamp reached neutral.",
-    invariants: "Conditions that must stay true while the behavior runs. If a check fails, the controller stops the main work.",
+    preconditions: "Checks run before reserving resources by default. With after_setup=True, a check runs after setup, as when a dance confirms the lamp reached neutral.",
+    invariants: "Checks that must keep passing, even while resources are lent. Follow object stops if multiple matches appear or the original track is lost.",
     cleanup: "Steps the controller runs before releasing resources, even if the main work failed or was cancelled.",
     postconditions: "Checks that run after cleanup to verify the final state. For example, did the lamp return to neutral?",
     recovery: "If a postcondition fails, the controller tries these corrective steps once and checks again. The run still counts as failed.",
@@ -532,7 +569,7 @@ function usage(filter = "used") {
       if (filter === "overrides" && label !== "Dependencies" && defaults.includes(key)) continue;
       section.append(el("div", "feature" + (matches.length ? "" : " unused"), featureLabel(label, key),
         el("strong", "", String(matches.length)), el("div", "links",
-          ...matches.length ? matches.map(s => peer(s.name)) : ["Unused in this profile"])));
+          ...matches.length ? matches.map(s => peer(s.name, key === "invariants" ? "running" : undefined)) : ["Unused in this profile"])));
     }
     if (section.children.length > 1) area.append(section);
   }

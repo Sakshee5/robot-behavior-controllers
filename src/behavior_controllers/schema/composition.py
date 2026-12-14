@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 class Condition:
     reason: str
     test: Callable
+    after_setup: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)

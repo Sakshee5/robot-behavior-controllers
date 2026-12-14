@@ -13,13 +13,15 @@ from ..schema.triggers import CHILD, LAUNCH
 from .handler import BehaviorHandler
 
 
-def describe(value):
+def describe(value, *, field_name=None):
     if isinstance(value, Condition):
+        if field_name == "preconditions":
+            return {"reason": value.reason, "after_setup": value.after_setup}
         return {"reason": value.reason}
     if is_dataclass(value):
-        return {f.name: describe(getattr(value, f.name)) for f in fields(value) if f.name != "handler"}
+        return {f.name: describe(getattr(value, f.name), field_name=f.name) for f in fields(value) if f.name != "handler"}
     if isinstance(value, tuple):
-        return [describe(x) for x in value]
+        return [describe(x, field_name=field_name) for x in value]
     return value
 
 
@@ -44,9 +46,11 @@ def duration(value):
     return value
 
 
-def check_condition(condition):
+def check_condition(condition, *, precondition=False):
     if not isinstance(condition, Condition) or not condition.reason or not callable(condition.test):
         raise ValueError("Expected a named predicate")
+    if type(condition.after_setup) is not bool or (condition.after_setup and not precondition):
+        raise ValueError("after_setup must be a boolean and is only valid for preconditions")
 
 
 def child_names(step, catalog):
@@ -146,7 +150,9 @@ def validate_spec(spec, catalog):
                 raise ValueError(f"Invalid event trigger {trigger.event}")
         elif trigger.source or trigger.event:
             raise ValueError("Unexpected event parameters")
-    for condition in (*spec.preconditions, *spec.invariants, *spec.postconditions):
+    for condition in spec.preconditions:
+        check_condition(condition, precondition=True)
+    for condition in (*spec.invariants, *spec.postconditions):
         check_condition(condition)
     json.dumps(describe(spec), allow_nan=False)
     return {

@@ -109,6 +109,59 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(rt.get(winner["child_run_ids"][0])["status"], "CANCELLED")
         self.assertFalse(rt.active)
 
+    def test_preconditions_run_once_at_their_declared_time(self):
+        seen = []
+
+        def observe(h):
+            seen.append((h.ctx.run.phase, h.ctx.run.acquired, h.ctx.runtime.neutral))
+            return True
+
+        rt = self.runtime(
+            Behavior("reset", handler=Restore, triggers=(CHILD,)),
+            Behavior("task", handler=Done, setup=Call("reset"), preconditions=(
+                Condition("late", observe, after_setup=True),
+                Condition("early", observe),
+            )),
+        )
+        rt.neutral = False
+        self.assertEqual(rt.start("task")["status"], "SUCCESS")
+        self.assertEqual(seen, [("VALIDATING", False, False), ("PREPARING", True, True)])
+
+    def test_preconditions_reject_before_reuse_or_replacement(self):
+        class Prepared(BehaviorHandler):
+            def prepare(self, arguments):
+                self.allowed = self.ctx.runtime.allowed
+                return "same"
+
+        policies = ("reuse", "replace")
+        rt = self.runtime(*(Behavior(
+            policy, "ongoing", Prepared, concurrency_policy=policy,
+            preconditions=(Condition("denied", lambda h: h.allowed),),
+        ) for policy in policies))
+        for policy in policies:
+            with self.subTest(policy=policy):
+                rt.allowed = True
+                active = rt.start(policy)
+                rt.allowed = False
+                rejected = rt.start(policy)
+                self.assertEqual(rejected["reason"], "denied")
+                self.assertEqual(rejected["category"], "PRECONDITION_FAILURE")
+                self.assertEqual(rejected["failure_phase"], "VALIDATING")
+                self.assertEqual(rejected["events"], ["validating", "terminated", "denied"])
+                rt.tick()
+                self.assertEqual(rt.get(active["run_id"])["phase"], "RUNNING")
+
+    def test_after_setup_is_only_for_preconditions(self):
+        late = Condition("late", lambda h: True, after_setup=True)
+        for options in (
+            {"preconditions": (replace(late, after_setup=1),)},
+            {"invariants": (late,)},
+            {"postconditions": (late,)},
+            {"setup": when(late, Call("unused"))},
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "after_setup"):
+                self.runtime(Behavior("invalid", handler=Done, **options))
+
     def test_conditions_and_recovery(self):
         condition = Condition("not_neutral", lambda h: h.ctx.runtime.neutral)
         rt = self.runtime(
@@ -336,7 +389,7 @@ class ContractTests(unittest.TestCase):
                 "task",
                 "finite",
                 setup=Call("reset"),
-                preconditions=(Condition("not_neutral", lambda h: h.ctx.runtime.neutral),),
+                preconditions=(Condition("not_neutral", lambda h: h.ctx.runtime.neutral, after_setup=True),),
                 composition=Call("ongoing"),
                 timeout_s=2,
             ),

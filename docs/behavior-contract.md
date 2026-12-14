@@ -29,12 +29,14 @@ The resolver checks operation and stream schema IDs and access, along with the o
 
 ## One run from request to receipt
 
-In the [dance lifecycle](adding-a-behavior.md#set-up-a-dance-before-playback), moving to neutral is a setup action. It has a child run ID and can be cancelled. Checking the resulting pose is a read-only precondition. Both happen in `PREPARING` before the SDK starts the music.
+Each precondition runs once at its declared time, in declaration order within that phase. The first failure stops the run. By default the controller checks preconditions in `VALIDATING`, after `prepare()` and before reuse, replacement, interruption or resource acquisition. A rejected request leaves existing owners alone.
+
+Set `after_setup=True` on a precondition to check it in `PREPARING`, with resources held. In the [dance lifecycle](adding-a-behavior.md#set-up-a-dance-before-playback), moving to neutral is a cancellable setup action. The dance then verifies the resulting pose, even if the lamp was already neutral and skipped the move. A failed check here goes through finalization.
 
 ```mermaid
 flowchart TD
-    V[Validate arguments and prepare identity] --> A[Admit run and acquire reservations]
-    A --> P[Run setup and check preconditions]
+    V[Validate arguments, prepare identity and check default preconditions] --> A[Admit run and acquire reservations]
+    A --> P[Run setup and check after_setup preconditions]
     P --> R[Execute handler or child tree]
     R <-->|Lend and return| S[Monitor while suspended]
     R --> F[Drain children, close handler, run cleanup]
@@ -58,9 +60,9 @@ A receipt has `run_id`, `parent_run_id`, `root_run_id`, `child_run_ids`, `robot_
 
 | Phase | What happens |
 |---|---|
-| `VALIDATING` | Validate the argument object. Call side-effect-free `prepare(arguments)` for business checks and a reuse key. |
+| `VALIDATING` | Validate arguments, call side-effect-free `prepare(arguments)` for observations and a reuse key, then evaluate default preconditions. |
 | `ACQUIRING` | Enforce instance limits, wait or reject on conflicts, acquire claims or receive a child grant. Runs that never acquire have no cleanup. |
-| `PREPARING` | Perform setup actions under reservation, then evaluate preconditions. |
+| `PREPARING` | Perform setup actions under reservation, then evaluate only preconditions marked `after_setup=True`. |
 | `RUNNING` | Check invariants, call `start()` once and `poll()` on each tick, or drive the child tree. Check invariants again before accepting a result. |
 | `SUSPENDED` | A lender still gets ticks, can monitor its inputs and can fail. Its handler must stop using the transferred outputs. |
 | `FINALIZING` | Stop outstanding children, close the handler, execute cleanup and verify postconditions on every acquired exit. |
