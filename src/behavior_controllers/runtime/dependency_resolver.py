@@ -25,7 +25,7 @@ class Profile:
     interrupts: tuple[Interrupt, ...] = ()
 
 
-def profile(path, *, enable=()):
+def profile(path, *, enable=(), all_options=False):
     path = Path(path)
     if len(path.parts) == 2 and path.suffix in ("", ".yaml") and not path.is_file():
         path = Path("profiles") / path.with_suffix(".yaml")
@@ -40,6 +40,8 @@ def profile(path, *, enable=()):
     options = data.pop("options", {})
     if not isinstance(options, dict) or set(enable) - options.keys():
         raise ValueError("Unknown profile option")
+    if all_options:
+        enable = options.keys()
     names, loans, interrupts = [], [], []
     for group in [data, *(options[key] for key in enable)]:
         if not isinstance(group, dict) or set(group) - {"behaviors", "loans", "interrupts"}:

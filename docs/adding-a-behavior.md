@@ -64,7 +64,7 @@ SPEC = Behavior(
 )
 ```
 
-1. Export `SPEC` with `from .behavior import SPEC` in `read_neutral/__init__.py`. Import the package in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and add `read_neutral.SPEC` to the tuple used to build `CATALOG`. Keep helpers beside `behavior.py`, as in [detect_objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py).
+1. Export `SPEC` with `from .behavior import SPEC` in `read_neutral/__init__.py`. Import the package in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and add `read_neutral.SPEC` to the tuple used to build `CATALOG`. Keep helpers beside `behavior.py`, as in [detect_objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py). The [offline Explorer watcher](../README.md#explore-a-behavior) picks up registered behaviors even before you enable them in a deployment.
 2. Add `- read_neutral` under `behaviors` in [the controller profile](../profiles/lamp_noodle/laptop.yaml). Include launch dependencies and any public child behaviors. The lamp adapter already publishes `lamp.state` in this deployment.
 3. With the robot service running, use the following commands from the controller checkout. Stop the previous controller before running the readiness or serve commands.
 

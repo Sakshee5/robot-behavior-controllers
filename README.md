@@ -51,19 +51,21 @@ Voice is an optional fourth launch service. Install the extra with `uv sync --in
 uv run --inexact --extra voice behaviors serve lamp_noodle/laptop --enable voice
 ```
 
-Enabling voice sends microphone audio to OpenAI after the live connection opens, including while a dance owns the speaker. It also sends encounter notices, tool definitions and action results. Camera frames stay local. Stop the controller to end the conversation. The transport uses the original Noodle live session protocol and requires access to its configured models. Add `--enable voice` to the offline Explorer command to inspect the configuration without connecting.
+Enabling voice sends microphone audio to OpenAI after the live connection opens, including while a dance owns the speaker. It also sends encounter notices, tool definitions and action results. Camera frames stay local. Stop the controller to end the conversation. The transport uses the original Noodle live session protocol and requires access to its configured models. The offline Explorer includes voice by default without connecting.
 
 ## Explore a behavior
 
 Open **Explorer** in Behavior Studio or visit [the lifecycle explorer](http://127.0.0.1:8765/explorer) while the controller runs. The page shows a read-only snapshot of the resolved profile. Reload after restarting the controller. Use **Behavior trace** in Studio to see what actually happened in a run.
 
-To inspect the laptop profile offline, use the controller environment with the lamp SDK installed and the model file in place. This command resolves the local manifests without opening device sessions or starting either service.
+For the **full offline catalog**, run this from the controller checkout with the lamp SDK installed and the model file in place. It combines every registered behavior with the laptop profile's rules and all its optional groups. It reads local manifests without starting services, opening devices or using an API key.
 
 ```powershell
-uv run --inexact python scripts/render_behavior_diagram.py
+uv run python scripts/render_behavior_diagram.py --watch
 ```
 
-Open `build/behavior-explorer.html`. The export includes available Python predicate source. Review it before sharing. The Studio version omits Python source. For another adapter, run the script with `<robot>/<config> --discover` against its running service. Both paths support `--model PATH` and `--output PATH`.
+Open `build/behavior-explorer.html`. While the command runs, changes to behavior declarations, schemas, profiles or Explorer UI files rebuild that same file. Refresh the browser to see changes. If an edit fails validation, the previous export stays available until you fix it. Press Ctrl+C to stop watching or omit `--watch` for a single export.
+
+To inspect a specific deployment, pass `lamp_noodle/laptop` and optionally `--enable voice`. For another adapter, use `<robot>/<config> --discover` against its running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model. Offline exports include available Python predicate source. Review them before sharing. Studio omits Python source.
 
 - Follow the arrows in **Flow preview** to see the main steps. The animation illustrates their order. It runs independently of the robot and you can pause it.
 - In **Dance gangnam**, select **Neutral** under **Get ready** to follow the child behavior. Use the breadcrumb to return. Open **Technical details** to inspect individual lifecycle phases, checks and implementation details.
