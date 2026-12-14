@@ -45,7 +45,7 @@ Drag the simulator to orbit, scroll to zoom and double-click to reset the view. 
 
 ## Automatic behaviors and voice
 
-Object detection, face detection and the idle scheduler start with the laptop profile. A sustained frontal face can trigger one greeting. After a minute of free motion, the lamp can move briefly on its own. See [automatic behaviors](docs/lifecycle.md#automatic-behaviors-in-the-laptop-profile) for timing and [resource conflicts](docs/lifecycle.md#which-behavior-gets-control) for what happens when the lamp is already busy.
+Object detection, face detection and the idle scheduler start with the laptop profile. A sustained frontal face can trigger one greeting. A single book in view for 0.75 seconds can start automatic following with the current brightness. To trigger it again, remove all books for at least three seconds and bring one back. After a minute of free motion, the lamp can move briefly on its own. See [automatic behaviors](docs/lifecycle.md#automatic-behaviors-in-the-laptop-profile) for timing and [resource conflicts](docs/lifecycle.md#which-behavior-gets-control) for what happens when the lamp is already busy.
 
 Voice is an optional fourth launch service. Install the extra with `uv sync --inexact --extra voice` and set `OPENAI_API_KEY` in the controller environment. Keep the SDK command unchanged. To enable live voice, use the following controller command.
 

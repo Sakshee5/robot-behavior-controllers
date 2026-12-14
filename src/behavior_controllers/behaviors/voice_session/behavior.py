@@ -22,6 +22,7 @@ class VoiceSession(BehaviorHandler):
             raise BehaviorFailure("ordered_audio_required")
         self.lent = False
         self.pending_face = None
+        self.pending_object = None
         self.reminders = deque(maxlen=64)
         self.just_woke = self.ctx.runtime.rest.mode == "waking"
         self.retries = 0
@@ -50,6 +51,8 @@ class VoiceSession(BehaviorHandler):
                 self.reminders.append(observation.payload)
             if observation.event == "face_alert":
                 self.pending_face = observation.observed_at
+            if observation.event == "object_follow_started" and observation.source == "follow_object":
+                self.pending_object = observation
         if not self.worker.active():
             if self.ctx.accepting_requests and self.retries < self.configuration["reconnects"]:
                 self.retries += 1
@@ -83,6 +86,14 @@ class VoiceSession(BehaviorHandler):
             if 0 <= self.ctx.clock() - self.pending_face <= self.configuration["max_face_age_s"]:
                 self.tools.commentary({"event": "face_alert", "speaker_available": not self.lent})
             self.pending_face = None
+        if self.pending_object is not None:
+            notice, self.pending_object = self.pending_object, None
+            follow = self.tools.automatic_follow(notice.source_run_id)
+            if (follow and follow.phase == "RUNNING"
+                    and 0 <= self.ctx.clock() - notice.observed_at <= self.configuration["max_object_age_s"]):
+                self.tools.commentary({"event": "object_alert", "object": notice.payload["object"],
+                                       "behavior": follow.name, "run_id": follow.id, "status": "started",
+                                       "speaker_available": not self.lent})
         if self.ctx.accepting_requests:
             self.tools.service()
 
@@ -111,12 +122,12 @@ SPEC = launch_service(
             "required": ["sample_rate"], "properties": {"sample_rate": SAMPLE_RATE},
         }),
     ),
-    listens=(on_event("face_alert"), on_event("reminder_due")),
+    listens=(on_event("face_alert"), on_event("object_follow_started"), on_event("reminder_due")),
     delegates=(
         "rest", "set_reminder", "list_reminders", "cancel_reminder", "point_at_object",
         "acknowledge", "blink", "curious", "dance_gangnam", "dance_stayin_alive",
         "dance_uptown_funk", "droop", "excited", "follow_object", "greet_person",
         "neutral", "pulse", "set_light", "shy", "spin", "stand",
     ),
-    configuration={"max_face_age_s": 2, "reconnects": 2},
+    configuration={"max_face_age_s": 2, "max_object_age_s": 2, "reconnects": 2},
 )

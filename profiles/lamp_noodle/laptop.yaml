@@ -55,6 +55,7 @@ interrupts:
     automatic: true
   - requester: follow_object
     owner: idle_motion
+    automatic: true
   - requester: set_light
     owner: [blink, pulse]
 

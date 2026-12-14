@@ -145,11 +145,9 @@ def validate_spec(spec, catalog):
         if trigger.kind not in {"launch", "explicit", "child", "event"}:
             raise ValueError("Unknown trigger")
         if trigger.kind == "event":
-            if (
-                not trigger.event
-                or trigger.source
-                and (trigger.source not in catalog or trigger.event not in catalog[trigger.source].emits)
-            ):
+            if trigger.source and trigger.source not in catalog:
+                raise ValueError(f"{spec.name} -> {trigger.source}: missing from profile for {trigger.event}")
+            if not trigger.event or (trigger.source and trigger.event not in catalog[trigger.source].emits):
                 raise ValueError(f"Invalid event trigger {trigger.event}")
         elif trigger.source or trigger.event:
             raise ValueError("Unexpected event parameters")

@@ -319,6 +319,7 @@ class ProfileTests(unittest.TestCase):
                 "rest": (EXPLICIT, on_event("sleep_due", source="scheduler")),
                 "droop": (EXPLICIT, CHILD),
                 "greet_person": (EXPLICIT, on_event("face_alert", source="detect_face")),
+                "follow_object": (EXPLICIT, on_event("object_alert", source="detect_objects")),
             }
             for name, entry in rt.plan.entries.items():
                 with self.subTest(name=name):
@@ -414,6 +415,41 @@ class RunTests(unittest.TestCase):
 
     def follow(self):
         return self.rt.start("follow_object", {"object": "bottle"})
+
+    def test_book_interrupts_idle_without_voice(self):
+        book = replace(self.bottle, label="book")
+        self.now += 60
+        self.scene([book])
+        self.rt.tick()
+        idle = self.rt.by_name("idle_motion")
+        self.assertIsNotNone(idle)
+        self.now += .75
+        self.scene([book])
+        self.rt.tick()
+        self.rt.tick()
+        self.assertEqual(self.rt.get(idle.id)["reason"], "interrupted")
+        follow = self.rt.by_name("follow_object")
+        self.assertEqual(follow.phase, "RUNNING")
+        self.assertEqual(follow.arguments, {"object": "book"})
+
+    def test_book_does_not_displace_or_restart_manual_follow(self):
+        book = replace(self.bottle, label="book")
+        manual = self.follow()["run_id"]
+        for _ in range(3):
+            self.now += .5
+            self.scene([book, self.bottle])
+            self.rt.tick()
+        self.assertEqual(self.rt.by_name("follow_object").id, manual)
+        self.rt.cancel(manual)
+        explicit = self.rt.start("follow_object", {"object": "book"})
+        self.assertEqual(explicit["trigger"], "explicit")
+        self.rt.tick()
+        self.rt.cancel(explicit["run_id"])
+        for _ in range(3):
+            self.now += .5
+            self.scene([book])
+            self.rt.tick()
+        self.assertIsNone(self.rt.by_name("follow_object"))
 
     def test_follow_logs_request_frame_scores_once(self):
         # A phone scores 25% on the same box that a remote wins at 75%.

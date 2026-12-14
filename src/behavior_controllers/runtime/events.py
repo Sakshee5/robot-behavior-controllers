@@ -36,6 +36,9 @@ class EventDispatcher:
         stamp = self.runtime.clock() if observed_at is None else observed_at
         self.events.append(Observation(event, run.name, run.id, stamp, deepcopy(payload), run.event_path))
 
+    def pending(self, event):
+        return any(observation.event == event for observation in self.events)
+
     def dispatch(self):
         # Deliver a snapshot so handlers cannot reenter the controller recursively.
         for _ in range(len(self.events)):

@@ -27,9 +27,10 @@ def definitions(commands):
     if "follow_object" in commands:
         tools["cancel_run"] = {
             "type": "function", "name": "cancel_run", "strict": False,
-            "description": "Stop a follow started in this conversation when the person asks.",
+            "description": ("Stop a follow from this conversation or an automatic object alert only when "
+                            "the person asks. For an automatic follow pass its run_id and user_requested=true."),
             "parameters": {"type": "object", "required": ["run_id"], "additionalProperties": False,
-                           "properties": {"run_id": {"type": "string"}}},
+                           "properties": {"run_id": {"type": "string"}, "user_requested": {"type": "boolean"}}},
         }
     return tools
 
@@ -85,6 +86,12 @@ class LampTools:
         except Full:
             pass  # Do not block the controller for optional commentary.
 
+    def automatic_follow(self, run_id):
+        run = self.ctx.runtime.by_name("follow_object")
+        if (run and run.id == run_id and run.trigger == "event"
+                and run.origin.get("trigger_event") == "object_alert" and not run.cancel_reason):
+            return run
+
     def _submit(self, call):
         name = call["name"]
         if name not in self.definitions:
@@ -92,8 +99,13 @@ class LampTools:
         values = validate_payload(self.definitions[name]["parameters"], json.loads(call["arguments"]))
         if name == "cancel_run":
             watched = self.watching.get(values["run_id"])
+            if not watched and values.get("user_requested"):
+                follow = self.automatic_follow(values["run_id"])
+                if follow:
+                    follow.cancel()
+                    return follow.receipt()
             if not watched or watched[0].receipt()["name"] != "follow_object":
-                raise ValueError("Choose an active follow from this conversation")
+                raise ValueError("Choose an active follow from this conversation or an automatic object alert")
             ticket, _ = watched
             ticket.cancel()
             return ticket.receipt()
