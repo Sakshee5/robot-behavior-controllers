@@ -2,11 +2,23 @@
 
 Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a quick guide to choosing fields. The [behavior contract](behavior-contract.md) defines the execution phases and failure model. The [adapter guide](adapter-v1.md) lists the lamp's operation schemas and resources.
 
+## Decide where the work belongs
+
+| Question | If yes | Example |
+|---|---|---|
+| Would someone request this task on its own, or does it need its own lifecycle? | Declare a **behavior**. | A person can request `acknowledge`. The scheduler starts `idle_motion` so the controller can interrupt movement while scheduling continues. |
+| Can several behaviors reuse this logic within their own runs? | Put it in a **helper**. | [Object targeting](../src/behavior_controllers/behaviors/helpers/object_target.py) selects visible matches. [Repeated playback](../src/behavior_controllers/behaviors/helpers/playback.py) counts completed cycles. |
+| Does this operation control the hardware directly? | Keep it in the **SDK** and declare the dependency where needed. | `acknowledge` calls the SDK's `nod` operation. Both `point_at_object` and `follow_object` call `aim_light_at` with coordinates they compute from detections. |
+
+One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.
+
+**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to [`voice_session.delegates`](../src/behavior_controllers/behaviors/voice_session/behavior.py). For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
+
 ## Choose the smallest implementation
 
 | Goal | Implementation |
 |---|---|
-| Expose an empty-input lamp playback | Use [playback_behavior](../src/behavior_controllers/behaviors/playback.py) to declare the same-named operation and handler together. |
+| Expose an empty-input lamp playback | Use [playback_behavior](../src/behavior_controllers/behaviors/helpers/playback.py) to declare the same-named operation and handler together. |
 | Expose another SDK operation | Declare its operation dependency and arguments in a `Behavior` using [SDKCapabilityHandler](../src/behavior_controllers/runtime/sdk_capability_handler.py). It forwards validated arguments to the same-named operation. See [neutral](../src/behavior_controllers/behaviors/neutral/behavior.py). |
 | Combine existing behaviors | Set `composition` to a [tree of child steps](../src/behavior_controllers/schema/composition.py). |
 | React to live data, keep state or issue several commands | Implement a [BehaviorHandler](../src/behavior_controllers/runtime/handler.py). |
@@ -15,18 +27,20 @@ Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a 
 For a simple lamp gesture, the declaration can be as short as this.
 
 ```python
-from ..playback import playback_behavior
+from ..helpers.playback import playback_behavior
 
 SPEC = playback_behavior("excited", description="Express excitement.")
 ```
 
 This creates an ordinary `finite` behavior with direct starts, a single instance and the SDK forwarding handler. It checks for `empty.v1` input, `playback.v1` output and write access. Pass `dependencies=(check,)` for extra checks. See [dance](../src/behavior_controllers/behaviors/dance/behavior.py) for a family that shares setup and preconditions.
 
-Use `playback_behavior("set_light", input="light.v1")` for pass-through arguments. The helper sets `arguments=None` so the resolver copies the same-named operation's published parameters. `move_joints` and `aim_light_at` use the same approach. Aiming takes normalized image coordinates and the image aspect ratio. Supply a custom schema for different behavior inputs and translate them in a handler.
+Use `playback_behavior("set_light", input="light.v1")` for pass-through arguments. The helper sets `arguments=None` so the resolver copies the same-named operation's published parameters. Supply a custom schema for different behavior inputs and translate them in a handler.
 
-For repeated playback, [Acknowledge](../src/behavior_controllers/behaviors/acknowledge/behavior.py) always runs three nods. [Blink](../src/behavior_controllers/behaviors/blink/behavior.py) and [Pulse](../src/behavior_controllers/behaviors/pulse/behavior.py) use the same `repeated` helper with `adjustable=True`. Both default to three cycles and accept an explicit `cycles` argument from 1 to 1,000.
+[Acknowledge](../src/behavior_controllers/behaviors/acknowledge/behavior.py), [Blink](../src/behavior_controllers/behaviors/blink/behavior.py) and [Pulse](../src/behavior_controllers/behaviors/pulse/behavior.py) use the `repeated` helper with `adjustable=True`. All three default to three cycles and accept an explicit `cycles` argument from 1 to 1,000.
 
 For a custom handler, use `playback("nod")` as a dependency or `playback("aim_light_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
+
+Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `shared_session("rest_control")` only when the feature needs [one provider for the whole plan](adapter-v1.md#requirements-checked-before-opening-a-session).
 
 ## Add a handler using the existing lifecycle
 
@@ -66,7 +80,7 @@ SPEC = Behavior(
 )
 ```
 
-1. Export `SPEC` with `from .behavior import SPEC` in `read_neutral/__init__.py`. Import the package in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and add `read_neutral.SPEC` to the tuple used to build `CATALOG`. Keep helpers beside `behavior.py`, as in [detect_objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py). Run `uv run python scripts/render_behavior_diagram.py` from the repo root to refresh the [offline Explorer](../README.md#explore-a-behavior). It includes registered behaviors even before you enable them in a deployment.
+1. Export `SPEC` with `from .behavior import SPEC` in `read_neutral/__init__.py`. Import the package in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and add `read_neutral.SPEC` to the tuple used to build `CATALOG`. Keep code specific to one behavior beside its `behavior.py`. Put reusable handlers and functions in [behaviors/helpers/](../src/behavior_controllers/behaviors/helpers/). For example, the three reminder commands share [ReminderCommand](../src/behavior_controllers/behaviors/helpers/reminder_command.py). Run `uv run python scripts/render_behavior_diagram.py` from the repo root to refresh the [offline Explorer](../README.md#explore-a-behavior). It includes registered behaviors even before you enable them in a deployment.
 2. Add `- read_neutral` under `behaviors` in [the controller profile](../profiles/lamp_noodle/laptop.yaml). Include launch dependencies and any public child behaviors. The lamp adapter already publishes `lamp.state` in this deployment.
 3. With the robot service running, use the following commands from the controller checkout. Stop the previous controller before running the readiness or serve commands.
 
@@ -110,7 +124,7 @@ This example checks for a target before acquiring motion and verifies the pose a
 
 ### Declare checks that must keep passing
 
-Use `invariants` for conditions that must hold on entry to `RUNNING`, on each active tick including `SUSPENDED`, and before accepting a result. The first check runs **before** `start()`. Initialize any state it needs in `prepare()` or account for startup in the predicate. The [camera workers](../src/behavior_controllers/behaviors/camera_worker.py) allow time for the first frame, then check the age of each scene.
+Use `invariants` for conditions that must hold on entry to `RUNNING`, on each active tick including `SUSPENDED`, and before accepting a result. The first check runs **before** `start()`. Initialize any state it needs in `prepare()` or account for startup in the predicate. The [camera workers](../src/behavior_controllers/behaviors/helpers/camera_worker.py) allow time for the first frame, then check the age of each scene.
 
 When a worker publishes data asynchronously, make the checks and the action use the same observation. [Follow object](../src/behavior_controllers/behaviors/follow_object/behavior.py) caches one scene for its two tracking invariants and steering, then discards it at each poll, including while motion is lent.
 

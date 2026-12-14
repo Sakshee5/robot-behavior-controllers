@@ -17,7 +17,7 @@ cart = "cart_adapter:connect"
 
 The launcher calls `connect(robot_id, port, config=profile_name)` and expects a list of providers. The robot ID comes from the profile directory and the config from the filename stem. The port defaults to 8764. An in-process adapter can ignore the port. Keep device initialization in `provider.open()` for in-process providers.
 
-With one installed adapter, `uv run behaviors check cart/office` selects it automatically. With several, use `uv run behaviors check cart/office --adapter cart`. The launcher loads only the selected entry point. A missing or ambiguous selection fails before discovery. Applications that already have providers can pass them directly to `plan_for`.
+With one installed adapter, `uv run behaviors check cart/office` selects it automatically. With several, use `uv run behaviors check cart/office --adapter cart`. The launcher loads only the selected entry point. A missing or ambiguous selection fails before discovery. Applications that already have providers can use [`plan_from_profile`](../src/behavior_controllers/deployment.py) with a loaded profile or `plan_for` with a list of behavior names.
 
 ## Identity and discovery
 
@@ -51,6 +51,16 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 - Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
 - Optionally mark one shared read stream per robot with `"role": "state"`. Its payload must be JSON serializable. The state API reads it only if the provider is already open and the request allows pose data. Otherwise the API returns `null` for state.
 
+## Requirements checked before opening a session
+
+`behaviors check` resolves enabled behaviors and their children against the published descriptions. It can check metadata without exercising hardware. Sessions and handles must still implement the advertised methods when opened or used.
+
+- **Argument forwarding.** When a behavior declares `arguments=None`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
+- **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `audio.stream` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
+- **Rest.** With `rest` enabled, all streams and operations used by the plan must share one provider with top-level `"rest_control": true`. A single provider can manage several devices. Unused providers do not count. Without `rest`, a profile can use separate providers for the body, camera and audio.
+
+On startup, `session.adopt_rest() -> bool` returns whether the session owns an existing sleep state. After pausing workers, the controller calls `session.set_rest(True)` to suspend the robot's peripherals. On wake, `session.set_rest(False)` must make them available again before workers resume. If the lamp service stays asleep across a disconnect, the next session can adopt that state. A provider that cannot coordinate these transitions should omit `rest_control`.
+
 ## Dashboard discovery
 
 Each provider can include a top-level `visualizations` list in its `describe()` result. An SDK can serve an interactive CAD model, simulator, camera page or map as HTML. For a static diagram, use an image. For example, a provider could include these fields alongside its resources, streams and operations.
@@ -83,7 +93,7 @@ Add `"controls": ["reset_view"]` to an embed to show a reset button. The viewer 
 
 ### Behavior labels
 
-A controller behavior may declare `presentation`, for example `{"title": "Nod once", "group": "Motion", "icon": "activity"}`. Each key is optional and takes a nonempty string. By default the dashboard formats the behavior name, groups it under **Actions** and uses a generic icon. The behavior's argument schema determines whether a click starts the action or opens a form.
+A controller behavior may declare `presentation`, for example `{"title": "Acknowledge", "group": "Motion", "icon": "activity"}`. Each key is optional and takes a nonempty string. By default the dashboard formats the behavior name, groups it under **Actions** and uses a generic icon. The behavior's argument schema determines whether a click starts the action or opens a form.
 
 ## Lamp deployment
 
@@ -121,8 +131,14 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 
 1. `provider.open()` is a context manager. Enter once per required provider after static validation. The lamp service opens selected devices at startup. Its in-process adapter opens each device on first use. Report failures with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
 2. `session.latest(stream)` returns `(observed_at, payload)`. Use monotonic seconds in the controller clock domain. Callers treat samples as read-only. Never silently replace a missing sample with an empty success. Multiple readers use the same session.
-3. `session.start(name, arguments)` validates inputs and returns a handle. `handle.poll()` reports a dictionary with `status` and `result`. Status is `running`, `completed` or `cancelled`. Successful completion makes the result available. Immediate operations are complete on first poll. Report device errors by raising an exception. `cancel()` is idempotent and affects only that handle.
+3. `session.start(name, arguments)` validates inputs and returns a handle. `handle.poll()` reports a dictionary with `status` and `result`. Status is `running`, `completed` or `cancelled`. Return the result with the first `completed` response. Immediate operations are complete on first poll. Report device errors by raising an exception.
 4. The controller arbitrates resource claims among its behaviors. A direct SDK command bypasses the controller and replaces the affected outputs, even across clients. A partially interrupted action remains running while its other outputs play, then reports `cancelled`. Background readers can call `latest` concurrently. No provider is allowed to move the body merely to validate an interface.
+
+### Cancellation
+
+The controller can release a behavior's resource claims as soon as cleanup returns. A successful `handle.cancel() -> None` therefore means this operation has relinquished its outputs. Calling it again must be harmless, even after a replacement starts. A subsequent poll reports `cancelled` if cancellation stopped the operation, or `completed` if it already finished.
+
+The adapter can use a synchronous SDK stop or wait briefly for an explicit acknowledgement. If it cannot confirm release within a bounded time, raise an exception so the controller can report a cleanup failure. An SDK that only queues a stop and offers no way to confirm it needs additional support before the adapter can offer that cancellable operation.
 
 ## Schema registry for the prototype
 
@@ -150,3 +166,7 @@ The detector's `object-tracks.v1` is a behavior output. Its immutable scene carr
 ## Adding another provider
 
 Implement the three protocols, declare only supported operations and expose explicit claims. Return the provider from the adapter's connector. Test missing calibration, incorrect IDs, simultaneous claims, cancellation on shutdown and wrong schema IDs. See the [deployment tests](../tests/test_deployment.py) for an example that uses no lamp SDK.
+
+Run the [adapter conformance tests](../tests/test_adapter_contract.py) from the controller repository with `python -m unittest discover -s tests -p test_adapter_contract.py -v`. The cart fixture runs independently. The lamp fixture runs when the SDK is installed.
+
+For an adapter with a readable stream and a cancellable operation, subclass `ProviderContract` and `unittest.TestCase` as in `CartContractTests`. Supply `robot_id`, a `make_provider()` factory, the expected `sensor` and `command` dependencies and valid `arguments`. Use a simulator with a command that stays running until stopped. The tests check stable discovery, claims, stream reads, cancellation scope and session reopening. Add device-specific tests for actual output release and any optional features you advertise.
