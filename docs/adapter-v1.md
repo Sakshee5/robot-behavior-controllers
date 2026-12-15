@@ -56,7 +56,7 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 `behaviors check` resolves enabled behaviors and their children against the published descriptions. It can check metadata without exercising hardware. Sessions and handles must still implement the advertised methods when opened or used.
 
 - **Argument forwarding.** When a behavior declares `arguments=None`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
-- **Music.** The laptop profile requires `audio.output`, an `audio.stream` with `drainable: true`, and a motion-only `sway` operation. Both audio operations must advertise their sample rate. The runtime grants sway only when motion is available.
+- **Music.** [Playback](#music-playback) requires `audio.output`, `audio.stream` with `drainable: true`, and `sway` in the manifest even when a request disables sway. Both audio operations must advertise an integer `sample_rate` from 1 to 192000 Hz.
 - **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `audio.stream` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
 - **Rest.** With `rest` enabled, all streams and operations used by the plan must share one provider with top-level `"rest_control": true`. A single provider can manage several devices. Unused providers do not count. Without `rest`, a profile can use separate providers for the body, camera and audio.
 
@@ -128,6 +128,16 @@ The laptop profile exposes `neutral` as a standalone behavior. The [dance setup]
 
 A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 
+### Music playback
+
+The [music handler](../src/behavior_controllers/behaviors/play_music/behavior.py) uses `audio.output` for the complete demo clip and `audio.stream` for a selected track. Both operations claim the same speaker. The controller runs Audius requests and decoding in a [worker process](../src/behavior_controllers/behaviors/play_music/worker.py) so Stop can interrupt a blocked read. The SDK receives mono float32 samples at the advertised rate. The controller keeps credentials and signed URLs out of receipts and strips the API key on redirects.
+
+The [stream player](../src/behavior_controllers/behaviors/play_music/player.py) uses `available_frames` and `queued_frames` to buffer up to half a second of audio. Count only actual samples in `rendered_frames`, excluding silence inserted when the buffer runs dry. Sway starts after the first samples render and pauses during rebuffering. After 15 seconds without progress, playback fails with `music_stalled`.
+
+At the end of input the controller calls `finish()` and holds the speaker until the device reports `completed`. Keep an unsealed stream open through temporary gaps. Use `flush()` to discard queued samples and `cancel()` to stop immediately.
+
+Each `sway` cycle takes empty arguments and returns a `playback.v1` handle. It starts from the current pose and settles back there within joint and speed limits. On cancellation, stop at the current pose so the next motion owner can take over immediately. The cycle runs independently of the beat.
+
 ## Session and operation lifecycle
 
 1. `provider.open()` is a context manager. Enter once per required provider after static validation. The lamp service opens selected devices at startup. Its in-process adapter opens each device on first use. Report failures with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
@@ -159,7 +169,7 @@ The adapter can use a synchronous SDK stop or wait briefly for an explicit ackno
 | `xyz-metres.v1` | `camera.pointcloud` returns H × W × 3 float32 XYZ in metres in the aligned camera frame |
 | `idle-shift.v1` | Optional `duration_s` from 1 to 30 seconds. Omit it for one pattern. |
 | `audio-stream.v1` | Appendable speaker handle. `append(samples)` enqueues mono float32 audio at the manifest rate, `flush()` discards pending output and `cancel()` stops the stream. |
-| `audio-stream.v1` with `drainable: true` | For music, `poll()` also reports queued, available and rendered frame counts as `queued_frames`, `available_frames`, `rendered_frames`. Call `finish()` to seal input and wait for device completion. A temporarily empty queue stays open. |
+| `audio-stream.v1` with `drainable: true` | The handle supports `finish()`. Its `poll()` result includes the [frame counts used for music playback](#music-playback). |
 | `mono-f32.v1` | `audio.input` returns the latest mono float32 block. `audio.output` accepts a samples field containing a mono array in [−1, 1] and returns `empty.v1` on completion. Both descriptors include sample_rate in Hz. |
 | `timestamped-png.v1` | PNG with `data_base64`, `mime_type`, source `aspect` and the camera's monotonic capture `timestamp` in seconds |
 

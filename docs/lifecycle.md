@@ -175,7 +175,7 @@ flowchart LR
 
 ### When the lamp sees a book
 
-[Detect objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py) checks the labels in `alert_objects` in priority order. The list currently contains only `book`. Exactly one book must be visible for at least 0.75 seconds. Two books reset that timer. Other object types and old tracks retained during an occlusion do not count. A simultaneous face alert gets the first chance to greet. While foreground motion is busy, the detector waits for a fresh qualifying scene.
+[Detect objects](../src/behavior_controllers/behaviors/detect_objects/behavior.py) checks the labels in `alert_objects` in priority order. The list currently contains only `book`. Exactly one book must be visible for at least 0.75 seconds. Two books reset that timer. Other object types and old tracks retained during an occlusion do not count. A simultaneous face alert gets the first chance to greet. While foreground motion is busy, the detector waits for a fresh qualifying scene. Optional sway leaves the detector free to request an automatic follow.
 
 The detector emits `object_alert` with `{"object": "book"}`. **Follow object** checks the current scene and aims at the book using the existing brightness. Only the first accepted aim of an automatic follow emits `object_follow_started`. The voice session forwards one `object_alert` notice to the conversation if the run is still running and the notice is at most two seconds old. This lets the lamp acknowledge the book without requesting another movement.
 
@@ -220,6 +220,8 @@ These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.y
 | User requests a gesture or greeting | Follow object | The gesture borrows motion if it can acquire all its other resources. |
 | Automatic greeting or volunteered gesture | Follow object | Tracking continues. The new request fails with `resource_busy`. |
 | Play music | Voice session | Playback borrows the speaker. Voice keeps the microphone. Search needs no loan. |
+| Play music | Follow object | Audio starts while tracking continues. Sway waits for motion to become free. |
+| Set light | Play music | Music leaves the LED free. Playback and sway continue. |
 | Greeting, gesture or book follow | Play music | Sway yields motion. Playback continues on the same speaker handle. |
 | User requests a dance | Play music | The dance needs the speaker and fails with `resource_busy`. Music and sway continue. |
 | User requests a dance | Voice session and Follow object | The dance borrows the speaker and motion together. If tracking loses the target during the dance, only voice resumes. |
@@ -229,7 +231,9 @@ These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.y
 | User requests Neutral, Stand or Droop | Follow, dance, gesture or Idle motion | The new action interrupts the conflicting owner and waits for release. |
 | User requests Set light | Blink or Pulse | The light effect ends before the new setting takes effect. |
 
-To switch songs, finish or stop the current dance first. For the underlying rules, see [resource ownership](behavior-contract.md#resource-ownership-and-concurrency) and the [interaction tests](../tests/test_noodle.py).
+To switch songs, stop the current track or dance first. A second `play_music` request returns `already_running`. Stop, rest and shutdown end both playback and sway. The runtime returns the speaker to an active voice session only after it confirms playback has stopped. If it cannot confirm release, the controller [faults](behavior-contract.md#failure-and-health).
+
+See [resource ownership](behavior-contract.md#resource-ownership-and-concurrency), the [voice tests](../tests/test_noodle.py) and the [music handoff tests](../tests/test_music.py).
 
 ## Read a run in Studio
 

@@ -47,9 +47,14 @@ Drag the simulator to orbit, scroll to zoom and double-click to reset the view. 
 
 ## Music in Studio
 
-The laptop profile includes `search_music` and `play_music`. Choose **Play music** in Studio to search Audius or try a 16-second offline tune. Search uses no robot resources. Playback holds the speaker and sways when motion is free. Greetings, object tracking and gestures take over motion while the song continues.
+Open **Play music** in [Studio](http://127.0.0.1:8765/) and choose one of two ways to listen.
 
-The standard install includes the audio decoder. Use the matching lamp SDK with `sway` and drainable audio streaming. Only an explicit search or track selection contacts Audius. Optionally export `AUDIUS_API_KEY` for higher rate limits. See [music setup and interaction checks](docs/play-music-plan.md#try-it-in-studio). Voice keeps listening during music but cannot start or stop it.
+- **Play offline demo** generates a 16-second tune locally. Try **Acknowledge** during playback. The lamp nods, then resumes swaying while the tune continues. Uncheck **Sway when free** before starting for audio alone.
+- **Search Audius** sends the song title and optional artist to [Audius](https://docs.audius.co/api/). Choose a recording by title and artist to start playback. Search leaves the speaker free, even if there is only one match. **Stop search** or closing the dialog cancels a pending search.
+
+Use **Stop** on the active run to end playback. The laptop voice session keeps sending microphone audio to OpenAI, even during the local demo, and may pick up the music. Spoken replies are muted during playback. Voice cannot start or stop music.
+
+The standard install includes PyAV. Use a lamp SDK that supports [streaming and sway](docs/adapter-v1.md#music-playback). Public tracks need no Audius key. You can set `AUDIUS_API_KEY` in the controller environment for higher rate limits. Only searches and track selections contact Audius. Playback uses the lamp speaker and supports one track at a time. Spotify libraries, playlists and queues are unsupported.
 
 ## Automatic behaviors and voice
 
@@ -131,6 +136,15 @@ The controller terminal logs one line per follow request. For a fresh frame it s
 
 Tracked requests return HTTP 200. Inspect status and terminal reason. A new target while a different follow is active returns already_running in this prototype. Stop the first run before changing targets. An eligible repeated request for the same target reuses its run ID. The last 128 terminal receipts are held in memory.
 
+### Music requests
+
+Send these requests to `POST /api/v1/actions/run_behavior`. Search and playback have separate run IDs. To stop either one, send its `run_id` to `POST /api/v1/actions/cancel_run`.
+
+1. Send `{"name":"search_music","arguments":{"query":"Clouds Mira"}}`. Poll `GET /api/v1/runs/{run_id}` until the search finishes. A successful response contains up to eight public, playable recordings in `result.tracks`.
+2. After the user chooses a recording, send `{"name":"play_music","arguments":{"search_id":"search-run-id","track_id":"abc"}}`. Replace `search-run-id` with the successful search’s `run_id` and `abc` with the chosen entry’s `id`. If the result has expired, search again.
+
+For the local demo, send `{"name":"play_music","arguments":{"demo":true,"sway":false}}`. The optional `sway` argument defaults to `true` for both playback modes.
+
 ## Where to extend it
 
 - [Add a behavior](docs/adding-a-behavior.md) and register it in the catalog.
@@ -145,3 +159,5 @@ uv run --inexact --with playwright python scripts/browser_smoke.py
 ```
 
 The deployment tests run without the lamp SDK. Install the lamp adapter as above to include the runtime integration tests and run the browser test. The browser test uses installed Chrome, temporary loopback servers and mock devices. Stop any other lamp_noodle controller first. Neither suite needs physical hardware.
+
+The [music tests](tests/test_music.py) use generated MP3 audio and mocked Audius responses. The browser test covers search cancellation, selecting between recordings with the same title and interrupting sway during the demo. Check audible output and microphone echo separately on the target hardware.
