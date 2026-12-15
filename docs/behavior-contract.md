@@ -91,7 +91,7 @@ Deadlines are cooperative. The work budget starts at creation and includes admis
 
 ## Resource ownership and concurrency
 
-Use the controller profile to authorize each loan once. This subset of the [laptop profile](../profiles/lamp_noodle/laptop.yaml) allows a nod during tracking.
+A controller profile is a YAML mapping with a nonempty `behaviors` list. Only `loans`, `interrupts` and `sleep` may accompany it. Omitting the resource rules grants no loans or interruptions. This subset of the [laptop profile](../profiles/lamp_noodle/laptop.yaml) allows a nod during tracking.
 
 ```yaml
 behaviors: [detect_objects, follow_object, acknowledge]
@@ -100,7 +100,7 @@ loans:
     borrower: acknowledge
 ```
 
-Interruption permissions also live in the deployment. Each rule defines the direction once. A requester or owner can be a name or a list. Lists expand into pairs. An option group added with `--enable NAME` extends the same profile before validation.
+Interruption permissions also live in the deployment. Each rule defines the direction once. A requester or owner can be a name or a list. Lists expand into pairs.
 
 ```yaml
 behaviors: [blink, pulse, set_light]
@@ -109,7 +109,7 @@ interrupts:
     owner: [blink, pulse]
 ```
 
-A plain list of behavior names still works and grants no loans or interruptions. Both endpoints must be distinct enabled roots with at least one common write claim. The lender must implement `lend`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection. Move old Python loan permissions out of `ResourcePolicy` and into each profile that needs them.
+Both endpoints of a loan must be distinct enabled roots with at least one common write claim. The lender must implement `lend`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection.
 
 With providers already available, load the profile and pass it to the same plan builder used by the CLI and offline Explorer. This preserves the profile name, sleep settings, loans and interruption rules.
 
@@ -190,4 +190,4 @@ interrupts:
 
 The [profile loader](../src/behavior_controllers/profiles.py) reads `requester: *gestures` just like `requester: [acknowledge, spin]`. It expands the lists into individual permissions. Both gestures can borrow motion from Follow on request. Both can also interrupt idle motion, even on an automatic start. The asterisk refers to a specific anchor and never matches names by pattern.
 
-In the full profile, `*gestures` also appears as an owner list. The `&direct` list names the actions that can interrupt those owners. The `&dances` list is reused for motion, interruptions and the optional voice speaker loan. Editing an anchored list changes every rule that references it. To change just one rule, use an explicit list there. See [which behavior gets control](lifecycle.md#which-behavior-gets-control) for examples.
+In the full profile, `*gestures` also appears as an owner list. The `&direct` list names the actions that can interrupt those owners. The `&dances` list is reused for motion, interruptions and the speaker loan from `voice_session`. A separate loan from `voice_session` grants `play_music` the speaker so it stays outside the dance motion rules. Editing an anchored list changes every rule that references it. To change just one rule, use an explicit list there. See [which behavior gets control](lifecycle.md#which-behavior-gets-control) for examples.

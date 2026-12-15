@@ -9,6 +9,7 @@ from pathlib import Path
 from queue import Empty
 from threading import Event, Thread
 
+from websockets.asyncio.client import connect
 
 URL = "wss://api.openai.com/v1/live/sessions"
 PROMPTS = Path(__file__).with_name("prompts")
@@ -35,11 +36,6 @@ def decode(message):
 
 
 async def converse(audio, tools, key, connected):
-    try:
-        from websockets.asyncio.client import connect
-    except ImportError as exc:
-        raise RuntimeError("Install the optional voice transport with uv sync --inexact --extra voice") from exc
-
     async with connect(URL, additional_headers={"Authorization": f"Bearer {key}"},
                        open_timeout=12, close_timeout=1, max_size=1024 * 1024,
                        max_queue=8, compression=None) as socket:

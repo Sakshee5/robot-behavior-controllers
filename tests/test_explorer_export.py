@@ -18,7 +18,7 @@ from scripts import render_behavior_diagram as exporter
 
 class ExplorerExportTests(unittest.TestCase):
     @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the optional lamp adapter")
-    def test_default_includes_unlisted_behaviors_and_optional_policy(self):
+    def test_full_catalog_and_named_deployment_include_declared_loans(self):
         with TemporaryDirectory() as folder:
             output = Path(folder) / "explorer.html"
 
@@ -34,10 +34,13 @@ class ExplorerExportTests(unittest.TestCase):
                 entries = render()
                 self.assertCountEqual(entries, CATALOG)
                 self.assertIn("dance_gangnam", entries["voice_session"]["resources"]["lends_to"])
+                self.assertEqual(entries["play_music"]["resources"]["borrows_from"], ["voice_session"])
+                self.assertFalse(entries["search_music"]["resources"]["borrows_from"])
                 target = str(exporter.DEFAULT_PROFILE)
-                self.assertCountEqual(render(target), profile(target).names)
-                self.assertCountEqual(render(target, "--enable", "voice"), profile(target, enable=["voice"]).names)
+                deployed = render(target)
+                self.assertCountEqual(deployed, profile(target).names)
+                self.assertEqual(deployed["voice_session"], entries["voice_session"])
                 previous = output.read_bytes()
-                with self.assertRaisesRegex(ValueError, "Unknown profile option"):
-                    render("--enable", "invalid")
+                with self.assertRaises(FileNotFoundError):
+                    render(str(Path(folder) / "robot" / "missing.yaml"))
                 self.assertEqual(output.read_bytes(), previous)

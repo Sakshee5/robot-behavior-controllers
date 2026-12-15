@@ -46,17 +46,23 @@ def provider():
 
 
 class ProfileFormatTests(unittest.TestCase):
-    def test_list_and_mapping_profiles(self):
+    def test_profile_requires_a_behavior_mapping_and_known_fields(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
-            path.write_text("- park", encoding="utf8")
-            old = profile(path)
             path.write_text("behaviors: [park]", encoding="utf8")
-            self.assertEqual(profile(path), old)
-            self.assertEqual(old.loans, ())
-            for content in ("loans: true", "loans: [park]", "loans: [{lender: park}]", "loan: []"):
-                path.write_text("behaviors: [park]\n" + content, encoding="utf8")
+            deployment = profile(path)
+            self.assertEqual(deployment.names, ("park",))
+            self.assertEqual(deployment.loans, ())
+            for content in (
+                "- park",
+                "behaviors: [park]\noptions: {voice: {behaviors: [voice_session]}}",
+                "behaviors: [park]\nloans: true",
+                "behaviors: [park]\nloans: [park]",
+                "behaviors: [park]\nloans: [{lender: park}]",
+                "behaviors: [park]\nloan: []",
+            ):
+                path.write_text(content, encoding="utf8")
                 with self.subTest(content=content), self.assertRaises(ValueError):
                     profile(path)
 
@@ -121,7 +127,7 @@ class DeploymentTests(unittest.TestCase):
         with TemporaryDirectory() as folder, patch.dict(CATALOG, {"park": PARK}):
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
-            path.write_text("- park", encoding="utf8")
+            path.write_text("behaviors: [park]", encoding="utf8")
             plan, factory = build(path, robot_port=9000)
         discover.assert_called_once_with(group="behavior_controllers.adapters")
         ep.load.return_value.assert_called_once_with("cart", 9000, config="office")

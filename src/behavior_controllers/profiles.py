@@ -1,4 +1,4 @@
-"""Read controller profiles and expand their enabled options and resource rules."""
+"""Read controller profiles and expand their resource rules."""
 
 import re
 from dataclasses import dataclass
@@ -20,7 +20,7 @@ class Profile:
     config: str | None = None
 
 
-def profile(path, *, enable=(), all_options=False):
+def profile(path):
     path = Path(path)
     if len(path.parts) == 2 and path.suffix in ("", ".yaml") and not path.is_file():
         path = Path("profiles") / path.with_suffix(".yaml")
@@ -28,28 +28,24 @@ def profile(path, *, enable=(), all_options=False):
     if not re.fullmatch("[a-z][a-z0-9_]*", robot) or path.suffix != ".yaml":
         raise ValueError("Expected <robot_id>/<name>.yaml")
     data = yaml.safe_load(path.read_text(encoding="utf8"))
-    if isinstance(data, list):
-        data = {"behaviors": data}
     if not isinstance(data, dict):
-        raise ValueError("Expected a behavior profile")
-    sleep = SleepWindow.parse(data.pop("sleep", {}))
-    options = data.pop("options", {})
-    if not isinstance(options, dict) or set(enable) - options.keys():
-        raise ValueError("Unknown profile option")
-    if all_options:
-        enable = options.keys()
-    names, loans, interrupts = [], [], []
-    for group in [data, *(options[key] for key in enable)]:
-        if not isinstance(group, dict) or set(group) - {"behaviors", "loans", "interrupts"}:
-            raise ValueError("Expected behaviors, loans and interrupts")
-        names.extend(_names(group.get("behaviors")))
-        for rule in _rules(group, "loans", {"lender", "borrower"}):
-            for borrower in _names(rule["borrower"], single=True):
-                loans.append(Loan(rule["lender"], borrower))
-        for rule in _rules(group, "interrupts", {"requester", "owner"}, {"automatic"}):
-            for requester in _names(rule["requester"], single=True):
-                for owner in _names(rule["owner"], single=True):
-                    interrupts.append(Interrupt(requester, owner, rule.get("automatic", False)))
+        raise ValueError("Expected a profile mapping with a behaviors list")
+    unknown = data.keys() - {"behaviors", "loans", "interrupts", "sleep"}
+    if unknown:
+        raise ValueError(f"Unknown profile fields: {', '.join(sorted(map(str, unknown)))}")
+    sleep = SleepWindow.parse(data.get("sleep", {}))
+    names = _names(data.get("behaviors"))
+    loans = [
+        Loan(rule["lender"], borrower)
+        for rule in _rules(data, "loans", {"lender", "borrower"})
+        for borrower in _names(rule["borrower"], single=True)
+    ]
+    interrupts = [
+        Interrupt(requester, owner, rule.get("automatic", False))
+        for rule in _rules(data, "interrupts", {"requester", "owner"}, {"automatic"})
+        for requester in _names(rule["requester"], single=True)
+        for owner in _names(rule["owner"], single=True)
+    ]
     if len(names) != len(set(names)):
         raise ValueError("Duplicate behavior")
     if sleep.enabled and not {"scheduler", "rest"} <= set(names):
@@ -57,8 +53,8 @@ def profile(path, *, enable=(), all_options=False):
     return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep, path.stem)
 
 
-def _rules(group, field, required, optional=frozenset()):
-    rules = group.get(field, [])
+def _rules(data, field, required, optional=frozenset()):
+    rules = data.get(field, [])
     if not isinstance(rules, list):
         raise ValueError(f"Invalid {field} list")
     for rule in rules:

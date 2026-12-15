@@ -29,6 +29,11 @@ class ResourceManager:
     def free_period(self, key):
         return None if self.owners.get(key) else self.free.get(key, self.initial)
 
+    def foreground_busy(self, key):
+        """Optional effects and yielding idle work need not suppress a foreground alert."""
+        return any(key in owner.entry.claims and not owner.spec.resources.yield_to_optional
+                   for owner in self.owners.get(key, ()))
+
     def snapshot(self):
         return {key: {run.id: mode for run, mode in owners.items()} for key, owners in self.owners.items()}
 

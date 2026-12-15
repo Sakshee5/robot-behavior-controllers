@@ -73,6 +73,20 @@
     <div id="delivered"></div>
     <footer><button id="new-reminder" class="primary">Add reminder</button></footer>
   </dialog>
+  <dialog id="music" aria-labelledby="music-title">
+    <div class="bar"><h2 id="music-title">Play music</h2><button aria-label="Close" data-close><i data-icon="close"></i></button></div>
+    <form id="music-search">
+      <input id="song" type="search" required maxlength="160" placeholder="Song title or artist" aria-label="Song title or artist">
+      <button class="primary">Search Audius</button>
+    </form>
+    <p role="status" id="music-status"></p>
+    <div id="tracks"></div>
+    <footer>
+      <label><input id="sway" type="checkbox" checked> Sway when free</label>
+      <button id="demo">Play offline demo · 16s</button>
+      <button id="stop-search" hidden>Stop search</button>
+    </footer>
+  </dialog>
   <dialog id="options" aria-labelledby="dialog-title">
     <form id="parameters">
       <div class="bar"><h2 id="dialog-title"></h2><button type="button" aria-label="Close" data-close><i data-icon="close"></i></button></div>

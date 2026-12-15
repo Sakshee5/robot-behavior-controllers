@@ -116,7 +116,7 @@ def resolve_interrupts(entries, rules):
 def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=()):
     names = set(names)
     manifests, providers, ports = inventory(robot, adapters)
-    views = visualizations(manifests, providers)
+    views = visualizations(manifests)
     state_stream = None
     for stream, (provider, kind, info) in ports.items():
         if kind == "streams" and info.get("role") == "state":

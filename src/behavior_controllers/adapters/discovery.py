@@ -24,21 +24,14 @@ def connector(name=None):
     return matches[0].load()
 
 
-def visualizations(manifests, providers):
-    """Collect optional local views. An explicit empty list disables the legacy viewer."""
+def visualizations(manifests):
+    """Collect and validate the local views declared by providers."""
     views = []
-    if any("visualizations" in m for m in manifests.values()):
-        for manifest in manifests.values():
-            declared = manifest.get("visualizations", [])
-            if not isinstance(declared, list):
-                raise ValueError("Expected a list of visualizations")
-            views.extend(declared)
-    else:
-        for provider in providers.values():
-            url = getattr(provider, "viewer_url", None)
-            if isinstance(url, str) and url:
-                views.append(dict(id="viewer", title="Viewer", type="embed", placement="primary", url=url))
-                break
+    for manifest in manifests.values():
+        declared = manifest.get("visualizations", [])
+        if not isinstance(declared, list):
+            raise ValueError("Expected a list of visualizations")
+        views.extend(declared)
 
     ids, slots = set(), set()
     for view in views:

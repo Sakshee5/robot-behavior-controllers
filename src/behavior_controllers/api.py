@@ -62,8 +62,7 @@ class Handler(BaseHTTPRequestHandler):
                     spec["accepts_empty"] = True
                 except (TypeError, ValueError):
                     spec["accepts_empty"] = False
-            legacy = next((v["url"] for v in catalog["visualizations"] if v["type"] == "embed"), None)
-            return self.send_data(dict(catalog, viewer_url=legacy, catalog_id=self.server.catalog_id))
+            return self.send_data(dict(catalog, catalog_id=self.server.catalog_id))
         if path == "/api/v1/resources":
             return self.send_data(rt.resources.snapshot())
         if path == "/api/v1/state":

@@ -3,10 +3,10 @@
 import asyncio
 import base64
 import json
+import os
 from importlib.util import find_spec
 from threading import Event
 import unittest
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -16,14 +16,10 @@ from behavior_controllers.behaviors.detect_face.model import Encounter
 from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
 from behavior_controllers.behaviors.voice_session.audio import VoiceAudio
-from behavior_controllers.behaviors.voice_session.live import converse, session_start
+from behavior_controllers.behaviors.voice_session.live import LiveWorker, converse, session_start
 from behavior_controllers.behaviors.voice_session.tools import LampTools
-from behavior_controllers.deployment import plan_from_profile
-from behavior_controllers.profiles import profile
-from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.scheduling.sleep import SleepWindow
 
-from helpers import LAPTOP, detector, robot_adapter
+from helpers import LaptopTestCase, detector
 
 BOOK = Box("book", .4, .5, .2, .2)
 SECOND_BOOK = Box("book", .8, .5, .2, .2)
@@ -57,7 +53,10 @@ class ObservationTests(unittest.TestCase):
         self.assertIsNone(observe(19, BOOK))
         self.assertEqual(observe(19.75, BOOK), "book")
 
-    @unittest.skipUnless(find_spec("websockets"), "Optional voice transport")
+    def test_voice_requires_a_key_at_startup(self):
+        with patch.dict(os.environ, OPENAI_API_KEY=""), self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
+            LiveWorker(MagicMock(), MagicMock()).start()
+
     def test_live_handshake_and_duplex_audio(self):
         audio = VoiceAudio(48000, 48000)
         tools = LampTools(MagicMock(commands=lambda: {}))
@@ -83,7 +82,7 @@ class ObservationTests(unittest.TestCase):
         async def run():
             await asyncio.wait_for(converse(audio, tools, "mock-key", connected), timeout=1)
 
-        with patch("websockets.asyncio.client.connect") as connect:
+        with patch("behavior_controllers.behaviors.voice_session.live.connect") as connect:
             connect.return_value.__aenter__.return_value = Socket()
             asyncio.run(run())
         self.assertTrue(connected.is_set())
@@ -122,32 +121,9 @@ class ObservationTests(unittest.TestCase):
 
 
 @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the lamp adapter")
-class LaptopTests(unittest.TestCase):
+class LaptopTests(LaptopTestCase):
     def setUp(self):
-        self.now = 100.
-        device = MagicMock(sample_rate=48000)
-        block = np.zeros(960, np.float32)
-        device.latest_block.return_value = (self.now, block)
-        device.read_since.side_effect = lambda cursor: (1, ()) if cursor is None else (cursor + 1, (block,))
-        provider = robot_adapter("lamp_noodle", microphone=device, clock=lambda: self.now)
-        self.robot = provider.robot
-        self.robot.camera.clock = lambda: self.now
-        self.robot.speaker.stream.return_value.poll.return_value = {"status": "running"}
-        deployment = profile(LAPTOP, enable=("voice",))
-        plan, _ = plan_from_profile(deployment, [provider], Path(__file__))
-        plan.sleep = SleepWindow()  # This fixture controls motion independently of bedtime.
-        worker = patch("behavior_controllers.behaviors.voice_session.behavior.LiveWorker")
-        self.worker = worker.start().return_value
-        self.worker.connected.is_set.return_value = True
-        self.addCleanup(worker.stop)
-        self.rt = Runtime(plan, detector, clock=lambda: self.now)
-        self.rt.__enter__()
-        self.addCleanup(self.rt.close)
-        self.face = self.rt.by_name("detect_face").handler
-        self.objects = self.rt.by_name("detect_objects").handler
-        for handler in (self.face, self.objects):
-            handler.close()
-        self.voice = self.rt.by_name("voice_session")
+        super().setUp()
         self.tools = self.voice.handler.tools
         self.face.output = FaceScene(self.now, ((.5, .5, 1.5),))
 

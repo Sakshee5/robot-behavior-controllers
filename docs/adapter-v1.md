@@ -56,6 +56,7 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 `behaviors check` resolves enabled behaviors and their children against the published descriptions. It can check metadata without exercising hardware. Sessions and handles must still implement the advertised methods when opened or used.
 
 - **Argument forwarding.** When a behavior declares `arguments=None`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
+- **Music.** The laptop profile requires `audio.output`, an `audio.stream` with `drainable: true`, and a motion-only `sway` operation. Both audio operations must advertise their sample rate. The runtime grants sway only when motion is available.
 - **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `audio.stream` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
 - **Rest.** With `rest` enabled, all streams and operations used by the plan must share one provider with top-level `"rest_control": true`. A single provider can manage several devices. Unused providers do not count. Without `rest`, a profile can use separate providers for the body, camera and audio.
 
@@ -83,7 +84,7 @@ Each provider can include a top-level `visualizations` list in its `describe()` 
 - Give each view a unique ID across providers using letters, digits, dots, hyphens or underscores. All five fields shown above are required. Optional `icon` and `hint` strings customize the panel header.
 - The browser loads each URL directly. Serve it over HTTP or HTTPS on `127.0.0.1`, `localhost` or `[::1]` without embedded credentials. Ensure the page or image permits embedding from the dashboard origin. Keep camera access and rendering inside the SDK. Ordinary pages and images need no integration code.
 - The first primary view gets the large panel. The first secondary view appears above the trace, or takes the large panel if there is no primary. Additional views in the same position appear in a selector.
-- An empty list leaves the dashboard with controls, resources and traces when no other provider offers views. If every provider omits the field, the controller uses the first available legacy `viewer_url` as a standalone embed.
+- The controller combines each provider's `visualizations` list in discovery order. Omitting the list has the same effect as publishing `[]`. When no provider offers views, Studio shows controls, resources and traces.
 
 ### Optional messages for HTML viewers
 
@@ -115,7 +116,7 @@ The laptop profile uses top-level `capabilities: all` to publish commands mapped
 | `capture_frame` | `camera.rgb` | None |
 | `audio.output`, `audio.stream` | None | `audio.output` |
 | `greet_image` | `camera.rgb` | `lamp.motion`, `lamp.led` |
-| `idle_shift` | None | `lamp.motion` |
+| `idle_shift`, `sway` | None | `lamp.motion` |
 | All three dances | None | `lamp.motion`, `lamp.led`, `audio.output` |
 | `stop` | None | Motion, LEDs and the configured speaker |
 
@@ -158,6 +159,7 @@ The adapter can use a synchronous SDK stop or wait briefly for an explicit ackno
 | `xyz-metres.v1` | `camera.pointcloud` returns H × W × 3 float32 XYZ in metres in the aligned camera frame |
 | `idle-shift.v1` | Optional `duration_s` from 1 to 30 seconds. Omit it for one pattern. |
 | `audio-stream.v1` | Appendable speaker handle. `append(samples)` enqueues mono float32 audio at the manifest rate, `flush()` discards pending output and `cancel()` stops the stream. |
+| `audio-stream.v1` with `drainable: true` | For music, `poll()` also reports queued, available and rendered frame counts as `queued_frames`, `available_frames`, `rendered_frames`. Call `finish()` to seal input and wait for device completion. A temporarily empty queue stays open. |
 | `mono-f32.v1` | `audio.input` returns the latest mono float32 block. `audio.output` accepts a samples field containing a mono array in [−1, 1] and returns `empty.v1` on completion. Both descriptors include sample_rate in Hz. |
 | `timestamped-png.v1` | PNG with `data_base64`, `mime_type`, source `aspect` and the camera's monotonic capture `timestamp` in seconds |
 

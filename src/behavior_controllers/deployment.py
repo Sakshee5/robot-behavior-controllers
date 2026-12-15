@@ -11,8 +11,8 @@ from .runtime.dependency_resolver import resolve
 DEFAULT_MODEL = Path("assets/models/yolo26s.onnx")
 
 
-def build(path, *, model=None, robot_port=8764, adapter=None, enable=()):
-    deployment = profile(path, enable=enable)
+def build(path, *, model=None, robot_port=8764, adapter=None):
+    deployment = profile(path)
     connect = connector(adapter)
     providers = connect(deployment.robot, robot_port, config=deployment.config)
     return plan_from_profile(deployment, providers, model)
