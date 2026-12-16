@@ -366,7 +366,7 @@ function renderRun(parent, run, expanded) {
 let current;
 let lastActivity = -Infinity;
 function activity() {
-  if (current?.temporary_wake && current.mode === 'awake' && performance.now() - lastActivity >= 1000) {
+  if (current?.sleep_enabled && current.mode === 'awake' && performance.now() - lastActivity >= 1000) {
     lastActivity = performance.now();
     api('actions/activity', {}).catch(error => notify(error.message));
   }

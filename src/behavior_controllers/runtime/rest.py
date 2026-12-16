@@ -96,12 +96,12 @@ class RestControl:
         if run is self.run:
             if not self.runtime.fault and not self.runtime.closing:
                 self.mode = "awake"
-                self.runtime.sleep.activity()
+                if run.cancel_reason:
+                    self.runtime.sleep.activity()
             self.run = None
 
     def wake(self):
         if self.run is None or not self.runtime.ready:
             raise ValueError("Lamp is not resting or controller is unavailable")
-        self.runtime.sleep.wake()
         self.run.cancel()
         return self.run.receipt()

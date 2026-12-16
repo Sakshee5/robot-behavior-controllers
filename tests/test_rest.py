@@ -40,11 +40,12 @@ class ReminderTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the lamp adapter")
 class RestTests(OfflineTestCase):
-    def make(self, hour=12, full=False):
+    def make(self, hour=12, full=False, extra=()):
         self.now = 100.0
         self.wall = datetime(2026, 12, 14, hour).timestamp()
         names = None if full else [
-            "scheduler", "rest", "droop", "neutral", "acknowledge", "set_reminder", "cancel_reminder", "list_reminders"]
+            "scheduler", "rest", "droop", "neutral", "acknowledge",
+            "set_reminder", "cancel_reminder", "list_reminders", *extra]
         plan, factory = local_plan(names=names, clock=lambda: self.now)
         plan.sleep = SleepWindow(enabled=True)
         self.robot = plan.providers["robot"].robot
@@ -123,6 +124,53 @@ class RestTests(OfflineTestCase):
         self.assertEqual(self.rt.rest.run.handler.mode, "sleep")
         self.assertIs(self.robot.rest_owner, owner)
         self.assertEqual(self.rt.rest.mode, "asleep")
+
+    def test_idle_at_bedtime_sleeps_immediately(self):
+        self.make(22)
+        self.advance(3000)
+        self.rt.start("list_reminders")
+        self.advance(599)
+        self.assertEqual(self.rt.rest.mode, "awake")
+        self.advance(1)
+        self.until("asleep")
+
+    def test_speech_before_and_after_bedtime_defers_sleep(self):
+        self.make(22, extra=("voice_session",))
+        speech = self.rt.by_name("voice_session").handler.tools.speech
+        speech.set()
+        self.advance(3540)  # 22:59
+        self.advance(60)
+        self.assertEqual(self.rt.rest.mode, "awake")
+        speech.set()
+        self.advance(120)  # 23:02
+        self.advance(599)
+        self.assertEqual(self.rt.rest.mode, "awake")
+        self.advance(1)
+        self.until("asleep")
+
+    def test_bedtime_counts_elapsed_inactivity_before_window(self):
+        self.make(22)
+        self.advance(3300)  # 22:55
+        self.rt.start("list_reminders")
+        self.advance(299)
+        self.assertIsNone(self.rt.sleep.override_until)
+        self.advance(300)
+        self.assertEqual(self.rt.rest.mode, "awake")
+        self.assertIsNotNone(self.rt.sleep.override_until)
+        self.advance(1)  # 23:05
+        self.until("asleep")
+
+    def test_active_request_keeps_lamp_awake_at_bedtime(self):
+        self.make(22)
+        self.advance(2940)  # 22:49
+        action = self.rt.start("acknowledge", {"cycles": 3})
+        self.advance(660)
+        self.assertEqual(self.rt.rest.mode, "awake")
+        self.rt.cancel(action["run_id"])
+        self.advance(599)
+        self.assertEqual(self.rt.rest.mode, "awake")
+        self.advance(1)
+        self.until("asleep")
 
     def test_manual_override_activity_then_morning(self):
         self.make(23)

@@ -35,20 +35,26 @@ class SleepPolicy:
         self.window = window
         self.clock = clock
         self.wall_clock = wall_clock
-        self.override_until = None
+        self._idle_deadline = None
 
     def in_window(self):
         return self.window.contains(self.wall_clock())
 
-    def wake(self):
-        self.override_until = self.clock() + self.window.inactivity_timeout_s if self.in_window() else None
-
     def activity(self):
-        if self.override_until is not None:
-            self.wake()
+        # Activity before bedtime counts toward the same timeout as a manual wake.
+        if self.window.enabled:
+            self._idle_deadline = self.clock() + self.window.inactivity_timeout_s
+
+    def begin_rest(self):
+        # A nap that crosses bedtime should stay asleep even after a recent request.
+        self._idle_deadline = None
+
+    def idle(self):
+        return self._idle_deadline is None or self.clock() >= self._idle_deadline
+
+    @property
+    def override_until(self):
+        return self._idle_deadline if self.in_window() and not self.idle() else None
 
     def due(self):
-        if not self.in_window():
-            self.override_until = None
-            return False
-        return self.override_until is None or self.clock() >= self.override_until
+        return self.in_window() and self.idle()

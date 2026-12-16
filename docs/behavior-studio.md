@@ -43,7 +43,7 @@ While awake, the laptop profile sends continuous microphone audio to OpenAI. Cam
 
 To keep the camera and microphone closed from the first instant the SDK starts, add `--start-asleep` to the SDK serve command. The standard SDK command opens configured devices before the controller connects.
 
-In Studio choose **Take a nap** and enter minutes. **Wake up** ends the nap early. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) enables sleep from 11 PM to 7 AM local time. Waking during bedtime grants ten minutes of inactivity before sleep resumes. Set `sleep.enabled` to false to disable automatic bedtime.
+In Studio choose **Take a nap** and enter minutes. **Wake up** ends the nap early. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) enables sleep from 11 PM to 7 AM local time. Noodle sleeps after ten minutes of inactivity, including time before 11 PM. If you last spoke at 10:58 PM, Noodle stays awake until 11:08 PM. Waking Noodle manually restarts the timer. Set `sleep.enabled` to false to disable automatic bedtime.
 
 Choose **Set reminder** to schedule a message once, at intervals or daily. For water, choose **Interval**, **120** minutes and **Bottle**. **List reminders** shows upcoming reminders, recent messages and cancel buttons. See the [implementation plan and operating details](rest-and-reminders.md) for persistence, privacy and tests.
 

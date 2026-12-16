@@ -239,7 +239,7 @@ class Runtime:
         self._dispatch_background(yielding)
 
     def _advance_foreground(self):
-        if self.sleep.override_until is not None and any(r.requested and r.name != "rest" for r in self.active.values()):
+        if self.sleep.window.enabled and any(r.requested and r.name != "rest" for r in self.active.values()):
             self.sleep.activity()
         for run in list(self.active.values()):
             if run.parent is None and not run.paused:

@@ -17,6 +17,7 @@ class Rest(BehaviorHandler):
         self.duration = arguments.get("duration_s")
 
     def start(self):
+        self.ctx.sleep.begin_rest()
         self.ctx.runtime.rest.mode = "asleep"
         if self.mode == "nap":
             self.deadline = self.ctx.clock() + self.duration
