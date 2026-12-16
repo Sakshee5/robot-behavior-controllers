@@ -116,7 +116,7 @@ class LiveWorker:
 
     def start(self):
         if not os.environ.get("OPENAI_API_KEY"):
-            raise ValueError("Export OPENAI_API_KEY to start GPT-Live")
+            raise ValueError("Set OPENAI_API_KEY in .env or the environment to start GPT-Live")
         self.worker.start()
 
     def _run(self):

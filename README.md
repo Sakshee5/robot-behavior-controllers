@@ -30,7 +30,15 @@ if ((Get-FileHash $model).Hash -ne "c72bc5ad4e7f7c87666a051d0f01fc02d084688c1ca7
 
 The launcher automatically loads the sole installed adapter. If several are installed, add `--adapter lamp` to the controller command. After an exact `uv sync`, reinstall the adapter or use `uv run --with-editable ../robot_lamp_sdk behaviors serve lamp_noodle/laptop` for a single run. Exit any interactive Noodle prompt before serving the same devices.
 
-**Before running the laptop controller**, set `OPENAI_API_KEY` in the controller terminal. Both `ready` and `serve` start a live voice session when the lamp is awake. This sends continuous microphone audio to OpenAI, including during music and dances. Use `check` to validate the profile without starting a conversation.
+**Before running the laptop controller**, create `.env` in the controller checkout and replace the placeholder with your key.
+
+```dotenv
+OPENAI_API_KEY=your_openai_api_key
+```
+
+The `behaviors` command automatically reads `.env` from the directory where you run it. Existing shell variables take precedence. The file is gitignored and you can omit it if you already set the keys in your shell. Restart the controller after editing it.
+
+Both `ready` and `serve` start a live voice session when the lamp is awake. This sends continuous microphone audio to OpenAI, including during music and dances. Use `check` to validate the profile without starting a conversation.
 
 | Terminal | Command |
 |---|---|
@@ -45,16 +53,20 @@ Open [Behavior studio](http://127.0.0.1:8765/). Use the sidebar button to show o
 
 Drag the simulator to orbit, scroll to zoom and double-click to reset the view. Expand the simulator or camera for a closer look. Open a **Behavior trace** entry to inspect its trigger, resource claims and elapsed time at each event. Captured frames can be reopened from recent runs. Each dance moves the lamp to neutral if needed, then starts the choreography, lights and music together. Use **Stop** on the active run to cancel all three. Stop each process with Ctrl+C in its own terminal.
 
-## Music in Studio
+## Music
 
-Open **Play music** in [Studio](http://127.0.0.1:8765/) and choose one of two ways to listen.
+You can ask Noodle to play a song or use **Play music** in the [local web dashboard](http://127.0.0.1:8765/). Both use the same [search and playback behaviors](#music-requests).
 
 - **Play offline demo** generates a 16-second tune locally. Try **Acknowledge** during playback. The lamp nods, then resumes swaying while the tune continues. Uncheck **Sway when free** before starting for audio alone.
 - **Search Audius** sends the song title and optional artist to [Audius](https://docs.audius.co/api/). Choose a recording by title and artist to start playback. Search leaves the speaker free, even if there is only one match. **Stop search** or closing the dialog cancels a pending search.
 
-Use **Stop** on the active run to end playback. The laptop voice session keeps sending microphone audio to OpenAI, even during the local demo, and may pick up the music. Spoken replies are muted during playback. Voice cannot start or stop music.
+### Music by voice
 
-The standard install includes PyAV. Use a lamp SDK that supports [streaming and sway](docs/adapter-v1.md#music-playback). Public tracks need no Audius key. You can set `AUDIUS_API_KEY` in the controller environment for higher rate limits. Only searches and track selections contact Audius. Playback uses the lamp speaker and supports one track at a time. Spotify libraries, playlists and queues are unsupported.
+Try “Play Jenny by Steve Aoki and 3LAU” or “Play the offline demo without swaying.” For a song request, Noodle searches Audius, plays a clear match and asks which recording you mean if several fit. “Search for Jenny” asks for results only. You can then choose a track in conversation.
+
+For music you requested in this conversation, say “Stop the music” to end playback or “Cancel the search” while waiting. You can always use **Stop** on the active run in Studio. The laptop microphone keeps sending audio to OpenAI and may pick up the song. Noodle can hear requests while playing, but its spoken replies are muted until playback ends.
+
+The standard install includes PyAV. Use a lamp SDK that supports [streaming and sway](docs/adapter-v1.md#music-playback). Public tracks need no Audius key. You can add `AUDIUS_API_KEY` to `.env` for higher rate limits. Only searches and track selections contact Audius. Playback uses the lamp speaker and supports one track at a time. Spotify libraries, playlists and queues are unsupported.
 
 ## Automatic behaviors and voice
 

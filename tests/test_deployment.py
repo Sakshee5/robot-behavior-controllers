@@ -1,10 +1,12 @@
 """Exercise deployment without any hardware SDK installed."""
+import os
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from behavior_controllers import __main__ as cli
 from behavior_controllers.adapters.discovery import connector
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.playback import playback_behavior
@@ -43,6 +45,25 @@ def provider():
     device.open.return_value = nullcontext(device)
     device.start.return_value.poll.return_value = {"status": "completed", "result": {"parked": True}}
     return device
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_cli_loads_local_dotenv_without_overwriting_shell_variables(self):
+        with TemporaryDirectory() as folder, patch.object(Path, "cwd", return_value=Path(folder)), \
+                patch.dict(os.environ, {"OPENAI_API_KEY": "shell"}, clear=True), \
+                patch("sys.argv", ["behaviors", "check", "cart/office"]), patch("builtins.print"), \
+                patch.object(cli, "logging"), patch.object(cli, "build") as build:
+            plan = Mock()
+            plan.describe.return_value = {}
+            build.return_value = (plan, None)
+            cli.main()
+            self.assertNotIn("AUDIUS_API_KEY", os.environ)
+            (Path(folder) / ".env").write_text(
+                "OPENAI_API_KEY=file\nAUDIUS_API_KEY='music'\n", encoding="utf-8-sig"
+            )
+            cli.main()
+            self.assertEqual(os.environ["OPENAI_API_KEY"], "shell")
+            self.assertEqual(os.environ["AUDIUS_API_KEY"], "music")
 
 
 class ProfileFormatTests(unittest.TestCase):

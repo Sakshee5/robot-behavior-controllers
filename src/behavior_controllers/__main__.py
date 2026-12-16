@@ -5,6 +5,8 @@ import json
 import logging
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from .deployment import DEFAULT_MODEL, build
 from .runtime.controller import Runtime
 
@@ -21,6 +23,7 @@ def main():
     logging.basicConfig(format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("behavior_controllers.behaviors.follow_object").setLevel(logging.INFO)
     try:
+        load_dotenv(Path.cwd() / ".env", override=False, encoding="utf-8-sig")
         plan, factory = build(args.profile, model=args.model, robot_port=args.robot_port, adapter=args.adapter)
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))

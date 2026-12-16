@@ -138,6 +138,100 @@ class LaptopTests(LaptopTestCase):
             if response["type"] == "response.item.create":
                 return json.loads(response["item"]["output"])
 
+    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    def test_voice_search_waits_for_results_then_plays_selected_track_and_stops(self, worker):
+        tracks = [{"id": "one", "title": "Clouds", "artist": "Mira"},
+                  {"id": "two", "title": "Clouds", "artist": "Kai"}]
+        search = worker.return_value
+        search.read.return_value = None
+        query = {"name": "search_music", "arguments": {"query": "Clouds"}, "user_requested": True}
+        self.assertIsNone(self.call("find", query))
+        run = self.rt.by_name("search_music")
+        self.assertIsNotNone(run)
+        self.assertFalse(self.voice.handler.lent)
+        self.assertTrue(self.tools.replies.empty())
+
+        search.read.return_value = ("results", tracks)
+        self.rt.tick()
+        self.rt.tick()
+        reply = self.tools.replies.get_nowait()
+        self.assertEqual(reply["type"], "response.item.create")
+        self.assertEqual(reply["item"]["call_id"], "find")
+        receipt = json.loads(reply["item"]["output"])
+        self.assertEqual(receipt["status"], "SUCCESS")
+        self.assertEqual(receipt["run_id"], run.id)
+        self.assertEqual(receipt["result"]["tracks"], tracks)
+        self.assertEqual(self.tools.replies.get_nowait(), {"type": "response.create"})
+        self.assertTrue(self.tools.replies.empty())
+        self.assertIsNone(self.rt.by_name("play_music"))
+        self.assertFalse(self.voice.handler.lent)
+
+        play = {"name": "play_music", "user_requested": True,
+                "arguments": {"search_id": run.id, "track_id": "two", "sway": False}}
+        worker.return_value = source = MagicMock()
+        source.read.return_value = None
+        self.robot.speaker.stream.return_value = sink = MagicMock()
+        sink.poll.return_value = dict(status="running", available_frames=48000, queued_frames=0, rendered_frames=0)
+        song = self.call("play", play)
+        self.assertEqual(song["status"], "RUNNING", song)
+        self.assertEqual(worker.call_args.args[1:], ("two", 48000))
+        self.assertTrue(self.voice.handler.lent)
+        self.assertFalse(self.rt.by_name("play_music").handler.sway)
+        self.voice.handler.audio.take_input()
+        denied = self.call("auto-stop", {"run_id": song["run_id"]}, name="cancel_run")
+        self.assertEqual(denied["status"], "FAILED")
+        self.assertTrue(self.voice.handler.audio.take_input())
+        self.assertTrue(self.voice.handler.lent)
+        self.call("stop", {"run_id": song["run_id"], "user_requested": True}, name="cancel_run")
+        self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
+        self.assertFalse(self.voice.handler.lent)
+        source.close.assert_called_once()
+        sink.cancel.assert_called_once()
+
+    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    def test_voice_can_cancel_a_pending_search(self, worker):
+        worker.return_value.read.return_value = None
+        find = {"name": "search_music", "arguments": {"query": "Rain"}, "user_requested": True}
+        with patch.object(self.tools, "commentary", wraps=self.tools.commentary) as notify:
+            self.assertIsNone(self.call("find", find))
+        run = self.rt.by_name("search_music")
+        pending = notify.call_args.args[0]
+        self.assertEqual(pending["run_id"], run.id)
+        self.call("stop", {"run_id": pending["run_id"], "user_requested": True}, name="cancel_run")
+        self.assertEqual(self.rt.get(run.id)["status"], "CANCELLED")
+        worker.return_value.close.assert_called_once()
+        self.assertFalse(self.voice.handler.lent)
+        self.assertIsNone(self.rt.by_name("play_music"))
+
+    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    def test_music_requires_direct_requests_and_conversation_ownership(self, worker):
+        find = {"name": "search_music", "arguments": {"query": "Clouds"}}
+        demo = {"name": "play_music", "arguments": {"demo": True}}
+        for values in (find, demo):
+            self.assertEqual(self.call(values["name"], values)["status"], "FAILED")
+        worker.assert_not_called()
+        self.assertFalse(self.voice.handler.lent)
+        song = self.rt.start("play_music", demo["arguments"])
+        stop = {"run_id": song["run_id"], "user_requested": True}
+        self.assertEqual(self.call("stop", stop, name="cancel_run")["status"], "FAILED")
+        self.assertEqual(self.rt.get(song["run_id"])["status"], "RUNNING")
+        self.rt.cancel(song["run_id"])
+
+    def test_voice_can_play_and_stop_demo_by_id(self):
+        tools = session_start(self.tools, 24000)["session"]["delegation"]["responses"]["tools"]
+        variants = next(tool for tool in tools if tool["name"] == "run_behavior")["parameters"]["anyOf"]
+        by_name = {v["properties"]["name"]["enum"][0]: v["properties"] for v in variants}
+        for name in ("search_music", "play_music"):
+            spec = self.rt.plan.entries[name].spec
+            self.assertEqual(by_name[name]["name"]["description"], spec.description)
+            self.assertEqual(by_name[name]["arguments"], spec.arguments)
+        demo = {"name": "play_music", "arguments": {"demo": True}, "user_requested": True}
+        song = self.call("demo", demo)
+        self.assertEqual(song["status"], "RUNNING", song)
+        self.call("stop", {"run_id": song["run_id"], "user_requested": True}, name="cancel_run")
+        self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
+        self.robot.speaker.play.return_value.cancel.assert_called_once()
+
     def test_water_reminder_notifies_voice_while_follow_owns_motion(self):
         self.rt.reminders.clock = lambda: 1800000000 + self.now
         values = {"name": "set_reminder", "arguments": {
