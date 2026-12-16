@@ -19,7 +19,7 @@ class GreetPerson(FaceTarget):
 
 SPEC = Behavior(
     "greet_person", handler=GreetPerson,
-    description="Turn toward one fresh face, blink and settle back at neutral.",
+    description="Turn toward a person, blink a welcome and return to neutral. Requires one fresh face detection.",
     triggers=(EXPLICIT, on_event("face_alert", source="detect_face")),
     dependencies=(FACES, playback("greet_image", input="image-point.v1")),
     preconditions=FACE_PRECONDITIONS,

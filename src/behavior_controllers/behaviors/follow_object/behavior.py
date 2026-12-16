@@ -110,7 +110,10 @@ SPEC = Behavior(
     triggers=(EXPLICIT, on_event("object_alert", source="detect_objects")),
     emits={"object_follow_started": OBJECT_ARGS},
     presentation={"icon": "target"},
-    description="Keep the light on a moving object. Only one object of the selected type can be in view.",
+    description=(
+        "Keep the beam aimed at one visible object as it moves, without changing brightness. "
+        "Requires a single fresh match. Continues until stopped, the target is lost or the choice becomes ambiguous."
+    ),
     preconditions=(
         Condition("stale_detections", lambda h: h.fresh),
         Condition("target_unavailable", Follow.has_target),

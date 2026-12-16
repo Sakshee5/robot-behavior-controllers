@@ -2,6 +2,6 @@ from ..helpers.playback import playback_behavior
 
 SPEC = playback_behavior(
     "spin",
-    description="Spin the shade.",
+    description="Make a broad, playful sweep of the base from left to right. Starts and ends at neutral.",
     presentation={"group": "Gestures"},
 )

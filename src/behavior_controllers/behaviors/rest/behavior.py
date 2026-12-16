@@ -36,7 +36,11 @@ class Rest(BehaviorHandler):
 
 
 SPEC = Behavior(
-    "rest", handler=Rest, description="Take a requested nap for duration_s seconds. Sleep is scheduled automatically.",
+    "rest", handler=Rest,
+    description=(
+        "Take a requested nap with mode nap and duration_s in seconds. Camera and voice stop during rest. "
+        "Waking starts a fresh conversation. The scheduler controls overnight sleep."
+    ),
     triggers=(EXPLICIT, on_event("sleep_due", source="scheduler")),
     dependencies=(shared_session("rest_control"),),
     arguments={"type": "object", "additionalProperties": False, "properties": {

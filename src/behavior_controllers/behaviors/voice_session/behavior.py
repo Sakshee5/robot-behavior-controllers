@@ -112,7 +112,7 @@ SAMPLE_RATE = {"type": "integer", "minimum": 1}
 
 SPEC = launch_service(
     "voice_session", VoiceSession, ready_timeout_s=30,
-    description="Listen, converse and request lamp actions over live audio.",
+    description="Converse over live audio, respond to notices and delegate actions to enabled behaviors.",
     dependencies=(
         stream("audio.input", "mono-f32.v1", metadata={
             "required": ["ordered", "sample_rate"],

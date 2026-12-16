@@ -69,6 +69,10 @@ class Detect(CameraWorker):
 SPEC = launch_service(
     "detect_objects",
     Detect,
+    description=(
+        "Track objects across camera frames for pointing and following. "
+        "Signal sustained sightings of configured targets for automatic following."
+    ),
     invariants=CAMERA_INVARIANTS,
     dependencies=(
         stream("camera.rgb", "bgr8.v1"),

@@ -24,7 +24,14 @@ CUE = fields({"type": {"const": "point_at_object"}, "object": {"type": "string",
               "duration_s": {"type": "number", "minimum": 0.1, "maximum": 30}}, ["type", "object"])
 MESSAGE = {"type": "string", "minLength": 1, "maxLength": 240, "pattern": r"\S"}
 ID = {"type": "string", "pattern": "^[0-9a-f]{32}$"}
-CREATE = fields({"message": MESSAGE, "schedule": SCHEDULE, "cue": CUE}, ["message", "schedule"])
+CREATE = fields({
+    "message": {**MESSAGE, "description": "Words to deliver. Keep scheduling and gesture instructions separate."},
+    "schedule": SCHEDULE,
+    "cue": {**CUE, "description": (
+        "Optional pointing at delivery. Choose a supported object that clearly helps with the task, "
+        "even if implied. Omit for speech only, stillness or an uncertain association."
+    )},
+}, ["message", "schedule"])
 RECORD = fields({**CREATE["properties"], "id": ID, "next_due": {"type": "number", "minimum": 0}},
                 ["id", "message", "schedule", "next_due"])
 DUE = fields({"id": ID, "message": MESSAGE, "cue": CUE}, ["id", "message"])

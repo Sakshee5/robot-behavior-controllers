@@ -10,6 +10,6 @@ class ListReminders(ReminderCommand):
 SPEC = Behavior(
     "list_reminders", "immediate", ListReminders,
     dependencies=(REMINDERS,),
-    description="List reminder IDs and upcoming times.",
+    description="List messages, schedules, optional cues and cancellation IDs in order of next delivery.",
     presentation={"group": "Reminders"},
 )

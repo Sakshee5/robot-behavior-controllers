@@ -25,7 +25,7 @@ SPEC = Behavior(
     "immediate",
     Capture,
     presentation={"icon": "camera"},
-    description="Capture the current camera frame as a PNG.",
+    description="Return a fresh camera frame as a base64-encoded PNG. Reject stale frames.",
     dependencies=(
         operation("capture_frame", output="timestamped-png.v1", access="read"),
     ),

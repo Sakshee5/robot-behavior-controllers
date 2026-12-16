@@ -12,6 +12,6 @@ SPEC = Behavior(
     "cancel_reminder", "immediate", CancelReminder,
     arguments=fields({"id": ID}, ["id"]),
     dependencies=(REMINDERS,),
-    description="Cancel the specified reminder.",
+    description="Cancel by ID from list_reminders. Cancelling a repeat ends all future occurrences.",
     presentation={"group": "Reminders"},
 )

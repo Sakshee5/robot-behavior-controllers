@@ -5,7 +5,7 @@ SPEC = repeated(
     adjustable=True,
     presentation={"icon": "check"},
     description=(
-        "Nod to acknowledge. Set cycles to the requested number of nods. "
-        "Otherwise use 3 by default, 1 or 2 for a subtle response, or 4 or 5 for emphasis."
+        "Nod the shade and return to the starting angle. A single nod can quietly signal understanding. "
+        "Repeat for emphasis. Set cycles to the requested count (default 3)."
     ),
 )

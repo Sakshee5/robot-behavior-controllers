@@ -4,6 +4,9 @@ from ..helpers.playback import playback_behavior
 SPEC = playback_behavior(
     "droop",
     triggers=(EXPLICIT, CHILD),
-    description="Lower the shade into a drooping pose.",
+    description=(
+        "Lower the shade and hold a slouch to convey weariness or disappointment. "
+        "The pose lasts until another movement changes it."
+    ),
     presentation={"group": "Poses"},
 )

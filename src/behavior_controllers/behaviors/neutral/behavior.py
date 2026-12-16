@@ -4,5 +4,5 @@ from ..helpers.playback import playback_behavior
 SPEC = playback_behavior(
     "neutral",
     triggers=(EXPLICIT, CHILD),
-    description="Return to the resting pose and hold it.",
+    description="Return to the relaxed resting pose and hold it. Leaves brightness and color unchanged.",
 )

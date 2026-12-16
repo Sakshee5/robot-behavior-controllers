@@ -27,7 +27,10 @@ class PointAtObject(ObjectTarget):
 
 SPEC = Behavior(
     "point_at_object", handler=PointAtObject,
-    description="Point briefly at one visible object, then return to neutral.",
+    description=(
+        "Draw attention to one object by aiming the shade briefly, then return to neutral. "
+        "Requires one fresh match of the chosen type. Holds the aim for duration_s (default 3) without tracking."
+    ),
     arguments={
         **OBJECT_ARGS,
         "properties": {

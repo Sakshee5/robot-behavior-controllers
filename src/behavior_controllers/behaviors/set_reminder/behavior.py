@@ -12,6 +12,9 @@ SPEC = Behavior(
     "set_reminder", "immediate", SetReminder,
     arguments=CREATE,
     dependencies=(REMINDERS,),
-    description="Schedule a requested reminder once, every interval or daily at local HH:MM.",
+    description=(
+        "Save a requested message once, at an interval or daily at local HH:MM. "
+        "An optional cue can draw attention to a relevant object at delivery. Visibility is checked then."
+    ),
     presentation={"group": "Reminders"},
 )

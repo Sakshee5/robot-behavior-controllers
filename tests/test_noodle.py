@@ -217,20 +217,53 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(self.rt.get(song["run_id"])["status"], "RUNNING")
         self.rt.cancel(song["run_id"])
 
-    def test_voice_can_play_and_stop_demo_by_id(self):
+    def test_planner_receives_descriptions_and_arguments_for_all_enabled_commands(self):
         tools = session_start(self.tools, 24000)["session"]["delegation"]["responses"]["tools"]
         variants = next(tool for tool in tools if tool["name"] == "run_behavior")["parameters"]["anyOf"]
         by_name = {v["properties"]["name"]["enum"][0]: v["properties"] for v in variants}
-        for name in ("search_music", "play_music"):
-            spec = self.rt.plan.entries[name].spec
-            self.assertEqual(by_name[name]["name"]["description"], spec.description)
-            self.assertEqual(by_name[name]["arguments"], spec.arguments)
+        commands = self.rt.requests.commands(self.voice)
+        self.assertCountEqual(by_name, commands)
+        for name, spec in commands.items():
+            with self.subTest(name=name):
+                self.assertTrue(spec.description.strip())
+                self.assertEqual(by_name[name]["name"]["description"], spec.description)
+                self.assertEqual(by_name[name]["arguments"], spec.arguments)
+
+    def test_voice_can_play_and_stop_demo_by_id(self):
         demo = {"name": "play_music", "arguments": {"demo": True}, "user_requested": True}
         song = self.call("demo", demo)
         self.assertEqual(song["status"], "RUNNING", song)
         self.call("stop", {"run_id": song["run_id"], "user_requested": True}, name="cancel_run")
         self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
         self.robot.speaker.play.return_value.cancel.assert_called_once()
+
+    def test_reminder_cue_uses_the_scene_at_delivery(self):
+        self.rt.reminders.clock = lambda: 1800000000 + self.now
+        self.sample(0)
+        cue = {"type": "point_at_object", "object": "potted plant"}
+        args = {"message": "Check the soil", "schedule": {"type": "once", "after_s": 10}, "cue": cue}
+        reply = self.call("schedule", {"name": "set_reminder", "arguments": args, "user_requested": True})
+        self.assertEqual(reply["status"], "SUCCESS", reply)
+        self.assertEqual(reply["result"]["cue"], cue)
+        self.assertIsNone(self.rt.by_name("point_at_object"))
+
+        self.sample(10, BOTTLE, Box("potted plant", .7, .4, .2, .2))
+        self.rt.tick()
+        self.assertEqual(self.rt.by_name("point_at_object").arguments["object"], cue["object"])
+        notice, = [r for r in self.tools.replies.queue if "reminder_due" in r.get("content", "")]
+        self.assertEqual(json.loads(notice["content"]), {"event": "reminder_due", "message": args["message"]})
+
+    def test_reminder_without_cue_never_acts_on_the_message(self):
+        self.rt.reminders.clock = lambda: 1800000000 + self.now
+        args = {"message": "Point at the bottle", "schedule": {"type": "once", "after_s": 10}}
+        reply = self.call("speech", {"name": "set_reminder", "arguments": args, "user_requested": True})
+        self.assertEqual(reply["status"], "SUCCESS", reply)
+        self.assertNotIn("cue", reply["result"])
+        self.sample(10, BOTTLE)
+        self.rt.tick()
+        self.assertIsNone(self.rt.by_name("point_at_object"))
+        notice, = [r for r in self.tools.replies.queue if "reminder_due" in r.get("content", "")]
+        self.assertEqual(json.loads(notice["content"])["message"], args["message"])
 
     def test_water_reminder_notifies_voice_while_follow_owns_motion(self):
         self.rt.reminders.clock = lambda: 1800000000 + self.now

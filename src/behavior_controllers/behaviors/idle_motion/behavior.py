@@ -26,7 +26,7 @@ class IdleMotion(BehaviorHandler):
 
 SPEC = Behavior(
     "idle_motion", handler=IdleMotion,
-    description="Make a short spontaneous movement until foreground work needs the joints.",
+    description="Shift posture briefly during an idle period. Yield motion when another behavior needs the joints.",
     triggers=(on_event("idle_motion_due", source="scheduler"),),
     arguments=IDLE_EVENT,
     resources=ResourcePolicy(yield_to_optional=True),

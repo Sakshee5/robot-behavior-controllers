@@ -35,7 +35,7 @@ class Scheduler(BehaviorHandler):
 
 SPEC = launch_service(
     "scheduler", Scheduler, ready_timeout_s=1,
-    description="Schedule idle movement, overnight sleep and reminders.",
+    description="Schedule idle shifts, sleep and reminders. Send due notices independently of optional pointing.",
     provides=REMINDER_SERVICE,
     delegates=("point_at_object",),
     emits={"idle_motion_due": IDLE_EVENT, "reminder_due": DUE,
