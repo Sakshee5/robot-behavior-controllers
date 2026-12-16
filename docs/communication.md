@@ -29,9 +29,9 @@ Python prompt                          robot serve (SDK process)
 
 In interactive mode, the [Python prompt](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/sim/console.py) holds a live [Robot](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/src/robot.py) object. Calling `robot.execute("nod")` starts the gesture in the same process and returns a start receipt. Use `handle = robot.start("nod")` when you want to call `handle.poll()` or `handle.cancel()` later.
 
-In coordinated mode, the SDK process owns the devices. The controller process decides which behaviors may use them. The dashboard talks to the [controller's HTTP API](../README.md#api). The adapter client talks to the SDK service on a separate port. Both ports above are defaults. See the [two-terminal setup](../README.md#run-coordinated-behaviors).
+In coordinated mode, the SDK process owns the devices. The controller process decides which behaviors may use them. The dashboard talks to the [controller's HTTP API](api.md). The adapter client talks to the SDK service on a separate port. Both ports above are defaults. See the [two-terminal setup](getting-started.md#start-noodle-and-the-controller).
 
-A Python program can also [connect to the running lamp service](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/docs/adapter.md#connect-a-python-client) without the controller. That path uses the same TCP client. Direct commands bypass the controller's resource checks and can interrupt its outputs.
+A Python program can also [connect to the running lamp service](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/ADAPTER.md#connect-a-python-client) without the controller. That path uses the same TCP client. Direct commands bypass the controller's resource checks and can interrupt its outputs.
 
 ## Trace one command from the dashboard to the SDK
 
@@ -72,7 +72,9 @@ Raw frames and audio use binary buffers. [Capture frame](../src/behavior_control
 
 ## Voice sessions and permissions
 
-The [laptop profile](../README.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session/behavior.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
+The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session/behavior.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
+
+The standard install includes the WebSocket client. `voice_session` needs access to its configured models and an ordered microphone stream. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
 
 ### How a spoken request reaches the lamp
 
@@ -83,7 +85,7 @@ The [laptop profile](../README.md#automatic-behaviors-and-voice) starts one [voi
 
 **Stopping a follow.** Voice can stop an active follow it started in the current conversation. On a direct request it can also stop an automatic book follow by passing the alert's run ID and `user_requested: true` to `cancel_run`. If Studio started tracking a bottle and voice reuses that run, Studio retains control. Reuse gives voice no cancellation rights.
 
-**Finding a song.** The delegation model sees the [same music behaviors and arguments](../README.md#music-requests) as the dashboard. It calls `search_music` through `run_behavior`. The tool returns the track list when the search finishes, so the model can clarify an ambiguous match or call `play_music` with the search run ID and selected track ID. Music calls require `user_requested: true`. Voice can use `cancel_run` with the run ID to stop a search or song it started in this conversation.
+**Finding a song.** The delegation model sees the [same music behaviors and arguments](api.md#music-requests) as the dashboard. It calls `search_music` through `run_behavior`. The tool returns the track list when the search finishes, so the model can clarify an ambiguous match or call `play_music` with the search run ID and selected track ID. Music calls require `user_requested: true`. Voice can use `cancel_run` with the run ID to stop a search or song it started in this conversation.
 
 **During a dance or music playback.** Lending the speaker cancels current speech and discards buffered output. The `play_music` loan is separate from the dance loans. Searching for a song leaves the speaker with voice. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, speech starts fresh.
 

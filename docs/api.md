@@ -1,0 +1,59 @@
+# Controller HTTP API
+
+[All guides](../README.md#explore-the-docs) · [First request](#start-a-behavior) · [Endpoints](#endpoints) · [Object tracking](#follow-an-object) · [Music](#music-requests)
+
+[Start the controller](getting-started.md#start-noodle-and-the-controller) before making requests. The default base URL is `http://127.0.0.1:8765`. Send POST bodies as JSON with `Content-Type: application/json`.
+
+## Start a behavior
+
+Use PowerShell to request one nod, then read its [run receipt](behavior-contract.md#one-run-from-request-to-receipt). A successful HTTP response can describe a run that is still in progress. Inspect `status` and `reason` for the outcome.
+
+```powershell
+$base = "http://127.0.0.1:8765/api/v1"
+$body = '{"name":"acknowledge","arguments":{"cycles":1}}'
+$run = Invoke-RestMethod -Method Post -Uri "$base/actions/run_behavior" -ContentType application/json -Body $body
+Invoke-RestMethod -Uri "$base/runs/$($run.run_id)"
+```
+
+To stop an active root run, post `{"run_id":"your-run-id"}` to `/api/v1/actions/cancel_run`. Poll the receipt until the controller finishes cleanup. It keeps the last 128 terminal receipts in memory.
+
+## Endpoints
+
+| Request | Result |
+|---|---|
+| GET /api/v1/actions | Robot ID, config, visualizations, provider manifests, resolved behavior declarations and launch order |
+| GET /api/v1/state | Readiness, active runs, claims and simulated pose. Add `?pose=0` to skip reading the pose. |
+| GET /api/v1/resources | Owners per local resource |
+| POST /api/v1/actions/run_behavior | Start an `explicit` behavior directly from Studio or another API client |
+| GET /api/v1/runs/{run_id} | Live or retained receipt |
+| POST /api/v1/actions/cancel_run | Request cancellation of a root by `run_id` |
+| POST /api/v1/actions/wake_up | Request a wake-up from [rest](behavior-studio.md#naps-sleep-and-reminders) with `{}` |
+| POST /api/v1/actions/activity | Report user activity with `{}` while the controller is ready and awake |
+
+The actions and state responses share a `catalog_id` for each controller instance. Behavior Studio sends this value in the `X-Catalog-Id` header on commands. A stale ID returns HTTP 409 so a command from an old tab cannot start a behavior on a different profile. The header is optional for other clients.
+
+The laptop profile exposes 24 explicit behaviors. Studio groups search and playback under **Play music**, giving 23 actions in the sidebar. Both `neutral` and `droop` also accept child calls. Dances use `neutral` during setup, and `rest` uses `droop` before sleep. See [Choose triggers](adding-a-behavior.md#choose-triggers) for the available start permissions.
+
+## Follow an object
+
+```powershell
+$body = '{"name":"follow_object","arguments":{"object":"bottle"}}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/v1/actions/run_behavior -ContentType application/json -Body $body
+```
+
+**Follow object** takes only `object`. Use a type listed in the [Studio dropdown](behavior-studio.md#follow-an-object) and keep exactly one matching object in view. Multiple matches prevent a start or end an active run with `ambiguous_target`. Objects of other types can remain in view. If the target disappears, steering pauses. Following can resume on the same track for up to one second. Losing the original track ID or exceeding that time ends the run with `target_lost`.
+
+The controller terminal logs one line per follow request. For a fresh frame it shows the match count, confidence and cutoff, plus any competing label that won the same box. Confidence refers to the strongest accepted match, or the highest score for the requested type if none qualified. A stale frame is flagged separately.
+
+An eligible repeated request for the same target reuses its run ID. Requesting a different target while following returns `already_running`. Stop the first run before changing targets.
+
+## Music requests
+
+Send these requests to `POST /api/v1/actions/run_behavior`. Search and playback have separate run IDs. To stop either one, send its `run_id` to `POST /api/v1/actions/cancel_run`.
+
+1. Send `{"name":"search_music","arguments":{"query":"Clouds Mira"}}`. Poll `GET /api/v1/runs/{run_id}` until the search finishes. A successful response contains up to eight public, playable recordings in `result.tracks`.
+2. After the user chooses a recording, send `{"name":"play_music","arguments":{"search_id":"search-run-id","track_id":"abc"}}`. Replace `search-run-id` with the successful search’s `run_id` and `abc` with the chosen entry’s `id`. If the result has expired, search again.
+
+For the local demo, send `{"name":"play_music","arguments":{"demo":true,"sway":false}}`. The optional `sway` argument defaults to `true` for both playback modes.
+
+For the dashboard and voice equivalents, see [Music in Behavior Studio](behavior-studio.md#music).

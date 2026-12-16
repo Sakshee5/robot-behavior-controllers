@@ -89,9 +89,32 @@ During a controller fault, `parallel` groups in cleanup and recovery let indepen
 
 Deadlines are cooperative. The work budget starts at creation and includes admission and setup. Parent deadlines apply to descendants through cancellation. Finalization and recovery have their own budgets so that cancellation can still restore state. At exit timeout the controller stops descendants, closes outstanding handlers and records the fault. A blocking driver or Python hook cannot be forcibly interrupted by this loop. Keep callbacks short and use asynchronous handles or bounded workers.
 
+## Profiles
+
+Use the same `<robot>/<config>` in the [SDK and controller commands](getting-started.md#start-noodle-and-the-controller). For `lamp_noodle/laptop`, each process reads its own file. The robot folder and configuration filename must match for discovery to succeed. Both commands also accept explicit YAML paths.
+
+| Profile | What it decides |
+| --- | --- |
+| Lamp SDK · [`adapter/profiles/lamp_noodle/laptop.yaml`](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/profiles/lamp_noodle/laptop.yaml) | Which devices to open and which streams and operations to offer. |
+| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `sleep` and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
+
+The [laptop profile](../profiles/lamp_noodle/laptop.yaml) uses [YAML anchors and aliases](#yaml-anchors-and-aliases) to reuse lists. For example, `&gestures` names a list and `*gestures` refers to that same list in later rules.
+
+Every profile entry and child call must refer to a registered behavior. To expose an SDK operation, [declare a behavior](adding-a-behavior.md) and enable it in the profile. Include `neutral` in any profile that enables a dance. Enabling `set_reminder`, `list_reminders` or `cancel_reminder` requires `scheduler`. The controller checks these dependencies before opening device sessions.
+
+### Validate a profile
+
+Profiles load at startup. After editing YAML, restart the affected service and restart the controller to repeat discovery. A dashboard tab connected to the same address picks up the new catalog automatically.
+
+- `uv run behaviors check lamp_noodle/laptop` validates the profile against the running service without opening sessions.
+- `uv run behaviors ready lamp_noodle/laptop` opens required providers, waits for workers and shuts down.
+- `uv run behaviors serve lamp_noodle/laptop` also accepts HTTP commands. If a required worker fails, the runtime rejects new work until restarted.
+
+`ready` and `serve` start [voice](communication.md#voice-sessions-and-permissions) when the laptop profile is awake. Use [a profile without voice](getting-started.md#run-without-voice) to omit the session.
+
 ## Resource ownership and concurrency
 
-A controller profile is a YAML mapping with a nonempty `behaviors` list. Only `loans`, `interrupts` and `sleep` may accompany it. Omitting the resource rules grants no loans or interruptions. This subset of the [laptop profile](../profiles/lamp_noodle/laptop.yaml) allows a nod during tracking.
+A [controller profile](#profiles) is a YAML mapping with a nonempty `behaviors` list. Only `loans`, `interrupts` and `sleep` may accompany it. Omitting the resource rules grants no loans or interruptions. This subset of the [laptop profile](../profiles/lamp_noodle/laptop.yaml) allows a nod during tracking.
 
 ```yaml
 behaviors: [detect_objects, follow_object, acknowledge]

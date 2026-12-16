@@ -6,6 +6,7 @@ A **behavior** is the recipe. A **run** is one attempt to follow it. The [dance 
 
 | Question to remember | Where to look in Explorer |
 |---|---|
+| How do I inspect a behavior or a run? | [Explorer](#explore-a-behavior) and [Behavior trace](#read-a-run-in-studio) |
 | Who can start it? | [Start permissions](#start-permissions) |
 | When is the work done? | [Execution type](#execution-type) |
 | What must happen before, during and after? | [Lifecycle](#lifecycle) |
@@ -139,7 +140,7 @@ Follow a bottle to see how data moves between behaviors.
 
 ## Automatic behaviors in the laptop profile
 
-The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts four services when awake. These are two camera detectors, the scheduler and [voice_session](../README.md#automatic-behaviors-and-voice). Each uses [`launch_service()`](../src/behavior_controllers/schema/behavior.py) to declare an ongoing behavior with a launch trigger and a readiness timeout. The controller runs each through the standard behavior lifecycle.
+The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts four services when awake. These are two camera detectors, the scheduler and [voice_session](behavior-studio.md#automatic-behaviors-and-voice). Each uses [`launch_service()`](../src/behavior_controllers/schema/behavior.py) to declare an ongoing behavior with a launch trigger and a readiness timeout. The controller runs each through the standard behavior lifecycle.
 
 The detectors publish their latest observations. Greet person and Point at object use the [face](../src/behavior_controllers/behaviors/helpers/face_target.py) and [object](../src/behavior_controllers/behaviors/helpers/object_target.py) helpers to check for one fresh target before requesting motion. Both actions check again just before moving, since the target can change while they wait. These checks run inside the action and require no separate behavior or voice tool call.
 
@@ -234,6 +235,30 @@ These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.y
 To switch songs, stop the current track or dance first. A second `play_music` request returns `already_running`. Stop, rest and shutdown end both playback and sway. The runtime returns the speaker to an active voice session only after it confirms playback has stopped. If it cannot confirm release, the controller [faults](behavior-contract.md#failure-and-health).
 
 See [resource ownership](behavior-contract.md#resource-ownership-and-concurrency), the [voice tests](../tests/test_noodle.py) and the [music handoff tests](../tests/test_music.py).
+
+## Explore a behavior
+
+Open **Explorer** in Behavior Studio or visit [the lifecycle explorer](http://127.0.0.1:8765/explorer) while the controller runs. The page shows a read-only snapshot of the resolved profile. Reload after restarting the controller. Use **Behavior trace** in Studio to see what actually happened in a run.
+
+- Follow the arrows in **Flow preview** to see the main steps. The animation illustrates their order. It runs independently of the robot and you can pause it.
+- In **Dance gangnam**, select **Neutral** under **Get ready** to follow the child behavior. Use the breadcrumb to return. Open **Technical details** to inspect individual lifecycle phases, checks and implementation details.
+- **Validating** shows preconditions checked before reserving resources, such as a unique target for **Follow object**. **Preparing** shows checks marked `after_setup=True`, such as the neutral pose required for a dance.
+- **Acquiring** separates required reservations from [optional operations](behavior-contract.md#optional-operations). A handler requests an effect with `ctx.try_start()` after checking its primary task. Studio shows held outputs and effect failures. Foreground work can take an optional output while the original run continues.
+- **Running** shows invariants and their failure reasons. **Follow object** keeps checking the original target while motion is on loan. Open **Suspended** to see those checks. Both camera detectors check for stalled scenes after the first frame.
+- Links below the flow show related behaviors. **Follow object** needs **Detect objects** to be ready and can lend motion control to **Acknowledge**. These behaviors run separately.
+- Under **Contract usage**, the loans row counts both lenders and borrowers. A child trigger grants permission, while **Called by** shows actual declarations. The counts exclude a handler’s Python checks and `close()` hook from declared postconditions and cleanup. Review notes flag events without subscribers. The resolver rejects invalid interruption rules.
+
+### Offline Explorer
+
+For the **full offline catalog**, run this from the controller checkout with the [lamp SDK installed and the model file in place](getting-started.md). It combines every registered behavior with the laptop profile's rules. It reads local manifests without starting services, opening devices or using an API key.
+
+```powershell
+uv run python scripts/render_behavior_diagram.py
+```
+
+Open `build/behavior-explorer.html`. After changing behaviors, schemas, profiles or the Explorer UI, rerun the command and refresh the browser. Each successful export replaces the same file. If validation fails, the previous export stays available.
+
+To inspect a specific deployment, pass its name, for example `lamp_noodle/laptop`. For another adapter, use `<robot>/<config> --discover` against its running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model. Offline exports include available Python predicate source. Review them before sharing. Studio omits Python source.
 
 ## Read a run in Studio
 
