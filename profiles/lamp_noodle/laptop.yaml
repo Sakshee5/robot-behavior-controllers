@@ -19,6 +19,8 @@ behaviors:
   - follow_object
   - greet_person
   - idle_motion
+  - play_music
+  - search_music
   - point_at_object
   - rest
   - set_reminder
@@ -31,12 +33,17 @@ behaviors:
   - shy
   - spin
   - stand
+  - voice_session
 
 loans:
   - lender: follow_object
     borrower: &gestures [acknowledge, curious, excited, greet_person, shy, spin]
   - lender: follow_object
     borrower: &dances [dance_gangnam, dance_stayin_alive, dance_uptown_funk]
+  - lender: voice_session
+    borrower: *dances
+  - lender: voice_session
+    borrower: play_music
 
 interrupts:
   - requester: *gestures
@@ -58,10 +65,3 @@ interrupts:
     automatic: true
   - requester: set_light
     owner: [blink, pulse]
-
-options:
-  voice:
-    behaviors: [voice_session]
-    loans:
-      - lender: voice_session
-        borrower: *dances

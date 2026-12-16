@@ -11,7 +11,7 @@ from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.scheduling.reminders import Reminders
 from behavior_controllers.scheduling.sleep import SleepWindow
 
-from helpers import local_plan
+from helpers import OfflineTestCase, local_plan
 
 
 class ReminderTests(unittest.TestCase):
@@ -39,20 +39,15 @@ class ReminderTests(unittest.TestCase):
 
 
 @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the lamp adapter")
-class RestTests(unittest.TestCase):
+class RestTests(OfflineTestCase):
     def make(self, hour=12, full=False):
         self.now = 100.0
         self.wall = datetime(2026, 12, 14, hour).timestamp()
-        plan, factory = local_plan(names=None if full else [
-            "scheduler", "rest", "droop", "neutral", "acknowledge", "set_reminder", "cancel_reminder", "list_reminders"])
+        names = None if full else [
+            "scheduler", "rest", "droop", "neutral", "acknowledge", "set_reminder", "cancel_reminder", "list_reminders"]
+        plan, factory = local_plan(names=names, clock=lambda: self.now)
         plan.sleep = SleepWindow(enabled=True)
         self.robot = plan.providers["robot"].robot
-        self.robot.camera.clock = lambda: self.now
-        self.robot.body.clock = lambda: self.now
-        # Rebuild simulated timelines in the same clock domain.
-        from robot_lamp_sdk.body.lamp import Lamp
-        self.robot.body = Lamp(clock=lambda: self.now)
-        plan.providers["robot"].readers["lamp.state"] = self.robot.body.latest_state
         self.rt = Runtime(plan, factory, clock=lambda: self.now, wall_clock=lambda: self.wall)
         self.rt.__enter__()
         self.addCleanup(self.rt.close)

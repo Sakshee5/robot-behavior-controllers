@@ -149,6 +149,26 @@ def device(name, resource, *, operations=None, streams=None, **features):
 
 
 class OptionalFeaturesTests(unittest.TestCase):
+    def test_music_requires_a_drainable_speaker_and_valid_rates_without_opening(self):
+        clip = {"input": "mono-f32.v1", "output": "empty.v1", "claims": {"speaker": "write"},
+                "sample_rate": 48000}
+        stream = {"input": "empty.v1", "output": "audio-stream.v1", "claims": {"speaker": "write"},
+                  "sample_rate": 48000, "drainable": True}
+        sway = {"input": "empty.v1", "output": "playback.v1", "claims": {"axis": "write"}}
+        providers = [device("sink", "speaker", operations={"audio.output": clip, "audio.stream": stream}),
+                     device("motor", "axis", operations={"sway": sway})]
+        plan_for("fixture", ["play_music"], providers)
+        for desc, field, value in ((stream, "drainable", False), (stream, "drainable", None),
+                                   (stream, "sample_rate", 0), (clip, "sample_rate", 192001)):
+            old = desc.pop(field)
+            if value is not None:
+                desc[field] = value
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, field):
+                plan_for("fixture", ["play_music"], providers)
+            desc[field] = old
+        for provider in providers:
+            provider.open.assert_not_called()
+
     def test_voice_checks_both_rates_and_ordering_without_opening(self):
         mic = {"output": "mono-f32.v1", "claims": {"mic": "read"}, "ordered": True, "sample_rate": 16000}
         speaker = {"input": "empty.v1", "output": "audio-stream.v1", "claims": {"speaker": "write"},

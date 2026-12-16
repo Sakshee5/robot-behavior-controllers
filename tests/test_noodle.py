@@ -3,10 +3,10 @@
 import asyncio
 import base64
 import json
+import os
 from importlib.util import find_spec
 from threading import Event
 import unittest
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -16,14 +16,10 @@ from behavior_controllers.behaviors.detect_face.model import Encounter
 from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
 from behavior_controllers.behaviors.voice_session.audio import VoiceAudio
-from behavior_controllers.behaviors.voice_session.live import converse, session_start
+from behavior_controllers.behaviors.voice_session.live import LiveWorker, converse, session_start
 from behavior_controllers.behaviors.voice_session.tools import LampTools
-from behavior_controllers.deployment import plan_from_profile
-from behavior_controllers.profiles import profile
-from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.scheduling.sleep import SleepWindow
 
-from helpers import LAPTOP, detector, robot_adapter
+from helpers import LaptopTestCase, detector
 
 BOOK = Box("book", .4, .5, .2, .2)
 SECOND_BOOK = Box("book", .8, .5, .2, .2)
@@ -57,7 +53,10 @@ class ObservationTests(unittest.TestCase):
         self.assertIsNone(observe(19, BOOK))
         self.assertEqual(observe(19.75, BOOK), "book")
 
-    @unittest.skipUnless(find_spec("websockets"), "Optional voice transport")
+    def test_voice_requires_a_key_at_startup(self):
+        with patch.dict(os.environ, OPENAI_API_KEY=""), self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
+            LiveWorker(MagicMock(), MagicMock()).start()
+
     def test_live_handshake_and_duplex_audio(self):
         audio = VoiceAudio(48000, 48000)
         tools = LampTools(MagicMock(commands=lambda: {}))
@@ -83,7 +82,7 @@ class ObservationTests(unittest.TestCase):
         async def run():
             await asyncio.wait_for(converse(audio, tools, "mock-key", connected), timeout=1)
 
-        with patch("websockets.asyncio.client.connect") as connect:
+        with patch("behavior_controllers.behaviors.voice_session.live.connect") as connect:
             connect.return_value.__aenter__.return_value = Socket()
             asyncio.run(run())
         self.assertTrue(connected.is_set())
@@ -122,32 +121,9 @@ class ObservationTests(unittest.TestCase):
 
 
 @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the lamp adapter")
-class LaptopTests(unittest.TestCase):
+class LaptopTests(LaptopTestCase):
     def setUp(self):
-        self.now = 100.
-        device = MagicMock(sample_rate=48000)
-        block = np.zeros(960, np.float32)
-        device.latest_block.return_value = (self.now, block)
-        device.read_since.side_effect = lambda cursor: (1, ()) if cursor is None else (cursor + 1, (block,))
-        provider = robot_adapter("lamp_noodle", microphone=device, clock=lambda: self.now)
-        self.robot = provider.robot
-        self.robot.camera.clock = lambda: self.now
-        self.robot.speaker.stream.return_value.poll.return_value = {"status": "running"}
-        deployment = profile(LAPTOP, enable=("voice",))
-        plan, _ = plan_from_profile(deployment, [provider], Path(__file__))
-        plan.sleep = SleepWindow()  # This fixture controls motion independently of bedtime.
-        worker = patch("behavior_controllers.behaviors.voice_session.behavior.LiveWorker")
-        self.worker = worker.start().return_value
-        self.worker.connected.is_set.return_value = True
-        self.addCleanup(worker.stop)
-        self.rt = Runtime(plan, detector, clock=lambda: self.now)
-        self.rt.__enter__()
-        self.addCleanup(self.rt.close)
-        self.face = self.rt.by_name("detect_face").handler
-        self.objects = self.rt.by_name("detect_objects").handler
-        for handler in (self.face, self.objects):
-            handler.close()
-        self.voice = self.rt.by_name("voice_session")
+        super().setUp()
         self.tools = self.voice.handler.tools
         self.face.output = FaceScene(self.now, ((.5, .5, 1.5),))
 
@@ -161,6 +137,100 @@ class LaptopTests(unittest.TestCase):
             response = self.tools.replies.get_nowait()
             if response["type"] == "response.item.create":
                 return json.loads(response["item"]["output"])
+
+    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    def test_voice_search_waits_for_results_then_plays_selected_track_and_stops(self, worker):
+        tracks = [{"id": "one", "title": "Clouds", "artist": "Mira"},
+                  {"id": "two", "title": "Clouds", "artist": "Kai"}]
+        search = worker.return_value
+        search.read.return_value = None
+        query = {"name": "search_music", "arguments": {"query": "Clouds"}, "user_requested": True}
+        self.assertIsNone(self.call("find", query))
+        run = self.rt.by_name("search_music")
+        self.assertIsNotNone(run)
+        self.assertFalse(self.voice.handler.lent)
+        self.assertTrue(self.tools.replies.empty())
+
+        search.read.return_value = ("results", tracks)
+        self.rt.tick()
+        self.rt.tick()
+        reply = self.tools.replies.get_nowait()
+        self.assertEqual(reply["type"], "response.item.create")
+        self.assertEqual(reply["item"]["call_id"], "find")
+        receipt = json.loads(reply["item"]["output"])
+        self.assertEqual(receipt["status"], "SUCCESS")
+        self.assertEqual(receipt["run_id"], run.id)
+        self.assertEqual(receipt["result"]["tracks"], tracks)
+        self.assertEqual(self.tools.replies.get_nowait(), {"type": "response.create"})
+        self.assertTrue(self.tools.replies.empty())
+        self.assertIsNone(self.rt.by_name("play_music"))
+        self.assertFalse(self.voice.handler.lent)
+
+        play = {"name": "play_music", "user_requested": True,
+                "arguments": {"search_id": run.id, "track_id": "two", "sway": False}}
+        worker.return_value = source = MagicMock()
+        source.read.return_value = None
+        self.robot.speaker.stream.return_value = sink = MagicMock()
+        sink.poll.return_value = dict(status="running", available_frames=48000, queued_frames=0, rendered_frames=0)
+        song = self.call("play", play)
+        self.assertEqual(song["status"], "RUNNING", song)
+        self.assertEqual(worker.call_args.args[1:], ("two", 48000))
+        self.assertTrue(self.voice.handler.lent)
+        self.assertFalse(self.rt.by_name("play_music").handler.sway)
+        self.voice.handler.audio.take_input()
+        denied = self.call("auto-stop", {"run_id": song["run_id"]}, name="cancel_run")
+        self.assertEqual(denied["status"], "FAILED")
+        self.assertTrue(self.voice.handler.audio.take_input())
+        self.assertTrue(self.voice.handler.lent)
+        self.call("stop", {"run_id": song["run_id"], "user_requested": True}, name="cancel_run")
+        self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
+        self.assertFalse(self.voice.handler.lent)
+        source.close.assert_called_once()
+        sink.cancel.assert_called_once()
+
+    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    def test_voice_can_cancel_a_pending_search(self, worker):
+        worker.return_value.read.return_value = None
+        find = {"name": "search_music", "arguments": {"query": "Rain"}, "user_requested": True}
+        with patch.object(self.tools, "commentary", wraps=self.tools.commentary) as notify:
+            self.assertIsNone(self.call("find", find))
+        run = self.rt.by_name("search_music")
+        pending = notify.call_args.args[0]
+        self.assertEqual(pending["run_id"], run.id)
+        self.call("stop", {"run_id": pending["run_id"], "user_requested": True}, name="cancel_run")
+        self.assertEqual(self.rt.get(run.id)["status"], "CANCELLED")
+        worker.return_value.close.assert_called_once()
+        self.assertFalse(self.voice.handler.lent)
+        self.assertIsNone(self.rt.by_name("play_music"))
+
+    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    def test_music_requires_direct_requests_and_conversation_ownership(self, worker):
+        find = {"name": "search_music", "arguments": {"query": "Clouds"}}
+        demo = {"name": "play_music", "arguments": {"demo": True}}
+        for values in (find, demo):
+            self.assertEqual(self.call(values["name"], values)["status"], "FAILED")
+        worker.assert_not_called()
+        self.assertFalse(self.voice.handler.lent)
+        song = self.rt.start("play_music", demo["arguments"])
+        stop = {"run_id": song["run_id"], "user_requested": True}
+        self.assertEqual(self.call("stop", stop, name="cancel_run")["status"], "FAILED")
+        self.assertEqual(self.rt.get(song["run_id"])["status"], "RUNNING")
+        self.rt.cancel(song["run_id"])
+
+    def test_voice_can_play_and_stop_demo_by_id(self):
+        tools = session_start(self.tools, 24000)["session"]["delegation"]["responses"]["tools"]
+        variants = next(tool for tool in tools if tool["name"] == "run_behavior")["parameters"]["anyOf"]
+        by_name = {v["properties"]["name"]["enum"][0]: v["properties"] for v in variants}
+        for name in ("search_music", "play_music"):
+            spec = self.rt.plan.entries[name].spec
+            self.assertEqual(by_name[name]["name"]["description"], spec.description)
+            self.assertEqual(by_name[name]["arguments"], spec.arguments)
+        demo = {"name": "play_music", "arguments": {"demo": True}, "user_requested": True}
+        song = self.call("demo", demo)
+        self.assertEqual(song["status"], "RUNNING", song)
+        self.call("stop", {"run_id": song["run_id"], "user_requested": True}, name="cancel_run")
+        self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
+        self.robot.speaker.play.return_value.cancel.assert_called_once()
 
     def test_water_reminder_notifies_voice_while_follow_owns_motion(self):
         self.rt.reminders.clock = lambda: 1800000000 + self.now

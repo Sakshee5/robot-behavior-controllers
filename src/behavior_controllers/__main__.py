@@ -5,6 +5,8 @@ import json
 import logging
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from .deployment import DEFAULT_MODEL, build
 from .runtime.controller import Runtime
 
@@ -16,15 +18,13 @@ def main():
     parser.add_argument("--robot-port", type=int, default=8764, help="Local robot service port")
     parser.add_argument("--adapter", help="Installed adapter name (optional when only one is installed)")
     parser.add_argument("--model", type=Path, help=f"Local YOLO26 ONNX model (default: {DEFAULT_MODEL.as_posix()})")
-    parser.add_argument("--enable", action="append", default=[], help="Enable a named profile option")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     logging.basicConfig(format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("behavior_controllers.behaviors.follow_object").setLevel(logging.INFO)
     try:
-        plan, factory = build(
-            args.profile, model=args.model, robot_port=args.robot_port, adapter=args.adapter, enable=args.enable
-        )
+        load_dotenv(Path.cwd() / ".env", override=False, encoding="utf-8-sig")
+        plan, factory = build(args.profile, model=args.model, robot_port=args.robot_port, adapter=args.adapter)
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))
             return

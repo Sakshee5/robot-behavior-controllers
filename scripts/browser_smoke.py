@@ -107,7 +107,7 @@ def check_explorer(page, plan):
     starts = explorer.locator("#usage section").filter(has_text="Start permissions")
     expect(starts.locator("button code")).to_have_text(["explicit", "launch", "child", "event"])
     expect(explorer.locator(".feature.unused")).to_have_count(0)
-    expect(explorer.locator(".feature").filter(has_text="loans").locator(".links a")).to_have_count(10)
+    expect(explorer.locator(".feature").filter(has_text="loans").locator(".links a")).to_have_count(12)
     preconditions = explorer.locator(".feature").filter(has=explorer.get_by_role("button", name="preconditions", exact=True))
     expect(preconditions.locator(".links a")).to_have_count(7)
     invariants = explorer.locator(".feature").filter(has=explorer.get_by_role("button", name="invariants", exact=True))
@@ -126,14 +126,14 @@ def check_explorer(page, plan):
     starts.get_by_text("explicit", exact=True).hover()
     expect(starts.get_by_role("tooltip")).to_contain_text("directly from Studio")
     expect(explorer.locator(".feature:not(:has(button[aria-describedby] + [role=tooltip]))")).to_have_count(0)
-    expect(starts.locator(".feature > strong")).to_have_text(["22", "3", "2", "3"])
+    expect(starts.locator(".feature > strong")).to_have_text(["24", "4", "2", "4"])
     expect(starts.locator(".feature").filter(has_text="child").locator(".links a")).to_have_count(2)
     expect(starts.locator(".feature").filter(has_text="child")).to_contain_text("neutral")
     execution = explorer.locator("#usage section").filter(has_text="Execution type")
     expect(execution.locator("button code")).to_have_text(["immediate", "finite", "ongoing"])
-    expect(execution.locator(".feature > strong")).to_have_text(["4", "18", "4"])
+    expect(execution.locator(".feature > strong")).to_have_text(["4", "20", "5"])
     io = explorer.locator("#usage section").filter(has_text="Inputs and outputs")
-    expect(io.locator(".feature > strong")).to_have_text(["10", "8", "4", "0", "1", "2", "3"])
+    expect(io.locator(".feature > strong")).to_have_text(["12", "9", "4", "1", "2", "4", "3"])
     expect(io.locator("button code")).to_have_text(
         ["custom arguments", "configuration", "result constraints", "listens", "delegates", "emits", "provides"]
     )
@@ -146,12 +146,43 @@ def check_explorer(page, plan):
     expect(io.get_by_role("tooltip")).to_have_count(0)
     io.get_by_role("button", name="result constraints").focus()
     expect(io.get_by_role("tooltip")).to_contain_text("cycles")
+    io.get_by_role("button", name="listens").hover()
+    expect(io.get_by_role("tooltip")).to_contain_text("observations")
     explorer.get_by_role("button", name="Unused").click()
     expect(explorer.locator("#usage")).to_contain_text("postconditions")
     expect(explorer.locator(".feature:not(.unused)")).to_have_count(0)
-    io.get_by_role("button", name="listens").hover()
-    expect(io.get_by_role("tooltip")).to_contain_text("observations")
     explorer.close()
+
+
+def check_music_search(page):
+    # Exercise Studio through the real loopback API, with no provider or hardware access.
+    with patch("behavior_controllers.behaviors.play_music.behavior.Worker") as worker, \
+            patch.object(Speaker, "stream") as stream:
+        page.locator('#actions [data-name="play_music"] .launch').click()
+        worker.return_value.read.return_value = None
+        page.locator("#song").fill("Clouds")
+        page.get_by_role("button", name="Search Audius").click()
+        expect(page.locator("#stop-search")).to_be_visible()
+        page.locator("#stop-search").click()
+        expect(page.locator("#music-status")).to_have_text("Search stopped.")
+        expect(page.locator("#runs")).not_to_contain_text("Search music")
+        stream.assert_not_called()
+
+        tracks = [{"id": "abc", "title": "Clouds", "artist": "Mira"},
+                  {"id": "def", "title": "Clouds", "artist": "Kai"}]
+        worker.return_value.read.return_value = ("results", tracks)
+        page.get_by_role("button", name="Search Audius").click()
+        expect(page.locator("#tracks button")).to_have_count(2)
+        stream.assert_not_called()
+        worker.return_value.read.return_value = None
+        stream.return_value.poll.return_value = dict(status="running", result={}, rendered_frames=0,
+                                                    queued_frames=0, available_frames=48000)
+        page.locator("#tracks button").filter(has_text="Kai").click()
+        expect(page.locator("#runs")).to_contain_text("Play music")
+        assert worker.call_args.args[1] == "def"
+        page.locator("#runs .entry").filter(has_text="Play music").get_by_role("button", name="Stop").click()
+        expect(page.locator("#runs")).not_to_contain_text("Play music")
+        stream.return_value.cancel.assert_called_once()
 
 
 def main():
@@ -164,7 +195,14 @@ def main():
     model.detect.return_value = [Box("bottle", .25, .4, .3, .3)]
     with sync_playwright() as pw, patch.object(Camera, "open"), patch.object(Microphone, "open"), \
             patch.object(RealSense, "open"), patch.object(RealSense, "latest_frame", side_effect=frame), \
-            patch.object(Speaker, "open"), patch.object(Camera, "latest_frame", side_effect=frame):
+            patch.object(Microphone, "read_since", return_value=(1, ())), \
+            patch.object(Microphone, "latest_block", side_effect=lambda: (monotonic(), np.zeros(960, np.float32))), \
+            patch.object(Speaker, "open"), patch.object(Speaker, "stream") as speech, \
+            patch("behavior_controllers.behaviors.voice_session.behavior.LiveWorker") as live, \
+            patch.object(Camera, "latest_frame", side_effect=frame):
+        live.return_value.connected.is_set.return_value = True
+        live.return_value.active.return_value = True
+        speech.return_value.poll.return_value = {"status": "running", "result": {}}
         robot, providers = load_profile("lamp_noodle/laptop")
         sdk = providers[0].robot
         browser = pw.chromium.launch(channel="chrome", headless=True, args=["--enable-unsafe-swiftshader"])
@@ -207,7 +245,8 @@ def main():
                 plan, _ = build("lamp_noodle/laptop", robot_port=host.server_address[1], model=Path(__file__))
                 from behavior_controllers.scheduling.sleep import SleepWindow
                 plan.sleep = SleepWindow()  # Deterministic even when run at night.
-                with Runtime(plan, lambda: model) as rt, Server(rt, 0) as http, running(http):
+                with patch.object(Speaker, "play") as play, Runtime(plan, lambda: model) as rt, \
+                        Server(rt, 0) as http, running(http):
                     with page.expect_response(url + "state", timeout=15000):
                         page.goto(f"http://127.0.0.1:{http.server_port}/")
                     expect(page.locator("#health")).to_contain_text("Ready")
@@ -264,6 +303,23 @@ def main():
                     page.get_by_role("button", name="Wake up").click()
                     expect(page.locator("#health")).to_have_text("Ready", timeout=10000)
                     expect(sim.locator("#preview")).to_be_visible()
+
+                    play.return_value.poll.return_value = {"status": "running", "result": {}}
+                    expect(page.locator('#actions [data-name="search_music"]')).to_have_count(0)
+                    page.locator('#actions [data-name="play_music"] .launch').click()
+                    page.locator("#demo").click()
+                    expect(sim.locator("#motion")).to_have_text("sway")
+                    page.locator('#actions [data-name="acknowledge"] .launch').click()
+                    expect(sim.locator("#motion")).to_have_text("nod")
+                    expect(sim.locator("#motion")).to_have_text("sway", timeout=12000)
+                    play.assert_called_once()
+                    play.return_value.cancel.assert_not_called()
+                    song = page.locator("#runs .entry").filter(has_text="Play music")
+                    song.get_by_role("button", name="Stop").click()
+                    expect(page.locator("#recent")).to_contain_text("Cancelled")
+                    play.return_value.cancel.assert_called_once()
+                    expect(page.locator("#runs")).not_to_contain_text("Play music")
+                    check_music_search(page)
                     assert not errors, errors
                     browser.close()
         print("Read-only simulator, camera preview, service and controller passed")

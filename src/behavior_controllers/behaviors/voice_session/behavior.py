@@ -127,7 +127,7 @@ SPEC = launch_service(
         "rest", "set_reminder", "list_reminders", "cancel_reminder", "point_at_object",
         "acknowledge", "blink", "curious", "dance_gangnam", "dance_stayin_alive",
         "dance_uptown_funk", "droop", "excited", "follow_object", "greet_person",
-        "neutral", "pulse", "set_light", "shy", "spin", "stand",
+        "neutral", "pulse", "set_light", "shy", "spin", "stand", "search_music", "play_music",
     ),
     configuration={"max_face_age_s": 2, "max_object_age_s": 2, "reconnects": 2},
 )

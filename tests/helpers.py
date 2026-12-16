@@ -3,36 +3,43 @@
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
-from unittest.mock import MagicMock, Mock
+from unittest import TestCase
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
 from behavior_controllers.behaviors.detect_objects.tracks import Box
 from behavior_controllers.deployment import plan_for, plan_from_profile
 from behavior_controllers.profiles import profile
+from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.scheduling.sleep import SleepWindow
 
 PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
 
 
-def robot_adapter(name, **options):
+def robot_adapter(name, *, clock=monotonic, **options):
     from robot_lamp_sdk import Robot
     from robot_lamp_sdk.adapter import RobotAdapter
 
-    source = MagicMock(spec=["open", "latest_frame", "clock"], clock=monotonic)
+    source = MagicMock(spec=["open", "latest_frame", "clock"], clock=clock)
     source.latest_frame.side_effect = lambda: (source.clock(), np.zeros((24, 36, 3), np.uint8))
-    speaker = MagicMock(sample_rate=48000)
+    speaker = MagicMock(sample_rate=48000, drainable=True)
     speaker.play.return_value.poll.return_value = {"status": "running"}
-    return RobotAdapter(name, robot=Robot(camera=source, speaker=speaker, **options))
+    speaker.stream.return_value.poll.return_value = {"status": "running", "result": {}}
+    microphone = MagicMock(sample_rate=48000)
+    block = np.zeros(960, np.float32)
+    microphone.latest_block.side_effect = lambda: (clock(), block)
+    microphone.read_since.side_effect = lambda cursor: (1, ()) if cursor is None else (cursor + 1, (block,))
+    return RobotAdapter(name, robot=Robot(camera=source, microphone=microphone, speaker=speaker, clock=clock, **options))
 
 
 def detector():
     return Mock(detect=lambda frame: [Box("bottle", .3, .4, .2, .2)])
 
 
-def local_plan(robot="lamp_noodle", names=None):
-    providers = [robot_adapter(robot)]
+def local_plan(robot="lamp_noodle", names=None, *, clock=monotonic):
+    providers = [robot_adapter(robot, clock=clock)]
     if names is None:
         # Keep integration tests independent of local bedtime unless they opt in.
         deployment = replace(profile(LAPTOP), robot=robot, sleep=SleepWindow())
@@ -40,3 +47,30 @@ def local_plan(robot="lamp_noodle", names=None):
     else:
         plan, _ = plan_for(robot, names, providers, model=Path(__file__))
     return plan, detector
+
+
+class OfflineTestCase(TestCase):
+    def setUp(self):
+        live = patch("behavior_controllers.behaviors.voice_session.behavior.LiveWorker")
+        self.worker = live.start().return_value
+        self.addCleanup(live.stop)
+        self.worker.connected.is_set.return_value = True
+        self.worker.active.return_value = True
+
+
+class LaptopTestCase(OfflineTestCase):
+    """Run the declared laptop services with simulated time and manual detector updates."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 100.
+        plan, factory = local_plan(clock=lambda: self.now)
+        self.robot = plan.providers["robot"].robot
+        self.rt = Runtime(plan, factory, clock=lambda: self.now)
+        self.rt.__enter__()
+        self.addCleanup(self.rt.close)
+        self.voice = self.rt.by_name("voice_session")
+        self.face = self.rt.by_name("detect_face").handler
+        self.objects = self.rt.by_name("detect_objects").handler
+        self.face.close()
+        self.objects.close()

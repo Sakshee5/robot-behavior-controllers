@@ -153,9 +153,75 @@ function showReminders(items) {
   $('reminders').showModal();
 }
 
+// Search is a cancellable run. Only a click on a result starts playback.
+let musicSearch;
+function stopSearch() {
+  const request = musicSearch;
+  musicSearch = null;
+  $('music-search').querySelector('button').disabled = false;
+  $('stop-search').hidden = true;
+  $('demo').hidden = false;
+  if (request?.id) api('actions/cancel_run', {run_id:request.id}).catch(error => notify(error.message));
+}
+$('music').onclose = stopSearch;
+$('stop-search').onclick = () => {
+  stopSearch();
+  $('music-status').textContent = 'Search stopped.';
+};
+function playTrack(args) {
+  $('music').close();
+  command('run_behavior', {name:'play_music', arguments:{...args, sway:$('sway').checked}});
+}
+$('demo').onclick = () => playTrack({demo:true});
+$('music-search').onsubmit = async event => {
+  event.preventDefault();
+  const query = $('song').value.trim();
+  if (!query || musicSearch) return;
+  const request = musicSearch = {};
+  $('tracks').replaceChildren();
+  $('music-status').textContent = 'Searching Audius…';
+  $('music-search').querySelector('button').disabled = true;
+  $('stop-search').hidden = false;
+  $('demo').hidden = true;
+  try {
+    let run = await api('actions/run_behavior', {name:'search_music', arguments:{query}});
+    request.id = run.run_id;
+    if (request !== musicSearch) {
+      if (run.status === 'RUNNING') await api('actions/cancel_run', {run_id:request.id});
+      return;
+    }
+    while (run.status === 'RUNNING') {
+      await new Promise(resolve => setTimeout(resolve, 180));
+      if (request !== musicSearch) return;
+      run = await api('runs/' + request.id);
+    }
+    if (request !== musicSearch) return;
+    if (run.status !== 'SUCCESS') throw Error(run.detail || label(run.reason));
+    const tracks = run.result.tracks;
+    $('music-status').textContent = tracks.length ? 'Choose a recording from Audius.' : 'No public, playable matches found.';
+    for (const track of tracks) {
+      const button = add($('tracks'), 'button');
+      button.append(icon('play'));
+      const info = add(button,'span');
+      add(info,'strong',track.title);
+      add(info,'small',track.artist);
+      button.onclick = () => playTrack({search_id:run.run_id, track_id:track.id});
+    }
+  } catch (error) {
+    if (request === musicSearch) $('music-status').textContent = error.message;
+  } finally {
+    if (request === musicSearch) {
+      request.id = null;
+      stopSearch();
+    }
+  }
+};
+
 function buildLibrary() {
   $('actions').replaceChildren();
-  const actions = Object.values(catalog.behaviors).filter(s => s.triggers.some(t => t.kind === 'explicit'));
+  const music = catalog.behaviors.play_music && catalog.behaviors.search_music;
+  const actions = Object.values(catalog.behaviors).filter(s =>
+    !(music && s.name === 'search_music') && s.triggers.some(t => t.kind === 'explicit'));
   $('count').textContent = actions.length;
   const groups = new Map();
   for (const spec of actions.sort((a,b) => a.name.localeCompare(b.name))) {
@@ -170,7 +236,11 @@ function buildLibrary() {
     row.dataset.name = spec.name;
     const run = args => command('run_behavior',{name:spec.name, arguments:args});
     const options = () => {
-      if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
+      if (music && spec.name === 'play_music') {
+        $('tracks').replaceChildren();
+        $('music-status').textContent = 'Search by title and artist, or try the offline tune.';
+        $('music').showModal();
+      } else if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
         command('run_behavior', {name:'list_reminders', arguments:{}});
       } else configure(spec,run);
     };
@@ -347,6 +417,7 @@ async function refresh() {
         $('feed').scrollTop = 0;
         $('capture').close();
         $('reminders').close();
+        $('music').close();
         $('options').close();
         $('message').hidden = true;
       }
@@ -362,6 +433,7 @@ async function refresh() {
       if (resting) {
         $('options').close();
         $('reminders').close();
+        $('music').close();
         $('capture').close();
         $('snapshot').removeAttribute('src');
         $('download').removeAttribute('href');

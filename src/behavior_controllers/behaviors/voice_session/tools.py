@@ -7,6 +7,8 @@ from uuid import uuid4
 
 from ...runtime.validation import validate_payload
 
+MUSIC = ("search_music", "play_music")
+
 
 def definitions(commands):
     if not commands:
@@ -24,11 +26,12 @@ def definitions(commands):
         "description": "Run one lamp behavior. Pass {} for empty arguments. Mark volunteered actions false.",
         "parameters": {"type": "object", "anyOf": variants},
     }}
-    if "follow_object" in commands:
+    if "follow_object" in commands or any(name in commands for name in MUSIC):
         tools["cancel_run"] = {
             "type": "function", "name": "cancel_run", "strict": False,
-            "description": ("Stop a follow from this conversation or an automatic object alert only when "
-                            "the person asks. For an automatic follow pass its run_id and user_requested=true."),
+            "description": ("On request, stop a follow, song or music search started in this conversation. "
+                            "Use its run_id and user_requested=true. An automatic follow can also be "
+                            "stopped using its alert run_id."),
             "parameters": {"type": "object", "required": ["run_id"], "additionalProperties": False,
                            "properties": {"run_id": {"type": "string"}, "user_requested": {"type": "boolean"}}},
         }
@@ -97,20 +100,24 @@ class LampTools:
         if name not in self.definitions:
             raise ValueError("Unavailable lamp tool")
         values = validate_payload(self.definitions[name]["parameters"], json.loads(call["arguments"]))
+        requested = values.get("user_requested", False)
         if name == "cancel_run":
             watched = self.watching.get(values["run_id"])
-            if not watched and values.get("user_requested"):
+            if watched:
+                ticket, _ = watched
+                behavior = ticket.receipt()["name"]
+                if behavior == "follow_object" or (requested and behavior in MUSIC):
+                    ticket.cancel()
+                    return ticket.receipt()
+            elif requested and "follow_object" in self.ctx.commands():
                 follow = self.automatic_follow(values["run_id"])
                 if follow:
                     follow.cancel()
                     return follow.receipt()
-            if not watched or watched[0].receipt()["name"] != "follow_object":
-                raise ValueError("Choose an active follow from this conversation or an automatic object alert")
-            ticket, _ = watched
-            ticket.cancel()
-            return ticket.receipt()
-        return self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"],
-                                requested=values.get("user_requested", False))
+            raise ValueError("Choose a follow or music run this conversation can stop")
+        if values["name"] in MUSIC and not requested:
+            raise ValueError("Music requires a direct request")
+        return self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=requested)
 
     @staticmethod
     def summary(receipt):
@@ -118,17 +125,21 @@ class LampTools:
         return {key: receipt[key] for key in keys if key in receipt}
 
     def service(self):
+        outputs = []
         for key, (ticket, call_id) in tuple(self.watching.items()):
             receipt = ticket.receipt()
             if receipt["status"] != "RUNNING":
                 self.watching.pop(key)
-                self.commentary(dict(self.summary(receipt), call_id=call_id))
+                if receipt["name"] == "search_music":
+                    outputs.append((call_id, receipt))
+                else:
+                    self.commentary(dict(self.summary(receipt), call_id=call_id))
 
         if not self.batch:
             try:
                 calls = self.requests.get_nowait()
             except Empty:
-                return
+                calls = []
             for call in calls:
                 try:
                     result = self._submit(call)
@@ -136,13 +147,26 @@ class LampTools:
                     result = {"status": "FAILED", "detail": str(exc)}
                 self.batch.append((call["call_id"], result))
 
+        if self.batch:
+            outputs.extend(self._admitted())
+        if not outputs:
+            return
+        for call_id, receipt in outputs:
+            self.replies.put_nowait({"type": "response.item.create", "item": {
+                "type": "function_call_output", "call_id": call_id, "output": json.dumps(self.summary(receipt))}})
+        self.replies.put_nowait({"type": "response.create"})
+
+    def _admitted(self):
         receipts = [result if isinstance(result, dict) else result.receipt() for _, result in self.batch]
         if None in receipts:
             return
         for (call_id, result), receipt in zip(self.batch, receipts):
             if not isinstance(result, dict) and receipt["status"] == "RUNNING" and not receipt.get("reused"):
                 self.watching[receipt["run_id"]] = (result, call_id)
-            self.replies.put_nowait({"type": "response.item.create", "item": {
-                "type": "function_call_output", "call_id": call_id, "output": json.dumps(self.summary(receipt))}})
-        self.replies.put_nowait({"type": "response.create"})
+                # Wait for the track list before returning the search tool output.
+                # Watching the ticket leaves the queue free for a spoken stop.
+                if receipt["name"] == "search_music":
+                    self.commentary({"event": "search_music", "run_id": receipt["run_id"], "status": "RUNNING"})
+                    continue
+            yield call_id, receipt
         self.batch.clear()

@@ -72,7 +72,7 @@ Raw frames and audio use binary buffers. [Capture frame](../src/behavior_control
 
 ## Voice sessions and permissions
 
-With [voice enabled](../README.md#automatic-behaviors-and-voice), the controller starts one [voice session](../src/behavior_controllers/behaviors/voice_session/behavior.py). Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends tool definitions, action results, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
+The [laptop profile](../README.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session/behavior.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
 
 ### How a spoken request reaches the lamp
 
@@ -83,7 +83,9 @@ With [voice enabled](../README.md#automatic-behaviors-and-voice), the controller
 
 **Stopping a follow.** Voice can stop an active follow it started in the current conversation. On a direct request it can also stop an automatic book follow by passing the alert's run ID and `user_requested: true` to `cancel_run`. If Studio started tracking a bottle and voice reuses that run, Studio retains control. Reuse gives voice no cancellation rights.
 
-**During a dance.** Lending the speaker cancels current speech and discards buffered output. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, playback starts fresh.
+**Finding a song.** The delegation model sees the [same music behaviors and arguments](../README.md#music-requests) as the dashboard. It calls `search_music` through `run_behavior`. The tool returns the track list when the search finishes, so the model can clarify an ambiguous match or call `play_music` with the search run ID and selected track ID. Music calls require `user_requested: true`. Voice can use `cancel_run` with the run ID to stop a search or song it started in this conversation.
+
+**During a dance or music playback.** Lending the speaker cancels current speech and discards buffered output. The `play_music` loan is separate from the dance loans. Searching for a song leaves the speaker with voice. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, speech starts fresh.
 
 **After a disconnect.** Once the controller is ready, voice can attempt to reconnect twice. An unrecoverable launch service failure [faults the controller](behavior-contract.md#failure-and-health). The [integration tests](../tests/test_noodle.py) cover tool requests, cancellation rights and speaker loans.
 

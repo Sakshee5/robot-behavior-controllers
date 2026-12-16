@@ -16,14 +16,13 @@ DEFAULT_PROFILE = Path("lamp_noodle/laptop")
 def export(args):
     target = args.profile or DEFAULT_PROFILE
     if args.discover or args.adapter:
-        plan, _ = build(target, adapter=args.adapter, robot_port=args.robot_port, model=args.model, enable=args.enable)
+        plan, _ = build(target, adapter=args.adapter, robot_port=args.robot_port, model=args.model)
     else:
         from robot_lamp_sdk.adapter import load_profile
 
-        reference = args.profile is None and not args.enable
-        deployment = profile(target, enable=args.enable, all_options=reference)
+        deployment = profile(target)
         _, providers = load_profile(f"{deployment.robot}/{deployment.config}")
-        if reference:
+        if args.profile is None:
             deployment = replace(deployment, names=tuple(sorted(set(deployment.names) | CATALOG.keys())),
                                  config=f"{deployment.config} (full catalog)")
         plan, _ = plan_from_profile(deployment, providers, args.model)
@@ -47,7 +46,6 @@ def main():
     parser.add_argument("--model", type=Path)
     parser.add_argument("--discover", action="store_true", help="Use a running adapter instead of the local lamp SDK")
     parser.add_argument("--adapter")
-    parser.add_argument("--enable", action="append", default=[], help="Select a named deployment option")
     parser.add_argument("--robot-port", type=int, default=8764)
     export(parser.parse_args())
 

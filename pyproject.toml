@@ -13,6 +13,9 @@ dependencies = [
     "numpy>=1.26.4,<2",
     "opencv-python-headless==4.11.0.86",
     "jsonschema>=4.20,<5",
+    "av>=14,<17",
+    "websockets>=15,<16",
+    "python-dotenv>=1,<2",
 ]
 
 [tool.setuptools.packages.find]
@@ -20,11 +23,6 @@ where = ["src"]
 
 [project.scripts]
 behaviors = "behavior_controllers.__main__:main"
-
-[project.optional-dependencies]
-voice = [
-    "websockets>=15,<16",
-]
 
 [tool.setuptools.package-data]
 behavior_controllers = ["ui/*", "behaviors/voice_session/prompts/*.md"]

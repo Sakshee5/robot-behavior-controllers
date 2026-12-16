@@ -1,0 +1,279 @@
+"""Exercise both music paths with no devices, network calls or API keys."""
+
+import io
+import json
+import os
+import unittest
+from importlib.util import find_spec
+from queue import Queue
+from time import monotonic, sleep
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
+
+import numpy as np
+
+from behavior_controllers.behaviors.detect_face.behavior import FaceScene
+from behavior_controllers.behaviors.detect_objects.tracks import Box
+from behavior_controllers.behaviors.play_music import audius
+from behavior_controllers.behaviors.play_music.worker import Worker
+from behavior_controllers.schema.lifecycle import BehaviorFailure
+
+from helpers import LaptopTestCase
+
+TRACK = {"id": "abc", "title": "Clouds", "artist": "Mira"}
+BEHAVIOR = "behavior_controllers.behaviors.play_music.behavior"
+
+
+def blocked(queue):
+    queue.put(("ready", None))
+    sleep(30)
+
+
+class ProviderTests(unittest.TestCase):
+    def test_search_filters_unavailable_results_and_never_substitutes(self):
+        track = {"id": "abc", "title": "Clouds", "user": {"name": "Mira"}, "is_streamable": True}
+        self.assertEqual(audius.tracks([track]), [TRACK])
+        self.assertEqual(audius.tracks([dict(track, **change) for change in [
+            {"is_unlisted": True}, {"is_streamable": False}, {"is_stream_gated": True},
+            {"is_available": False}, {"id": "../bad"}, {"is_delete": True}, {"user": {}},
+        ]]), [])
+        response = {"data": [track, dict(track, id="other", user={"name": "Kai"})]}
+        queue = Queue()
+        with patch.object(audius, "request", return_value=io.BytesIO(json.dumps(response).encode())) as request:
+            audius.search(queue, "Clouds & rain")
+        self.assertIn("Clouds+%26+rain", request.call_args.args[0])
+        self.assertEqual(queue.get_nowait(), ("results", [TRACK, dict(TRACK, id="other", artist="Kai")]))
+
+    def test_optional_key_and_redirects(self):
+        with patch.object(audius, "build_opener") as opener, patch.dict(os.environ, {"AUDIUS_API_KEY": ""}):
+            audius.request("/tracks/search")
+            req = opener.return_value.open.call_args.args[0]
+            self.assertNotIn("X-api-key", dict(req.header_items()))
+            os.environ["AUDIUS_API_KEY"] = "private"
+            audius.request("/tracks/search")
+            req = opener.return_value.open.call_args.args[0]
+            self.assertEqual(dict(req.header_items())["X-api-key"], "private")
+        redirect = audius.SecureRedirect()
+        target = redirect.redirect_request(req, None, 302, "", {}, "https://cdn.example/song")
+        self.assertNotIn("private", dict(target.header_items()).values())
+        with self.assertRaises(ValueError):
+            redirect.redirect_request(req, None, 302, "", {}, "http://cdn.example/song")
+
+    def test_provider_errors_are_sanitized(self):
+        for error, reason in [(TimeoutError("token"), "audius_timeout"),
+                              (HTTPError("secret", 429, "token", {}, None), "audius_rate_limited"),
+                              (ValueError("token"), "invalid_audius_response")]:
+            queue = Queue()
+            with patch.object(audius, "request", side_effect=error):
+                audius.search(queue, "Clouds")
+            self.assertEqual(queue.get_nowait(), ("error", reason))
+        with patch.object(audius, "request", return_value=io.BytesIO(b"broken")):
+            audius.stream(queue, "abc", 48000)
+        self.assertEqual(queue.get_nowait(), ("error", "music_decode_failed"))
+
+    def test_decode_resamples_generated_mp3_in_bounded_chunks(self):
+        import av
+        data = io.BytesIO()
+        with av.open(data, "w", format="mp3") as output:
+            audio = output.add_stream("mp3", rate=44100)
+            samples = np.sin(np.arange(22050) * .04).astype(np.float32).reshape(1, -1) * .2
+            frame = av.AudioFrame.from_ndarray(samples, format="flt", layout="mono")
+            frame.sample_rate = 44100
+            for packet in audio.encode(frame) + audio.encode(None):
+                output.mux(packet)
+        data.seek(0)
+        chunks = list(audius.decode(data, 48000))
+        self.assertTrue(all(0 < len(x) <= 4800 and x.ndim == 1 and x.dtype == np.float32 for x in chunks))
+        self.assertAlmostEqual(sum(map(len, chunks)), 24000, delta=100)
+        self.assertGreater(np.max(np.concatenate(chunks)), .05)
+
+    def test_stop_interrupts_blocked_worker(self):
+        worker = Worker(blocked)
+        try:
+            self.assertEqual(worker.queue.get(timeout=10), ("ready", None))
+        finally:
+            start = monotonic()
+            worker.close()
+        self.assertLess(monotonic() - start, 3)
+        with self.assertRaises(ValueError):
+            worker.process.is_alive()
+
+
+@unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the lamp adapter")
+class MusicTests(LaptopTestCase):
+    def setUp(self):
+        super().setUp()
+        self.speaker = self.robot.speaker
+        self.audio = self.speaker.play.return_value
+        self.rt.tick()
+
+    def sample(self, seconds, *boxes, face=False):
+        self.now += seconds
+        self.face.output = FaceScene(self.now, ((.5, .5, 1.5),))
+        if face:
+            self.face.alerts.append(self.now)
+        self.objects.tracks.update(self.now, 1.5, boxes)
+        self.rt.tick()
+        self.assertFalse(self.rt.fault, self.rt.fault)
+
+    def demo(self, **options):
+        run = self.rt.start("play_music", dict(demo=True, **options))
+        self.assertEqual(run["status"], "RUNNING", run)
+        self.assertTrue(self.voice.handler.lent)
+        return run["run_id"]
+
+    def test_automatic_handoffs_preserve_audio_and_mic(self):
+        key = self.demo()
+        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.assertEqual(self.rt.start("play_music", {"demo": True})["reason"], "already_running")
+        self.assertEqual(self.rt.start("dance_gangnam")["reason"], "resource_busy")
+        self.rt.start("set_light", {"brightness": .42})
+        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.voice.handler.audio.take_input()
+        self.sample(.1, face=True)
+        self.assertTrue(self.voice.handler.audio.take_input())
+        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.rt.cancel(self.rt.by_name("greet_person").id)
+        book = Box("book", .4, .5, .2, .2)
+        self.sample(.1, book)
+        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.sample(.75, book)
+        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.rt.cancel(self.rt.by_name("follow_object").id)
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.speaker.play.assert_called_once()
+        self.audio.cancel.assert_not_called()
+        self.audio.poll.return_value = {"status": "completed"}
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["status"], "SUCCESS")
+        self.assertFalse(self.voice.handler.lent)
+        self.assertFalse(self.rt.resources.loans)
+        self.audio.cancel.assert_called_once()
+        self.sample(.1)
+        self.assertEqual(self.speaker.stream.call_count, 2)
+
+    def test_busy_motion_and_stop(self):
+        self.sample(.1, Box("bottle", .3, .4, .2, .2))
+        follow = self.rt.start("follow_object", {"object": "bottle"})
+        key = self.demo()
+        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.rt.cancel(follow["run_id"])
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.rt.cancel(key)
+        self.rt.cancel(key)
+        self.audio.cancel.assert_called_once()
+        self.assertFalse(self.rt.resources.loans)
+        self.assertIsNone(self.robot.state()["motion"])
+
+    def test_optional_failure_suppressed_until_end(self):
+        with patch.object(self.robot.capabilities["sway"], "start", side_effect=ValueError("busy")) as start:
+            key = self.demo()
+            self.sample(.1)
+            self.sample(.1)
+            start.assert_called_once()
+        self.assertIn("sway", self.rt.get(key)["optional_errors"])
+        self.audio.cancel.assert_not_called()
+
+    def test_unconfirmed_stop_never_returns_speaker(self):
+        key = self.demo(sway=False)
+        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.audio.cancel.side_effect = RuntimeError("stuck speaker")
+        self.rt.cancel(key)
+        self.rt.tick()
+        self.assertTrue(self.rt.fault)
+        self.assertIn("audio.output", self.rt.resources.unsafe_outputs)
+        self.speaker.stream.assert_called_once()
+
+    def test_rest_stops_music(self):
+        key = self.demo()
+        self.rt.start("rest", {"duration_s": 2})
+        self.rt.tick()
+        self.assertEqual(self.rt.get(key)["status"], "CANCELLED")
+        self.assertFalse(self.rt.resources.loans)
+        self.audio.cancel.assert_called_once()
+
+    def test_shutdown_stops_music(self):
+        self.demo()
+        self.rt.close()
+        self.audio.cancel.assert_called_once()
+        self.assertFalse(self.rt.resources.loans)
+        self.assertFalse(any(self.rt.resources.snapshot().values()))
+
+    def test_unknown_selection_leaves_voice_alone(self):
+        bad = self.rt.start("play_music", {"search_id": "bad", "track_id": "abc"})
+        self.assertEqual(bad["reason"], "invalid_selection")
+        self.assertFalse(self.voice.handler.lent)
+
+    @patch(BEHAVIOR + ".Worker")
+    def test_buffering_stop_timeout_and_error_release_loan(self, worker):
+        search = worker.return_value
+        search.read.return_value = ("results", [TRACK])
+        result = self.rt.start("search_music", {"query": "Clouds"})
+        args = {"search_id": result["run_id"], "track_id": "abc"}
+        for reason in ("cancelled", "music_stalled", "music_decode_failed", "audius_timeout"):
+            with self.subTest(reason=reason):
+                worker.return_value = source = MagicMock()
+                source.read.return_value = None
+                self.speaker.stream.return_value = sink = MagicMock()
+                sink.poll.return_value = dict(status="running", available_frames=48000,
+                                              queued_frames=0, rendered_frames=0)
+                key = self.rt.start("play_music", args)["run_id"]
+                self.assertTrue(self.voice.handler.lent)
+                if reason == "cancelled":
+                    self.rt.cancel(key)
+                elif reason == "music_stalled":
+                    self.sample(15)
+                else:
+                    source.read.side_effect = BehaviorFailure(reason)
+                    self.sample(.1)
+                self.assertEqual(self.rt.get(key)["reason"], reason)
+                self.assertFalse(self.voice.handler.lent)
+                self.assertFalse(self.rt.resources.loans)
+                source.close.assert_called_once()
+                sink.cancel.assert_called_once()
+                self.speaker.stream.return_value = MagicMock()
+                self.speaker.stream.return_value.poll.return_value = {"status": "running"}
+                self.sample(.1)
+                sink.append.assert_not_called()
+
+    @patch(BEHAVIOR + ".Worker")
+    def test_search_stop_stream_buffer_recovery_and_drain(self, worker):
+        search = worker.return_value
+        search.read.return_value = None
+        pending = self.rt.start("search_music", {"query": "Rain"})
+        self.assertFalse(self.voice.handler.lent)
+        self.rt.cancel(pending["run_id"])
+        search.close.assert_called_once()
+        search.read.return_value = ("results", [TRACK])
+        result = self.rt.start("search_music", {"query": "Clouds"})
+        self.assertFalse(self.voice.handler.lent)
+        self.assertEqual(result["result"]["tracks"], [TRACK])
+        sink = MagicMock()
+        self.speaker.stream.return_value = sink
+        state = dict(status="running", available_frames=5, queued_frames=0, rendered_frames=0)
+        sink.poll.return_value = state
+        worker.return_value = source = MagicMock()
+        source.read.side_effect = [None, ("samples", np.zeros(8, np.float32)), None, ("end", None)]
+        key = self.rt.start("play_music", {"search_id": result["run_id"], "track_id": "abc"})["run_id"]
+        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.sample(.1)
+        self.assertEqual(len(sink.append.call_args.args[0]), 5)
+        state.update(rendered_frames=2, queued_frames=3)
+        self.sample(.1)
+        self.assertEqual(len(sink.append.call_args.args[0]), 3)
+        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        state.update(queued_frames=0)
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        state.update(rendered_frames=8)
+        self.sample(.1)
+        sink.finish.assert_called_once()
+        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.assertTrue(self.voice.handler.lent)
+        state.update(status="completed")
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["status"], "SUCCESS")
+        self.assertFalse(self.voice.handler.lent)
+        source.close.assert_called_once()

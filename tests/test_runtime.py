@@ -15,7 +15,7 @@ if find_spec("robot_lamp_sdk") is None:
     raise unittest.SkipTest("Lamp integration tests require the optional lamp adapter")
 
 from robot_lamp_sdk import Calibration, Robot
-from robot_lamp_sdk.adapter import LampAdapter, RobotAdapter, load_profile
+from robot_lamp_sdk.adapter import RobotAdapter, load_profile
 from robot_lamp_sdk.adapter.service import publish_viewer, server
 from robot_lamp_sdk.audio import Microphone, Speaker
 from robot_lamp_sdk.camera import Camera, RealSense
@@ -29,6 +29,7 @@ from behavior_controllers.deployment import build, plan_for
 from behavior_controllers.profiles import Profile, profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
+from behavior_controllers.scheduling.sleep import SleepWindow
 from behavior_controllers.schema.dependencies import DependencyCheck
 from behavior_controllers.schema.objects import TRACKABLE
 from behavior_controllers.schema.triggers import (
@@ -38,26 +39,20 @@ from behavior_controllers.schema.triggers import (
     Trigger,
 )
 
-from helpers import LAPTOP, detector, local_plan, robot_adapter
+from helpers import LAPTOP, LaptopTestCase, OfflineTestCase, detector, local_plan, robot_adapter
 
 
-class ProfileTests(unittest.TestCase):
-    def test_views_are_optional_and_legacy_urls_still_work(self):
-        lamp = robot_adapter("lamp_noodle")
-        providers = {"robot": lamp}
-        self.assertEqual(visualizations({"robot": lamp.describe()}, providers), [])
-        lamp.viewer_url = "http://127.0.0.1:9000/"
-        fallback, = visualizations({"robot": lamp.describe()}, providers)
-        self.assertEqual(fallback["url"], lamp.viewer_url)
-        self.assertEqual(fallback["type"], "embed")
-        self.assertEqual(visualizations({"robot": {"visualizations": []}}, providers), [])
+class ProfileTests(OfflineTestCase):
+    def test_views_are_optional(self):
+        self.assertEqual(visualizations({"robot": {}}), [])
+        self.assertEqual(visualizations({"robot": {"visualizations": []}}), [])
 
     def test_visualization_descriptors_and_validation(self):
         image = {"id": "reference", "title": "Reference", "placement": "primary", "type": "image",
                  "url": "http://127.0.0.1:9000/reference.png"}
         embed = {"id": "preview", "title": "Preview", "placement": "secondary", "type": "embed",
                  "url": "http://127.0.0.1:9000/", "viewport": "preview"}
-        self.assertEqual(visualizations({"a": {"visualizations": [image]}, "b": {"visualizations": [embed]}}, {}),
+        self.assertEqual(visualizations({"a": {"visualizations": [image]}, "b": {"visualizations": [embed]}}),
                          [image, embed])
         for invalid in (
             None, [image, image], [embed, dict(embed, id="other")], [{}],
@@ -67,7 +62,7 @@ class ProfileTests(unittest.TestCase):
             [dict(embed, placement="unsupported")],
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                visualizations({"robot": {"visualizations": invalid}}, {})
+                visualizations({"robot": {"visualizations": invalid}})
 
     def test_behavior_owns_its_presentation(self):
         lamp = robot_adapter("lamp_noodle")
@@ -117,8 +112,9 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(rt.start("acknowledge")["reason"], "resource_busy")
             rt.cancel(dance["run_id"])
             robot.speaker.play.return_value.cancel.assert_called_once()
-            for resource in ("lamp.motion", "lamp.led", "audio.output"):
+            for resource in ("lamp.motion", "lamp.led"):
                 self.assertFalse(rt.resources.snapshot()[resource])
+            self.assertEqual(rt.resources.snapshot()["audio.output"], {rt.by_name("voice_session").id: "write"})
 
     def test_already_neutral_skips_reset_and_returns_the_dance_result(self):
         plan, model = local_plan(names=["dance_uptown_funk", "neutral"])
@@ -184,7 +180,9 @@ class ProfileTests(unittest.TestCase):
 
         with patch.object(Camera, "open"), patch.object(Camera, "latest_frame", side_effect=frame), \
                 patch.object(RealSense, "open"), patch.object(RealSense, "latest_frame", side_effect=frame), \
-                patch.object(Microphone, "open"), patch("robot_lamp_sdk.audio.speaker._driver", return_value=driver):
+                patch.object(Microphone, "open"), patch.object(Microphone, "read_since", return_value=(1, ())), \
+                patch.object(Microphone, "latest_block", side_effect=lambda: (monotonic(), np.zeros(960, np.float32))), \
+                patch("robot_lamp_sdk.audio.speaker._driver", return_value=driver):
             name, providers = load_profile("lamp_noodle/laptop")
             robot = providers[0].robot
             now = monotonic()
@@ -194,6 +192,7 @@ class ProfileTests(unittest.TestCase):
                 worker.start()
                 try:
                     plan, _ = build(LAPTOP, adapter="lamp", model=Path(__file__), robot_port=host.server_address[1])
+                    plan.sleep = SleepWindow()
                     with Runtime(plan, detector) as rt:
                         for dance in ("dance_gangnam", "dance_stayin_alive", "dance_uptown_funk"):
                             with self.subTest(action=dance):
@@ -216,9 +215,12 @@ class ProfileTests(unittest.TestCase):
                                 state = rt.sessions["robot"].latest("lamp.state")[1]
                                 self.assertEqual(state["motion"], dance)
                                 self.assertEqual(state["light_effect"], dance)
+                                driver.OutputStream.return_value.abort.reset_mock()
                                 rt.cancel(run["run_id"])
                                 driver.OutputStream.return_value.abort.assert_called_once()
-                                self.assertFalse(rt.resources.snapshot()["audio.output"])
+                                self.assertEqual(rt.resources.snapshot()["audio.output"],
+                                                 {rt.by_name("voice_session").id: "write"})
+                                rt.tick()
                 finally:
                     host.shutdown()
                     worker.join()
@@ -239,6 +241,7 @@ class ProfileTests(unittest.TestCase):
                     ):
                         build(path, robot_port=port, adapter="lamp")
                 plan, _ = build("lamp_noodle/laptop", robot_port=port, model=Path(__file__), adapter="lamp")
+                plan.sleep = SleepWindow()
                 self.assertEqual(plan.config, "laptop")
                 self.assertEqual([v["id"] for v in plan.describe()["visualizations"]], ["simulator", "camera"])
                 with Runtime(plan, detector) as rt:
@@ -267,15 +270,15 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "follow_object -> detect_objects"):
             self.plan(["follow_object"])
         with self.assertRaisesRegex(ValueError, "camera.rgb"):
-            self.plan(["detect_objects"], [LampAdapter("lamp_test")])
+            self.plan(["detect_objects"], [RobotAdapter("lamp_test")])
         with self.assertRaisesRegex(ValueError, "aim_light_at"):
             self.plan(["follow_object", "detect_objects"], [
                 robot_adapter("lamp_test", calibration=None)])
 
     def test_inventory(self):
-        lamp = LampAdapter("lamp_test")
+        lamp = RobotAdapter("lamp_test")
         with self.assertRaisesRegex(ValueError, "robot ID"):
-            self.plan(["acknowledge"], [LampAdapter("wrong")])
+            self.plan(["acknowledge"], [RobotAdapter("wrong")])
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.plan(["acknowledge"], [lamp, lamp])
         manifest = lamp.describe()
@@ -300,7 +303,7 @@ class ProfileTests(unittest.TestCase):
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
             names = profile(LAPTOP).names
-            self.assertCountEqual(profile(LAPTOP, enable=["voice"]).names, CATALOG)
+            self.assertCountEqual(names, CATALOG)
             a, _ = local_plan(names=names)
             b, _ = local_plan(names=reversed(names))
             self.assertEqual(a.describe(), b.describe())
@@ -311,12 +314,34 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unavailable child neutral"):
             local_plan(names=["dance_gangnam"])
 
+    def test_laptop_launches_voice_and_lends_the_speaker_on_request(self):
+        plan, factory = local_plan()
+        music = plan.entries["play_music"]
+        self.assertEqual(music.claims, {"audio.output": "write"})
+        self.assertEqual(music.optional_claims, {"sway": {"lamp.motion": "write"}})
+        self.assertEqual(music.borrows_from, {"voice_session"})
+        self.assertFalse(plan.entries["search_music"].claims)
+        speaker = plan.providers["robot"].robot.speaker
+        with patch("behavior_controllers.behaviors.play_music.behavior.Worker") as worker, Runtime(plan, factory) as rt:
+            worker.assert_not_called()
+            speaker.play.assert_not_called()
+            speaker.stream.assert_called_once()
+            self.worker.start.assert_called_once()
+            voice = rt.by_name("voice_session")
+            self.assertEqual(rt.resources.snapshot()["audio.input"], {voice.id: "read"})
+            run = rt.start("play_music", {"demo": True})
+            self.assertEqual(run["status"], "RUNNING", run)
+            speaker.play.assert_called_once()
+            worker.assert_not_called()
+            self.assertEqual(rt.cancel(run["run_id"])["status"], "CANCELLED")
+
     def test_laptop_start_permissions(self):
         with Runtime(*local_plan()) as rt:
             from behavior_controllers.schema.triggers import on_event
             expected = {
                 "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
-                "scheduler": (LAUNCH,), "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
+                "scheduler": (LAUNCH,), "voice_session": (LAUNCH,),
+                "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
                 "rest": (EXPLICIT, on_event("sleep_due", source="scheduler")),
                 "droop": (EXPLICIT, CHILD),
                 "greet_person": (EXPLICIT, on_event("face_alert", source="detect_face")),
@@ -368,7 +393,7 @@ class ProfileTests(unittest.TestCase):
             pass
 
     def test_bad_manifest_and_unknown_mode(self):
-        lamp = LampAdapter("lamp_test")
+        lamp = RobotAdapter("lamp_test")
         with (
             patch.object(lamp, "describe", return_value={"version": 1}),
             self.assertRaisesRegex(ValueError, "manifest"),
@@ -389,35 +414,21 @@ class ProfileTests(unittest.TestCase):
             pass
 
 
-class RunTests(unittest.TestCase):
+class RunTests(LaptopTestCase):
     def setUp(self):
-        self.now = 100.
-        plan, model = local_plan()
-        plan.providers["robot"].robot.body.clock = lambda: self.now
-        plan.providers["robot"].robot.camera.clock = lambda: self.now
-        self.rt = Runtime(plan, model, clock=lambda: self.now)
-        self.enter_runtime()
-        self.faces = self.rt.by_name("detect_face").handler
-        self.faces.close()
-        self.detector = self.rt.by_name("detect_objects").handler
-        self.detector.stop.set()
-        self.detector.thread.join()
-        self.detector.tracks = ObjectTracks()
+        super().setUp()
+        self.objects.tracks = ObjectTracks()
         self.bottle = Box("bottle", .3, .4, .2, .2)
         self.scene([self.bottle])
 
-    def enter_runtime(self):
-        self.rt.__enter__()
-        self.addCleanup(self.rt.close)
-
     def scene(self, boxes):
-        self.faces.output = replace(self.faces.output, timestamp=self.now)
-        self.detector.tracks.update(self.now, 1.5, boxes)
+        self.face.output = replace(self.face.output, timestamp=self.now)
+        self.objects.tracks.update(self.now, 1.5, boxes)
 
     def follow(self):
         return self.rt.start("follow_object", {"object": "bottle"})
 
-    def test_book_interrupts_idle_without_voice(self):
+    def test_book_interrupts_idle_during_voice(self):
         book = replace(self.bottle, label="book")
         self.now += 60
         self.scene([book])
@@ -464,7 +475,7 @@ class RunTests(unittest.TestCase):
             session.return_value.run.return_value = (logits, boxes)
             model = Yolo26("mock.onnx")
             detections = model.detect(np.zeros((24, 36, 3), np.uint8))
-        self.detector.tracks.update(self.now, 1.5, detections, model.last_candidates)
+        self.objects.tracks.update(self.now, 1.5, detections, model.last_candidates)
         self.now += .125
         with self.assertLogs("behavior_controllers.behaviors.follow_object", level="INFO") as logs:
             miss = self.rt.start("follow_object", {"object": "cell phone"})
@@ -544,7 +555,7 @@ class RunTests(unittest.TestCase):
             self.assertEqual(output.call_count, 2)
             self.assertIsNotNone(follower.operation)
         self.now += .1
-        self.detector.tracks.update(self.now, 2., [self.bottle])  # Aspect change retires the original ID.
+        self.objects.tracks.update(self.now, 2., [self.bottle])  # Aspect change retires the original ID.
         self.rt.tick()
         self.assertEqual(self.rt.get(run)["reason"], "target_lost")
         self.assertEqual(self.rt.get(run)["category"], "INVARIANT_FAILURE")
@@ -687,8 +698,8 @@ class RunTests(unittest.TestCase):
     def test_detector_failure(self):
         run = self.follow()["run_id"]
         worker = self.rt.by_name("detect_objects")
-        self.detector.error = RuntimeError("camera disconnected")
-        self.detector.tracks.update(self.now - 3, 1.5, [])
+        self.objects.error = RuntimeError("camera disconnected")
+        self.objects.tracks.update(self.now - 3, 1.5, [])
         self.rt.tick()
         self.assertFalse(self.rt.ready)
         failed = self.rt.get(worker.id)
@@ -698,7 +709,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.rt.get(run)["reason"], "dependency_failed")
 
 
-class HttpTests(unittest.TestCase):
+class HttpTests(OfflineTestCase):
     def test_browser_routes(self):
         plan, factory = local_plan()
         with Runtime(plan, factory) as rt, Server(rt, 0) as server:
@@ -716,7 +727,7 @@ class HttpTests(unittest.TestCase):
                 with urlopen(base+"/api/v1/actions", timeout=3) as response:
                     catalog = json.load(response)
                     self.assertEqual(catalog["visualizations"], [])
-                    self.assertIsNone(catalog["viewer_url"])
+                    self.assertNotIn("viewer_url", catalog)
                     specs = catalog["behaviors"]
                     self.assertEqual(specs["dance_gangnam"]["presentation"], {"group": "Dances", "icon": "music"})
                     self.assertTrue(specs["acknowledge"]["accepts_empty"])

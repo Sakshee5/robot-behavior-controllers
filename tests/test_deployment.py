@@ -1,10 +1,12 @@
 """Exercise deployment without any hardware SDK installed."""
+import os
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from behavior_controllers import __main__ as cli
 from behavior_controllers.adapters.discovery import connector
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.playback import playback_behavior
@@ -45,18 +47,43 @@ def provider():
     return device
 
 
+class EnvironmentTests(unittest.TestCase):
+    def test_cli_loads_local_dotenv_without_overwriting_shell_variables(self):
+        with TemporaryDirectory() as folder, patch.object(Path, "cwd", return_value=Path(folder)), \
+                patch.dict(os.environ, {"OPENAI_API_KEY": "shell"}, clear=True), \
+                patch("sys.argv", ["behaviors", "check", "cart/office"]), patch("builtins.print"), \
+                patch.object(cli, "logging"), patch.object(cli, "build") as build:
+            plan = Mock()
+            plan.describe.return_value = {}
+            build.return_value = (plan, None)
+            cli.main()
+            self.assertNotIn("AUDIUS_API_KEY", os.environ)
+            (Path(folder) / ".env").write_text(
+                "OPENAI_API_KEY=file\nAUDIUS_API_KEY='music'\n", encoding="utf-8-sig"
+            )
+            cli.main()
+            self.assertEqual(os.environ["OPENAI_API_KEY"], "shell")
+            self.assertEqual(os.environ["AUDIUS_API_KEY"], "music")
+
+
 class ProfileFormatTests(unittest.TestCase):
-    def test_list_and_mapping_profiles(self):
+    def test_profile_requires_a_behavior_mapping_and_known_fields(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
-            path.write_text("- park", encoding="utf8")
-            old = profile(path)
             path.write_text("behaviors: [park]", encoding="utf8")
-            self.assertEqual(profile(path), old)
-            self.assertEqual(old.loans, ())
-            for content in ("loans: true", "loans: [park]", "loans: [{lender: park}]", "loan: []"):
-                path.write_text("behaviors: [park]\n" + content, encoding="utf8")
+            deployment = profile(path)
+            self.assertEqual(deployment.names, ("park",))
+            self.assertEqual(deployment.loans, ())
+            for content in (
+                "- park",
+                "behaviors: [park]\noptions: {voice: {behaviors: [voice_session]}}",
+                "behaviors: [park]\nloans: true",
+                "behaviors: [park]\nloans: [park]",
+                "behaviors: [park]\nloans: [{lender: park}]",
+                "behaviors: [park]\nloan: []",
+            ):
+                path.write_text(content, encoding="utf8")
                 with self.subTest(content=content), self.assertRaises(ValueError):
                     profile(path)
 
@@ -121,7 +148,7 @@ class DeploymentTests(unittest.TestCase):
         with TemporaryDirectory() as folder, patch.dict(CATALOG, {"park": PARK}):
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
-            path.write_text("- park", encoding="utf8")
+            path.write_text("behaviors: [park]", encoding="utf8")
             plan, factory = build(path, robot_port=9000)
         discover.assert_called_once_with(group="behavior_controllers.adapters")
         ep.load.return_value.assert_called_once_with("cart", 9000, config="office")

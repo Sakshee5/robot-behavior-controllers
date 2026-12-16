@@ -12,7 +12,7 @@ Both repositories use `codex/rest-and-reminders`. Deploy the SDK and controller 
 
 `rest` is a finite root. A delegated or explicit nap takes `{"mode":"nap","duration_s":900}`. Only the scheduler requests overnight sleep. On admission the runtime blocks competing roots including queued voice and event requests, cancels other activities and waits for cleanup. Launch workers stay registered and retain reservations. They stop polling while paused. The scheduler remains active. The laptop requires a single shared SDK provider with rest control.
 
-After the SDK confirms closure and the droop child completes, the nap clock starts. On wake, neutral runs before device reopen. Workers restart with fresh camera observations, a new audio cursor and a new voice conversation when enabled. Studio stays in waking mode until workers report ready. If driver reopening fails, the SDK rolls back partial opens and the controller faults. Inspect the device problem before restarting the controller.
+After the SDK confirms closure and the droop child completes, the nap clock starts. On wake, neutral runs before device reopen. Workers restart with fresh camera observations, a new audio cursor and a new voice conversation on the laptop profile. Studio stays in waking mode until workers report ready. If driver reopening fails, the SDK rolls back partial opens and the controller faults. Inspect the device problem before restarting the controller.
 
 Studio sends `POST /api/v1/actions/wake_up` with `{}`. Cancelling the rest run also records the wake override. Requested runs, Studio key and pointer input and reported voice speech events refresh the overnight inactivity timer. Polling state, automatic movement and face events do not count. A nap ending during bedtime continues directly into scheduled sleep. Wake by timer or UI while the mic is off.
 
@@ -33,7 +33,7 @@ Send this body to `POST /api/v1/actions/run_behavior` to register a recurring wa
 }
 ```
 
-For one-off or daily delivery use `{"type":"once","after_s":1200}` or `{"type":"daily","time":"18:00"}`. Omit the cue for text and optional voice alone. The CLI stores up to 32 reminders in plaintext at `~/.behavior_controllers/<robot>/<profile>.reminders.json` with atomic replacement. When voice is enabled, reminder content can be sent to the model. The scheduler skips repeats during sleep and defers one-offs. After downtime it emits at most one overdue occurrence per reminder. Schedules advance before delivery. Delivery is best effort, with no alarm or replay guarantee.
+For one-off or daily delivery use `{"type":"once","after_s":1200}` or `{"type":"daily","time":"18:00"}`. Omit the cue for a reminder without pointing. The CLI stores up to 32 reminders in plaintext at `~/.behavior_controllers/<robot>/<profile>.reminders.json` with atomic replacement. On the laptop profile, the voice session sends reminder text to OpenAI for spoken delivery. The scheduler skips repeats during sleep and defers one-offs. After downtime it emits at most one overdue occurrence per reminder. Schedules advance before delivery. Delivery is best effort, with no alarm or replay guarantee.
 
 Studio shows a notification and keeps the most recent 16 messages in memory. Voice receives a separate commentary item. Pointing is automatic, can displace idle motion and skips unavailable or ambiguous targets. Detection identifies the class of object, not its contents or owner.
 
@@ -41,4 +41,4 @@ Studio shows a notification and keeps the most recent 16 messages in memory. Voi
 
 Run `python -m unittest discover -s tests` in each project environment. From the controller checkout run `uv run --inexact --with playwright python scripts/browser_smoke.py` to exercise the connected SDK preview and Studio with mocked hardware.
 
-For a live check, use the two launch commands in the README, enable voice if desired, and request a short nap. Verify the OS camera and microphone indicators turn off, the preview disappears, and controls are blocked. Wake and confirm fresh preview and audio. Try a one-minute reminder with one bottle, then with no bottle. Check that the spoken message still arrives when pointing is skipped.
+For a live check, use the two launch commands in the README and request a short nap. Verify the OS camera and microphone indicators turn off, the preview disappears, and controls are blocked. Wake and confirm fresh preview and audio. Try a one-minute reminder with one bottle, then with no bottle. Check that the spoken message still arrives when pointing is skipped.
