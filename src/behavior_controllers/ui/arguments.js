@@ -102,7 +102,7 @@ function fields(parent, schema, defaults = {}) {
 }
 
 function reminderFields(container, spec) {
-  const readMessage = field(container, 'message', spec.arguments.properties.message, true);
+  const readMessage = field(container, 'message', spec.interface.arguments.properties.message, true);
   const readKind = field(container, 'schedule', {enum:['once','interval','daily']}, true, 'interval');
   const kind = container.querySelector('select');
   const timing = document.createElement('div');
@@ -117,7 +117,7 @@ function reminderFields(container, spec) {
           minimum:1, maximum:525600}, true, 120);
   };
   kind.onchange();
-  const readTarget = field(container, 'object', {...spec.arguments.properties.cue.properties.object,
+  const readTarget = field(container, 'object', {...spec.interface.arguments.properties.cue.properties.object,
     title:'Point briefly at'}, false);
   return () => {
     const type = readKind();
@@ -142,7 +142,7 @@ export function configure(spec, run) {
   else if (spec.name === 'rest') {
     const minutes = field(container, 'minutes', {type:'integer', minimum:1, maximum:1440}, true, 15);
     read = () => ({mode:'nap', duration_s:minutes() * 60});
-  } else read = fields(container, spec.arguments, spec.arguments.default ?? spec.arguments.examples?.[0]);
+  } else read = fields(container, spec.interface.arguments, spec.interface.arguments.default ?? spec.interface.arguments.examples?.[0]);
   dialog.querySelector('form').onsubmit = event => {
     event.preventDefault();
     try {

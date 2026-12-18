@@ -48,8 +48,22 @@ class ExplorerExportTests(unittest.TestCase):
                 self.assertCountEqual(matrix, deployed)
                 for name, entry in deployed.items():
                     spec = yaml.safe_load((directory / f"{name}.yaml").read_text(encoding="utf8"))
-                    self.assertEqual(spec["resources"], entry["resources"])
-                    self.assertEqual(spec["dependencies"], entry["dependencies"])
+                    self.assertEqual(set(spec), {
+                        "name", "description", "execution", "activation", "interface", "configuration",
+                        "dependencies", "communication", "resources", "concurrency", "lifecycle", "timeouts",
+                        "presentation",
+                    })
+                    self.assertEqual(spec, {key: entry[key] for key in spec}, name)
+                    self.assertEqual(set(spec["dependencies"]), {"operations", "streams", "services", "checks"})
+                music = deployed["play_music"]
+                self.assertEqual(music["execution"]["handler"], "PlayMusic")
+                operations = {op["name"]: op for op in music["dependencies"]["operations"]}
+                self.assertEqual(operations["sway"]["resolved"], {
+                    "available": True, "provider": "robot", "claims": {"lamp.motion": "write"},
+                })
+                self.assertEqual(deployed["follow_object"]["dependencies"]["services"][0]["name"],
+                                 "detect_objects")
+                self.assertEqual(deployed["detect_objects"]["dependencies"]["checks"][0]["kind"], "model")
                 self.assertEqual(matrix["play_music"]["access"]["lamp.motion"], "optional write (sway)")
                 self.assertNotIn("follow_object", matrix["play_music"]["required_conflicts"])
                 self.assertEqual(matrix["play_music"]["required_conflicts"]["dance_gangnam"], ["audio.output"])

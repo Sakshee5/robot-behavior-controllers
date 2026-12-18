@@ -3,14 +3,14 @@
 const $ = id => document.getElementById(id);
 const {robot, config, entries, matrix} = JSON.parse($("catalog").textContent);
 const specs = Object.values(entries);
-const initial = entries.follow_object || specs.find(s => s.steps || s.setup) || specs[0];
+const initial = entries.follow_object || specs.find(s => s.execution.composition || s.lifecycle.setup) || specs[0];
 const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
 const readable = name => name.replaceAll("_", " ").replaceAll(".", " ");
 const title = s => s.presentation.title || capitalize(readable(s.name));
 const keys = Object.keys;
 const pairs = Object.entries;
-const privateChild = s => s.triggers.every(t => t.kind === "child");
-const onDemand = s => s.triggers.some(t => t.kind === "explicit");
+const privateChild = s => s.activation.triggers.every(t => t.kind === "child");
+const onDemand = s => s.activation.triggers.some(t => t.kind === "explicit");
 const stepPhase = {setup:"preparing", execution:"running", cleanup:"finalizing", recovery:"recovering"};
 const href = path => "#flow/" + path.map(encodeURIComponent).join("/");
 const route = s => href([s.name, "validating"]);
@@ -153,7 +153,7 @@ const resource = key => ({
   "audio.output":"Speaker", "audio.input":"Microphone",
 })[key] || capitalize(readable(key));
 const resources = names => names.map(resource).join(", ");
-const ready = s => s.dependencies.filter(d => d.kind === "ready").map(d => d.name);
+const ready = s => s.dependencies.services.map(d => d.name);
 
 function action(s) {
   if (s.name.startsWith("dance_")) return "Move and flash the light in time with the music";
@@ -171,7 +171,7 @@ function action(s) {
 }
 
 function sources(t) {
-  return t.source ? [t.source] : specs.filter(s => Object.hasOwn(s.emits, t.event)).map(s => s.name);
+  return t.source ? [t.source] : specs.filter(s => Object.hasOwn(s.communication.emits, t.event)).map(s => s.name);
 }
 
 function links(label, names) {
@@ -187,7 +187,7 @@ function disclosure(cls, image, label, count, ...items) {
 // Keep trigger sources separate from events received by an already running behavior.
 function triggers(s, parent, phase) {
   const paths = [];
-  for (const t of s.triggers) {
+  for (const t of s.activation.triggers) {
     if (parent && t.kind !== "child") continue;
     if (t.kind === "event") {
       const senders = sources(t);
@@ -234,14 +234,14 @@ function groups(rules) {
 
 function attachBranches(s, child, request, acquire, run) {
   const r = s.resources;
-  const inputs = s.arguments?.required || [];
+  const inputs = s.interface.arguments?.required || [];
   if (inputs.length) request.card.lastChild.append(el("small", "", "Required input · " +
-    inputs.map(k => s.arguments.properties?.[k]?.title || readable(k)).join(", ")));
+    inputs.map(k => s.interface.arguments.properties?.[k]?.title || readable(k)).join(", ")));
   if (s.name === "play_music") request.card.lastChild.append(note("Choose a recording or the local demo."));
   const producers = ready(s);
   if (producers.length) branch(request, "left", "resource", "Must stay ready", producers.length,
     links("From request through execution", producers), note("If a dependency stops, this run fails."));
-  const requesters = specs.filter(other => other.delegates.includes(s.name)).map(other => other.name);
+  const requesters = specs.filter(other => other.communication.delegates.includes(s.name)).map(other => other.name);
   if (!child && requesters.length) branch(request, "right", "event", "Can request this", requesters.length,
     links("Starts a separate run", requesters));
 
@@ -255,22 +255,23 @@ function attachBranches(s, child, request, acquire, run) {
     for (const [key, mode] of pairs(claims)) optional.push(claim(key, mode, "Optional " + readable(effect)));
   if (optional.length) branch(run, "right", "resource", "Optional effects", keys(r.optional).length,
     ...optional, note("If the resource is busy or taken away, the main task continues."));
-  if (s.unavailable_operations?.length) run.card.lastChild.append(el("small", "",
-    "Unavailable here · " + s.unavailable_operations.map(readable).join(", ")));
+  const unavailable = s.dependencies.operations.filter(d => !d.resolved.available).map(d => d.name);
+  if (unavailable.length) run.card.lastChild.append(el("small", "",
+    "Unavailable here · " + unavailable.map(readable).join(", ")));
 
   const events = [];
   const consumers = specs.filter(other => ready(other).includes(s.name));
   if (consumers.length) events.push(links("Needs this to stay ready", consumers.map(other => other.name)));
-  for (const t of s.listens) events.push(links("Listens for " + t.event, sources(t)));
+  for (const t of s.communication.listens) events.push(links("Listens for " + t.event, sources(t)));
   for (const [event, names] of pairs(s.listeners)) {
     const matches = t => t.event === event && (!t.source || t.source === s.name);
-    const starts = names.filter(name => entries[name].triggers.some(matches));
-    const receives = names.filter(name => entries[name].listens.some(matches));
+    const starts = names.filter(name => entries[name].activation.triggers.some(matches));
+    const receives = names.filter(name => entries[name].communication.listens.some(matches));
     if (starts.length) events.push(links(event + " can start", starts));
     if (receives.length) events.push(links(event + " can notify", receives));
     if (!names.length) events.push(note("Sends " + event + " with no listeners here."));
   }
-  if (s.delegates.length) events.push(links("Can request", s.delegates));
+  if (s.communication.delegates.length) events.push(links("Can request", s.communication.delegates));
   if (events.length) branch(run, "left", "event", "While running", null, ...events);
   if (child) return {};
 
@@ -279,9 +280,9 @@ function attachBranches(s, child, request, acquire, run) {
     replace:"A new direct request can replace the old run.", queue:"Wait in line for a turn.",
   };
   const busy = disclosure("busy", "clock", "If busy", null,
-    note("At the limit of " + s.max_instances + " · " + capacity[s.concurrency_policy]));
+    note("At the limit of " + s.concurrency.max_instances + " · " + capacity[s.concurrency.policy]));
   if (keys(r.required).length) busy.append(note(r.policy.wait ?
-    "Wait up to " + s.acquisition_timeout_s + " s for resources." : "Decline if a required resource stays busy."));
+    "Wait up to " + s.timeouts.acquisition_s + " s for resources." : "Decline if a required resource stays busy."));
   const conflicts = matrix[s.name].required_conflicts;
   if (keys(conflicts).length) busy.append(note("These runs need the same resources. Only the rules shown here allow loans or interruptions."), ...groups(conflicts));
   acquire.card.lastChild.append(busy);
@@ -310,9 +311,9 @@ function flow(s, path, child) {
   const stages = [];
   const r = s.resources;
   const required = keys(r.required);
-  const starts = s.triggers.filter(t => t.kind !== "child");
+  const starts = s.activation.triggers.filter(t => t.kind !== "child");
   const sourcesBlock = triggers(s, path.at(-4), path.at(-3));
-  const ongoing = s.execution === "ongoing";
+  const ongoing = s.execution.type === "ongoing";
   function add(id, image, label, ...content) {
     const card = el("div", "card", el("span", "badge", icon(image)),
       el("div", "body", el("strong", "", label), ...content));
@@ -334,37 +335,37 @@ function flow(s, path, child) {
     return add(id, image, label, tree(step, [...path.slice(0, -1), phase]));
   }
   const request = add("request", "play", "Request", note(title(s)));
-  check("before", "Preconditions", s.preconditions.filter(c => !c.after_setup), "Don’t start");
+  check("before", "Preconditions", s.lifecycle.preconditions.filter(c => !c.after_setup), "Don’t start");
   const acquire = add("acquire", "cube", child ? "Use parent’s resources" : "Acquire resources");
-  if (s.setup) calls("setup", "branch", "Setup", s.setup, "preparing");
-  check("after", "After-setup checks", s.preconditions.filter(c => c.after_setup), "Cleanup");
-  const run = s.steps ? calls("run", "play", "Execution", s.steps, "running") :
+  if (s.lifecycle.setup) calls("setup", "branch", "Setup", s.lifecycle.setup, "preparing");
+  check("after", "After-setup checks", s.lifecycle.preconditions.filter(c => c.after_setup), "Cleanup");
+  const run = s.execution.composition ? calls("run", "play", "Execution", s.execution.composition, "running") :
     add("run", symbol(s), "Execution", note(action(s)));
   const routes = attachBranches(s, child, request, acquire, run);
   const automaticInterrupt = Object.values(r.interrupts).some(rule => rule.automatic);
   const restricted = el("small", "", "An event cannot borrow resources. It can interrupt only when allowed automatically.");
   restricted.hidden = true;
   if (routes.borrow || (routes.take && !automaticInterrupt)) acquire.card.lastChild.append(restricted);
-  if (s.invariants.length) {
+  if (s.lifecycle.invariants.length) {
     run.row.classList.add("loop-start");
-    const guard = check("guard", "Invariants", s.invariants, "Cleanup");
+    const guard = check("guard", "Invariants", s.lifecycle.invariants, "Cleanup");
     guard.row.append(el("span", "loop-label", "Repeat"));
     guard.card.lastChild.append(el("small", "", "Check before and throughout execution"));
   }
-  if (s.cleanup) calls("cleanup", "check", "Cleanup", s.cleanup, "finalizing");
+  if (s.lifecycle.cleanup) calls("cleanup", "check", "Cleanup", s.lifecycle.cleanup, "finalizing");
   else add("cleanup", "check", "Cleanup", note(keys(r.optional).length ?
     "Stop optional effects and finish any active work" : "Stop any remaining work"));
-  const post = check("post", "Postconditions", s.postconditions, s.recovery ? "Recovery" : "Get help");
-  if (s.recovery) {
+  const post = check("post", "Postconditions", s.lifecycle.postconditions, s.lifecycle.recovery ? "Recovery" : "Get help");
+  if (s.lifecycle.recovery) {
     post.row.classList.add("split");
-    const recovery = calls("recovery", "again", "Recovery", s.recovery, "recovering");
+    const recovery = calls("recovery", "again", "Recovery", s.lifecycle.recovery, "recovering");
     recovery.row.append(el("span", "bypass", "Yes"));
-    check("verify", "Verify again", s.postconditions, "Get help");
+    check("verify", "Verify again", s.lifecycle.postconditions, "Get help");
   }
   const release = add("release", "finish", required.length || keys(r.optional).length ? "Release resources" : "Finish",
     note(child ? "Return control to the parent" : routes.borrow ? "Return any loans and release other resources" :
       required.length ? resources(required) : "Record the outcome"));
-  if (s.recovery) release.row.classList.add("merge");
+  if (s.lifecycle.recovery) release.row.classList.add("merge");
 
   const exit = ongoing ? "Stop" : "Finish";
   const stopped = ongoing ? "Stopped" : "";
@@ -394,7 +395,7 @@ function flow(s, path, child) {
         choice("No", "cleanup", "Failed after setup", "negative");
         break;
       case "run":
-        choice(s.invariants.length ? "Check conditions" : exit, next, s.invariants.length ? "" : stopped);
+        choice(s.lifecycle.invariants.length ? "Check conditions" : exit, next, s.lifecycle.invariants.length ? "" : stopped);
         if (routes.loan) choice("Lend", "loan");
         if (routes.stop) choice("Interrupt", "stop", "", "negative");
         break;
@@ -405,7 +406,7 @@ function flow(s, path, child) {
         break;
       case "post":
         choice("Yes", "release");
-        choice("No", s.recovery ? "recovery" : "release", s.recovery ? "Failed final check" : "Assistance required", "negative");
+        choice("No", s.lifecycle.recovery ? "recovery" : "release", s.lifecycle.recovery ? "Failed final check" : "Assistance required", "negative");
         break;
       case "verify":
         choice("Yes", "release", "State restored. The run still failed.");
@@ -502,7 +503,7 @@ function flow(s, path, child) {
     choices.replaceChildren();
     if (current.id === "loan") {
       choices.append(button("Return and resume", () => advance("run"), "primary"));
-      if (s.invariants.length) choices.append(button("Check fails", () => advance("cleanup", "Failed while lending"), "negative"));
+      if (s.lifecycle.invariants.length) choices.append(button("Check fails", () => advance("cleanup", "Failed while lending"), "negative"));
     } else if (current.id === "stop") {
       choices.append(button("Go to cleanup", () => advance("cleanup", "Interrupted"), "negative"));
     } else if (detour) {
@@ -564,7 +565,7 @@ function selectBehavior() {
     intro.append(trail);
   }
   const duration = {ongoing:"Until stopped", immediate:"Immediate", finite:"Runs once"};
-  intro.append(el("h1", "", icon(symbol(s)), title(s), el("small", "", duration[s.execution])));
+  intro.append(el("h1", "", icon(symbol(s)), title(s), el("small", "", duration[s.execution.type])));
   if (s.description) {
     const summary = {
       rest:"Pause camera and voice while the lamp sleeps.", play_music:"Play a chosen recording through the speaker, with optional swaying.",

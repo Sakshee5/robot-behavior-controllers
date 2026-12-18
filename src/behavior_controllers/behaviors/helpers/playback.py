@@ -1,30 +1,44 @@
 """Shared declarations for the lamp adapter's playback operations."""
 
+from dataclasses import replace
+
 from ...runtime.handler import BehaviorHandler
 from ...runtime.sdk_capability_handler import SDKCapabilityHandler
-from ...schema.behavior import Behavior
-from ...schema.dependencies import operation
+from ...schema.behavior import Behavior, Execution, Interface
+from ...schema.dependencies import Dependencies, operation
 
 
 def playback(name, *, input="empty.v1", availability="required", acquisition="required"):
-    return operation(name, input=input, output="playback.v1", access="write",
-                     availability=availability, acquisition=acquisition)
+    return operation(
+        name,
+        input=input,
+        output="playback.v1",
+        access="write",
+        availability=availability,
+        acquisition=acquisition,
+    )
 
 
-def playback_behavior(name, *, dependencies=(), input="empty.v1", **options):
+def playback_behavior(name, *, dependencies=None, input="empty.v1", **options):
     """Expose a same-named SDK playback with optional extra dependencies."""
     if input != "empty.v1":
-        options.setdefault("arguments", None)  # Resolve exact pass-through parameters from the manifest.
+        # Resolve exact pass-through parameters from the manifest.
+        options.setdefault("interface", Interface(arguments=None))
+    dependencies = dependencies or Dependencies()
     return Behavior(
-        name=name, handler=SDKCapabilityHandler,
-        dependencies=(*dependencies, playback(name, input=input)), **options,
+        name=name,
+        execution=Execution(handler=SDKCapabilityHandler),
+        dependencies=replace(
+            dependencies, operations=(*dependencies.operations, playback(name, input=input))
+        ),
+        **options,
     )
 
 
 class RepeatPlayback(BehaviorHandler):
     def __init__(self, context, spec):
         super().__init__(context, spec)
-        self.name = spec.dependencies[0].name
+        self.name = spec.dependencies.operations[0].name
 
     def prepare(self, arguments):
         self.cycles = arguments.get("cycles", self.configuration["cycles"])
@@ -42,14 +56,19 @@ class RepeatPlayback(BehaviorHandler):
 
 
 def repeated(name, operation_name, *, adjustable=False, **options):
+    arguments = {"type": "object", "additionalProperties": False}
     if adjustable:
-        options["arguments"] = {
-            "type": "object", "additionalProperties": False,
-            "properties": {"cycles": {"type": "integer", "minimum": 1, "maximum": 1000, "examples": [3]}},
+        arguments["properties"] = {
+            "cycles": {"type": "integer", "minimum": 1, "maximum": 1000, "examples": [3]},
         }
     return Behavior(
-        name, handler=RepeatPlayback, dependencies=(playback(operation_name),),
+        name=name,
+        execution=Execution(handler=RepeatPlayback),
+        dependencies=Dependencies(operations=(playback(operation_name),)),
         configuration={"cycles": 3},
-        result_schema={"type": "object", "required": ["cycles"], "properties": {"cycles": {"type": "integer"}}},
+        interface=Interface(
+            arguments=arguments,
+            result={"type": "object", "required": ["cycles"], "properties": {"cycles": {"type": "integer"}}},
+        ),
         **options,
     )

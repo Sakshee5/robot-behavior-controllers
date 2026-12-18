@@ -18,9 +18,9 @@ def resource_matrix(plan):
             for key, mode in claims.items():
                 access[key] = f"optional {mode} ({operation})"
         conflicts = {}
-        if entry.spec.triggers != (CHILD,):
+        if entry.spec.activation.triggers != (CHILD,):
             for peer, other in sorted(plan.entries.items()):
-                if name == peer or other.spec.triggers == (CHILD,):
+                if name == peer or other.spec.activation.triggers == (CHILD,):
                     continue
                 shared = resources.conflicts_with(other.resources)
                 if shared:

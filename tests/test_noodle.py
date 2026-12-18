@@ -227,7 +227,7 @@ class LaptopTests(LaptopTestCase):
             with self.subTest(name=name):
                 self.assertTrue(spec.description.strip())
                 self.assertEqual(by_name[name]["name"]["description"], spec.description)
-                self.assertEqual(by_name[name]["arguments"], spec.arguments)
+                self.assertEqual(by_name[name]["arguments"], spec.interface.arguments)
 
     def test_voice_can_play_and_stop_demo_by_id(self):
         demo = {"name": "play_music", "arguments": {"demo": True}, "user_requested": True}
@@ -513,7 +513,7 @@ class LaptopTests(LaptopTestCase):
     def test_voice_acknowledgment_uses_requested_nod_count(self):
         for name in ("nod", "aim_light_at", "move_joints"):
             self.assertNotIn(name, self.rt.plan.entries)
-            self.assertNotIn(name, self.voice.spec.delegates)
+            self.assertNotIn(name, self.voice.spec.communication.delegates)
         reply = self.call("subtle", {"name": "acknowledge", "arguments": {"cycles": 2}, "user_requested": True})
         self.assertEqual(reply["status"], "RUNNING", reply)
         self.assertEqual(self.rt.by_name("acknowledge").handler.cycles, 2)
@@ -596,7 +596,7 @@ class LaptopTests(LaptopTestCase):
 
     def test_sdk_schema_reuse_and_light_interrupt(self):
         spec = self.rt.plan.entries["set_light"].spec
-        self.assertEqual(spec.arguments, self.rt.plan.manifests["robot"]["operations"]["set_light"]["parameters"])
+        self.assertEqual(spec.interface.arguments, self.rt.plan.manifests["robot"]["operations"]["set_light"]["parameters"])
         self.assertEqual(self.rt.start("set_light", {"color": "oops"})["status"], "FAILED")
         self.assertEqual(self.rt.start("blink", {"cycles": 0})["status"], "FAILED")
         blink = self.rt.start("blink", {"cycles": 2})

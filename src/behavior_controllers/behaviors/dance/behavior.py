@@ -1,7 +1,8 @@
 """Shared lifecycle for songs played by the lamp SDK."""
 
+from ...schema.behavior import Lifecycle, Presentation, Timeouts
 from ...schema.composition import Call, Condition, when
-from ...schema.dependencies import stream
+from ...schema.dependencies import Dependencies, stream
 from ..helpers.playback import playback_behavior
 
 
@@ -13,9 +14,11 @@ def dance(name, description):
     return playback_behavior(
         name=name,
         description=description,
-        presentation={"group": "Dances", "icon": "music"},
-        dependencies=(stream("lamp.state", "lamp-state.v1"),),
-        setup=when(Condition("needs_neutral", lambda h: not is_neutral(h)), Call("neutral")),
-        preconditions=(Condition("not_neutral", is_neutral, after_setup=True),),
-        timeout_s=60,
+        dependencies=Dependencies(streams=(stream("lamp.state", "lamp-state.v1"),)),
+        lifecycle=Lifecycle(
+            setup=when(Condition("needs_neutral", lambda h: not is_neutral(h)), Call("neutral")),
+            preconditions=(Condition("not_neutral", is_neutral, after_setup=True),),
+        ),
+        timeouts=Timeouts(execution_s=60),
+        presentation=Presentation(group="Dances", icon="music"),
     )

@@ -11,11 +11,19 @@ from behavior_controllers.explorer import catalog
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
-from behavior_controllers.schema.behavior import Behavior, launch_service
+from behavior_controllers.schema.behavior import (
+    Activation,
+    Behavior,
+    Communication,
+    Execution,
+    Lifecycle,
+    Timeouts,
+    launch_service,
+)
 from behavior_controllers.schema.composition import Call, Condition, parallel
-from behavior_controllers.schema.dependencies import operation, stream
+from behavior_controllers.schema.dependencies import Dependencies, operation, stream
 from behavior_controllers.schema.lifecycle import BehaviorFailure
-from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy
+from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy, Resources
 from behavior_controllers.schema.triggers import CHILD, EXPLICIT, on_event
 
 
@@ -43,7 +51,12 @@ class Actor(BehaviorHandler):
 
 def actor(name, *required, optional=(), **kwargs):
     deps = tuple(op(key) for key in required) + tuple(op(key, True) for key in optional)
-    return Behavior(name, "ongoing", Actor, dependencies=deps, **kwargs)
+    return Behavior(
+        name=name,
+        execution=Execution(type="ongoing", handler=Actor),
+        dependencies=Dependencies(operations=deps),
+        **kwargs,
+    )
 
 
 BACKGROUND = actor("background", "main", optional=("move",))
@@ -95,23 +108,34 @@ class OptionalTests(unittest.TestCase):
         spec = plan.describe()["behaviors"]["background"]
         self.assertEqual(spec["resources"]["required"], {"a": "write"})
         self.assertEqual(spec["resources"]["optional"], {"move": {MOTION: "write"}})
-        self.assertEqual(spec["dependencies"][1]["acquisition"], "optional")
-        self.assertEqual(spec["dependencies"][1]["availability"], "required")
+        self.assertEqual(spec["dependencies"]["operations"][1]["acquisition"], "optional")
+        self.assertEqual(spec["dependencies"]["operations"][1]["availability"], "required")
         entries = catalog(plan)["entries"]
         self.assertIn("optional operations", entries["background"]["features"])
         self.assertIn("yield_to_optional", entries["idle_motion"]["features"])
 
     def test_optional_interface_with_required_acquisition(self):
-        spec = replace(FOREGROUND, dependencies=(replace(op("move"), availability="optional"),))
+        spec = replace(
+            FOREGROUND,
+            dependencies=Dependencies(operations=(replace(op("move"), availability="optional"),)),
+        )
         self.assertEqual(self.plan(spec).entries[spec.name].resources.required, {MOTION: "write"})
         del self.device.describe.return_value["operations"]["move"]
         entry = self.plan(spec).entries[spec.name]
-        self.assertEqual(entry.unavailable_operations, ["move"])
+        self.assertNotIn("move", entry.bindings)
         self.assertEqual(entry.resources.required, {})
         self.assertEqual(self.runtime(spec).start(spec.name)["reason"], "operation_unavailable")
 
     def test_unavailable_effect_is_safe_to_request_and_stop(self):
-        spec = replace(BACKGROUND, dependencies=(op("main"), replace(op("absent", True), availability="optional")))
+        spec = replace(
+            BACKGROUND,
+            dependencies=Dependencies(
+                operations=(
+                    op("main"),
+                    replace(op("absent", True), availability="optional"),
+                )
+            ),
+        )
         rt = self.runtime(spec)
         receipt = rt.start(spec.name)
         run = rt.active[receipt["run_id"]]
@@ -125,27 +149,48 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(rt.resources.snapshot(), {"a": {run.id: "write"}})
 
     def test_invalid_declarations_and_overlaps(self):
-        child = replace(FOREGROUND, triggers=(CHILD,))
+        child = replace(FOREGROUND, activation=Activation(triggers=(CHILD,)))
         for bad, error in (
             (actor("x", optional=("absent",)), "interface missing"),
-            (replace(BACKGROUND, dependencies=(replace(op("move"), availability="bad"),)), "availability"),
-            (replace(BACKGROUND, dependencies=(replace(stream("x", "out"), availability="optional"),)),
+            (replace(BACKGROUND, dependencies=Dependencies(operations=(replace(op("move"), availability="bad"),))), "availability"),
+            (replace(
+                 BACKGROUND,
+                 dependencies=Dependencies(streams=(replace(stream("x", "out"), availability="optional"),)),
+             ),
              "Only operations"),
             (actor("x", optional=("move", "move")), "duplicate operation"),
             (actor("x", optional=("move", "both")), "overlapping"),
             (actor("x", "main", optional=("all",)), "overlapping"),
-            (replace(BACKGROUND, dependencies=(replace(op("move"), acquisition="bad"),)), "acquisition"),
-            (replace(BACKGROUND, dependencies=(replace(stream("x", "out"), acquisition="optional"),)), "write operations"),
-            (replace(BACKGROUND, execution="immediate"), "root handler"),
-            (replace(BACKGROUND, triggers=(EXPLICIT, CHILD)), "root handler"),
-            (launch_service("service", Actor, ready_timeout_s=1, dependencies=(op("move", True),)), "root handler"),
-            (Behavior("tree", composition=Call("foreground"), dependencies=(op("lamp", True),)), "root handler"),
-            (replace(BACKGROUND, cleanup=Call("foreground", optional=True)), "overlapping"),
-            (replace(BACKGROUND, setup=Call("foreground")), "overlapping"),
-            (replace(BACKGROUND, recovery=Call("foreground"),
-                     postconditions=(Condition("ok", lambda h: True),)), "overlapping"),
-            (replace(BACKGROUND, resource_policy=ResourcePolicy(yield_to_optional=True)), "finite root"),
-            (replace(BACKGROUND, execution="finite", resource_policy=ResourcePolicy(yield_to_optional=True)), "yielding"),
+            (replace(BACKGROUND, dependencies=Dependencies(operations=(replace(op("move"), acquisition="bad"),))), "acquisition"),
+            (replace(
+                 BACKGROUND,
+                 dependencies=Dependencies(streams=(replace(stream("x", "out"), acquisition="optional"),)),
+             ), "write operations"),
+            (replace(BACKGROUND, execution=replace(BACKGROUND.execution, type="immediate")), "root handler"),
+            (replace(BACKGROUND, activation=Activation(triggers=(EXPLICIT, CHILD))), "root handler"),
+            (launch_service(
+                 name="service",
+                 handler=Actor,
+                 dependencies=Dependencies(operations=(op("move", True),)),
+                 timeouts=Timeouts(ready_s=1),
+             ), "root handler"),
+            (Behavior(
+                 name="tree",
+                 execution=Execution(composition=Call("foreground")),
+                 dependencies=Dependencies(operations=(op("lamp", True),)),
+             ), "root handler"),
+            (replace(BACKGROUND, lifecycle=Lifecycle(cleanup=Call("foreground", optional=True))), "overlapping"),
+            (replace(BACKGROUND, lifecycle=Lifecycle(setup=Call("foreground"))), "overlapping"),
+            (replace(
+                 BACKGROUND,
+                 lifecycle=Lifecycle(recovery=Call("foreground"), postconditions=(Condition("ok", lambda h: True),)),
+             ), "overlapping"),
+            (replace(BACKGROUND, resources=Resources(policy=ResourcePolicy(yield_to_optional=True))), "finite root"),
+            (replace(
+                 BACKGROUND,
+                 execution=replace(BACKGROUND.execution, type="finite"),
+                 resources=Resources(policy=ResourcePolicy(yield_to_optional=True)),
+             ), "yielding"),
         ):
             with self.subTest(error=error, name=bad.name), self.assertRaisesRegex(ValueError, error):
                 self.plan(child, bad)
@@ -159,7 +204,9 @@ class OptionalTests(unittest.TestCase):
             self.plan(SCHEDULER, IDLE, FOREGROUND, loans=(Loan("foreground", "idle_motion"),))
 
     def test_busy_start_no_wait_unauthorized_use_and_late_grant(self):
-        rt = self.runtime(replace(BACKGROUND, resource_policy=ResourcePolicy(wait=True)), FOREGROUND)
+        rt = self.runtime(
+            replace(BACKGROUND, resources=Resources(policy=ResourcePolicy(wait=True))), FOREGROUND
+        )
         other = rt.start("foreground")
         run = rt.start("background")
         ctx = rt.by_name("background").handler.ctx
@@ -178,8 +225,10 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(self.trace.count(("start", "background")), 1)
 
     def test_automatic_preemption_stops_handle_first_then_reacquires(self):
-        auto = replace(FOREGROUND, triggers=(on_event("alert"),))
-        rt = self.runtime(replace(BACKGROUND, emits={"alert": {"type": "object"}}), auto)
+        auto = replace(FOREGROUND, activation=Activation(triggers=(on_event("alert"),)))
+        rt = self.runtime(
+            replace(BACKGROUND, communication=Communication(emits={"alert": {"type": "object"}})), auto
+        )
         run = rt.start("background")
         owner = rt.by_name("background")
         owner.handler.ctx.emit("alert")
@@ -246,7 +295,9 @@ class OptionalTests(unittest.TestCase):
         self.assertIsNotNone(rt.resources.free_period(MOTION))
 
     def test_blocked_or_invalid_request_leaves_optional_work_untouched(self):
-        invalid = replace(FOREGROUND, preconditions=(Condition("no_target", lambda h: False),))
+        invalid = replace(
+            FOREGROUND, lifecycle=Lifecycle(preconditions=(Condition("no_target", lambda h: False),))
+        )
         rt = self.runtime(BACKGROUND, invalid, actor("busy", "lamp"), actor("both", "both"))
         rt.start("background")
         rt.start("busy")
@@ -329,7 +380,7 @@ class OptionalTests(unittest.TestCase):
                 if self.ctx.clock() == 60:
                     self.ctx.try_start("move", {})
 
-        rt = self.runtime(SCHEDULER, IDLE, replace(BACKGROUND, handler=Once))
+        rt = self.runtime(SCHEDULER, IDLE, replace(BACKGROUND, execution=replace(BACKGROUND.execution, handler=Once)))
         bg = rt.start("background")
         self.now = 60
         rt.tick()
@@ -370,8 +421,11 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(self.trace.count(("adapter", "idle_shift")), 1)
 
     def test_idle_opportunity_survives_a_foreground_timeout_without_republishing(self):
-        waiting = actor("both", "both", resource_policy=ResourcePolicy(wait=True))
-        listener = actor("listener", listens=(on_event("idle_motion_due", source="scheduler"),))
+        waiting = actor("both", "both", resources=Resources(policy=ResourcePolicy(wait=True)))
+        listener = actor(
+            "listener",
+            communication=Communication(listens=(on_event("idle_motion_due", source="scheduler"),)),
+        )
         rt = self.runtime(SCHEDULER, IDLE, actor("led", "lamp"), waiting, listener)
         rt.start("listener")
         rt.start("led")
@@ -389,7 +443,7 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(len(list(rt.by_name("listener").handler.ctx.observations())), 1)
 
     def test_cancelled_waiter_releases_motion_to_optional_demand_before_deferred_idle(self):
-        waiting = actor("both", "both", resource_policy=ResourcePolicy(wait=True))
+        waiting = actor("both", "both", resources=Resources(policy=ResourcePolicy(wait=True)))
         rt = self.runtime(SCHEDULER, IDLE, actor("led", "lamp"), waiting, BACKGROUND)
         rt.start("led")
         self.now = 60
@@ -402,7 +456,7 @@ class OptionalTests(unittest.TestCase):
         self.assertNotIn(("adapter", "idle_shift"), self.trace)
 
     def test_unrelated_waiter_does_not_delay_idle(self):
-        waiting = actor("waiting", "lamp", resource_policy=ResourcePolicy(wait=True))
+        waiting = actor("waiting", "lamp", resources=Resources(policy=ResourcePolicy(wait=True)))
         rt = self.runtime(SCHEDULER, IDLE, actor("led", "lamp"), waiting)
         rt.start("led")
         self.now = 60
@@ -419,8 +473,15 @@ class OptionalTests(unittest.TestCase):
         self.assertIsNone(rt.by_name("idle_motion").cancel_reason)
 
     def test_composition_requires_full_child_union_even_for_optional_call(self):
-        child = replace(FOREGROUND, triggers=(CHILD,))
-        rt = self.runtime(BACKGROUND, child, Behavior("parent", composition=Call("foreground", optional=True)))
+        child = replace(FOREGROUND, activation=Activation(triggers=(CHILD,)))
+        rt = self.runtime(
+            BACKGROUND,
+            child,
+            Behavior(
+                name="parent",
+                execution=Execution(composition=Call("foreground", optional=True)),
+            ),
+        )
         bg = rt.start("background")
         parent = rt.start("parent")
         self.assertEqual(rt.get(bg["run_id"])["optional_held"], [])
@@ -431,8 +492,8 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(rt.get(bg["run_id"])["optional_held"], ["move"])
 
     def test_optional_only_during_handler_execution(self):
-        child = replace(actor("child", "lamp"), triggers=(CHILD,))
-        bg = replace(BACKGROUND, setup=Call("child"), cleanup=Call("child"))
+        child = replace(actor("child", "lamp"), activation=Activation(triggers=(CHILD,)))
+        bg = replace(BACKGROUND, lifecycle=Lifecycle(setup=Call("child"), cleanup=Call("child")))
         rt = self.runtime(bg, child, FOREGROUND)
         first = rt.start("background")
         self.assertEqual(first["phase"], "PREPARING")
@@ -474,7 +535,7 @@ class OptionalTests(unittest.TestCase):
                 if not enabled:
                     self.operation = self.ctx.start("main", {})
 
-        rt = self.runtime(replace(BACKGROUND, handler=Restarting), actor("other", "all"),
+        rt = self.runtime(replace(BACKGROUND, execution=replace(BACKGROUND.execution, handler=Restarting)), actor("other", "all"),
                           loans=(Loan("background", "other"),))
         first = rt.start("background")
         self.handles["move"].cancel.side_effect = [RuntimeError("cannot stop"), None]
@@ -509,12 +570,22 @@ class OptionalTests(unittest.TestCase):
             def poll(self):
                 return {}
 
-        child = actor("child", "main", triggers=(CHILD,))
-        reset = replace(actor("reset", "lamp", triggers=(CHILD,)), handler=Reset, execution="finite")
-        exit_step = Behavior("restore", triggers=(CHILD,), composition=Call("reset"))
+        child = actor("child", "main", activation=Activation(triggers=(CHILD,)))
+        reset = replace(
+            actor("reset", "lamp", activation=Activation(triggers=(CHILD,))),
+            execution=Execution(handler=Reset, type="finite"),
+        )
+        exit_step = Behavior(
+            name="restore",
+            execution=Execution(composition=Call("reset")),
+            activation=Activation(triggers=(CHILD,)),
+        )
         restored = Condition("not_restored", lambda h: self.trace.count(("adapter", "lamp")) == 2)
-        root = Behavior("root", composition=Call("child"), cleanup=Call("restore"),
-                        postconditions=(restored,), recovery=Call("restore"))
+        root = Behavior(
+            name="root",
+            execution=Execution(composition=Call("child")),
+            lifecycle=Lifecycle(cleanup=Call("restore"), postconditions=(restored,), recovery=Call("restore")),
+        )
         rt = self.runtime(actor("lender", "main"), root, child, exit_step, reset,
                           loans=(Loan("lender", "root"),))
         owner = rt.start("lender")
@@ -532,9 +603,9 @@ class OptionalTests(unittest.TestCase):
         self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_parallel_cleanup_drains_both_branches_after_optional_stop_failure(self):
-        one = actor("one", "lamp", triggers=(CHILD,))
-        two = actor("two", "camera", triggers=(CHILD,))
-        root = replace(BACKGROUND, cleanup=parallel(Call("one"), Call("two")))
+        one = actor("one", "lamp", activation=Activation(triggers=(CHILD,)))
+        two = actor("two", "camera", activation=Activation(triggers=(CHILD,)))
+        root = replace(BACKGROUND, lifecycle=Lifecycle(cleanup=parallel(Call("one"), Call("two"))))
         rt = self.runtime(root, one, two)
         run = rt.start("background")
         self.handles["move"].cancel.side_effect = RuntimeError("stuck")
@@ -554,12 +625,21 @@ class OptionalTests(unittest.TestCase):
         self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_nested_parallel_recovery_skips_unsafe_output_and_finishes_safe_branch(self):
-        child = actor("child", "both", triggers=(CHILD,))
-        blocked = actor("blocked", "move", triggers=(CHILD,))
-        safe = actor("safe", "main", triggers=(CHILD,))
-        restore = Behavior("restore", triggers=(CHILD,), composition=parallel(Call("blocked"), Call("safe")))
-        root = Behavior("root", composition=Call("child"), recovery=Call("restore"),
-                        postconditions=(Condition("unknown", lambda h: False),))
+        child = actor("child", "both", activation=Activation(triggers=(CHILD,)))
+        blocked = actor("blocked", "move", activation=Activation(triggers=(CHILD,)))
+        safe = actor("safe", "main", activation=Activation(triggers=(CHILD,)))
+        restore = Behavior(
+            name="restore",
+            execution=Execution(composition=parallel(Call("blocked"), Call("safe"))),
+            activation=Activation(triggers=(CHILD,)),
+        )
+        root = Behavior(
+            name="root",
+            execution=Execution(composition=Call("child")),
+            lifecycle=Lifecycle(
+                recovery=Call("restore"), postconditions=(Condition("unknown", lambda h: False),)
+            ),
+        )
         rt = self.runtime(root, child, restore, blocked, safe)
         run = rt.start("root")
         self.handles["both"].cancel.side_effect = RuntimeError("child stuck")
@@ -575,8 +655,8 @@ class OptionalTests(unittest.TestCase):
         self.assertFalse(rt.resources.delegations)
 
     def test_failed_close_does_not_block_a_read_dependency_or_unused_reservations(self):
-        reset = actor("reset", "camera", triggers=(CHILD,))
-        root = actor("root", "aim", cleanup=Call("reset"))
+        reset = actor("reset", "camera", activation=Activation(triggers=(CHILD,)))
+        root = actor("root", "aim", lifecycle=Lifecycle(cleanup=Call("reset")))
         rt = self.runtime(root, reset)
         run = rt.start("root")
         # Aiming reads c and writes motion. The reset child needs to write c.
@@ -590,9 +670,13 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(rt.health, "ASSISTANCE_REQUIRED")
 
     def test_faulted_parallel_cleanup_still_obeys_exit_deadline(self):
-        one = actor("one", "lamp", triggers=(CHILD,))
-        two = actor("two", "camera", triggers=(CHILD,))
-        root = replace(BACKGROUND, cleanup=parallel(Call("one"), Call("two")), cleanup_timeout_s=1)
+        one = actor("one", "lamp", activation=Activation(triggers=(CHILD,)))
+        two = actor("two", "camera", activation=Activation(triggers=(CHILD,)))
+        root = replace(
+            BACKGROUND,
+            lifecycle=Lifecycle(cleanup=parallel(Call("one"), Call("two"))),
+            timeouts=replace(BACKGROUND.timeouts, cleanup_s=1),
+        )
         rt = self.runtime(root, one, two)
         run = rt.start("background")
         self.handles["main"].cancel.side_effect = RuntimeError("stuck")
@@ -643,7 +727,7 @@ class OptionalTests(unittest.TestCase):
         self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_timeout_and_shutdown_stop_optional_handles(self):
-        rt = self.runtime(replace(BACKGROUND, timeout_s=2))
+        rt = self.runtime(replace(BACKGROUND, timeouts=replace(BACKGROUND.timeouts, execution_s=2)))
         first = rt.start("background")
         self.now = 3
         rt.tick()
@@ -655,7 +739,10 @@ class OptionalTests(unittest.TestCase):
         self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_unused_declaration_does_not_prevent_idle(self):
-        rt = self.runtime(SCHEDULER, IDLE, replace(BACKGROUND, handler=BehaviorHandler))
+        rt = self.runtime(SCHEDULER, IDLE, replace(
+            BACKGROUND,
+            execution=replace(BACKGROUND.execution, handler=BehaviorHandler),
+        ))
         self.assertFalse(rt.start("background")["optional_held"])
         self.now = 60
         rt.tick()
@@ -668,7 +755,9 @@ class OptionalTests(unittest.TestCase):
                 self.ctx.try_start("move", {})
                 return {}
 
-        rt = self.runtime(SCHEDULER, IDLE, replace(BACKGROUND, handler=Once, execution="finite"))
+        rt = self.runtime(
+            SCHEDULER, IDLE, replace(BACKGROUND, execution=Execution(handler=Once, type="finite"))
+        )
         self.now = 60
         rt.tick()
         idle = rt.by_name("idle_motion")
@@ -679,8 +768,12 @@ class OptionalTests(unittest.TestCase):
         self.assertNotIn("move", self.handles)
 
     def test_multi_key_conflict_notifies_once_and_waiter_never_takes_partial_group(self):
-        rt = self.runtime(actor("background", optional=("both",)), actor("block", "main"),
-                          actor("wait", "all", resource_policy=ResourcePolicy(wait=True)), actor("both", "both"))
+        rt = self.runtime(
+            actor("background", optional=("both",)),
+            actor("block", "main"),
+            actor("wait", "all", resources=Resources(policy=ResourcePolicy(wait=True))),
+            actor("both", "both"),
+        )
         rt.start("background")
         rt.start("block")
         wait = rt.start("wait")
@@ -712,7 +805,7 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(owner.phase, "SUSPENDED")
 
     def test_automatic_request_cannot_borrow_required_part_of_combined_handoff(self):
-        other = actor("other", "all", triggers=(on_event("alert"),))
+        other = actor("other", "all", activation=Activation(triggers=(on_event("alert"),)))
         rt = self.runtime(BACKGROUND, other, loans=(Loan("background", "other"),))
         first = rt.start("background")
         failed = rt.spawn("other", {}, "event").receipt()
@@ -722,7 +815,11 @@ class OptionalTests(unittest.TestCase):
         self.assertFalse(rt.resources.loans)
 
     def test_yielding_request_cannot_preempt_an_existing_optional_grant(self):
-        yielding = replace(FOREGROUND, execution="finite", resource_policy=ResourcePolicy(yield_to_optional=True))
+        yielding = replace(
+            FOREGROUND,
+            execution=replace(FOREGROUND.execution, type="finite"),
+            resources=Resources(policy=ResourcePolicy(yield_to_optional=True)),
+        )
         rt = self.runtime(BACKGROUND, yielding)
         first = rt.start("background")
         self.assertEqual(rt.start("foreground")["reason"], "resource_busy")
@@ -730,18 +827,26 @@ class OptionalTests(unittest.TestCase):
         self.handles["move"].cancel.assert_not_called()
 
     def test_exits_cannot_depend_on_lent_resources_even_through_nested_children(self):
-        leaf = actor("leaf", "main", triggers=(CHILD,))
-        tree = Behavior("tree", composition=Call("leaf", optional=True), triggers=(CHILD,))
+        leaf = actor("leaf", "main", activation=Activation(triggers=(CHILD,)))
+        tree = Behavior(
+            name="tree",
+            execution=Execution(composition=Call("leaf", optional=True)),
+            activation=Activation(triggers=(CHILD,)),
+        )
         for optional in [(), ("move",)]:
             for phase in ("cleanup", "recovery"):
-                owner = actor("owner", "main", optional=optional, **{phase: Call("tree")},
-                              postconditions=(Condition("ok", lambda h: True),))
+                owner = actor(
+                    "owner",
+                    "main",
+                    lifecycle=Lifecycle(postconditions=(Condition("ok", lambda h: True),), **{phase: Call("tree")}),
+                    optional=optional,
+                )
                 with self.subTest(optional=optional, phase=phase), self.assertRaisesRegex(ValueError, phase):
                     self.plan(owner, tree, leaf, actor("other", "main"), loans=(Loan("owner", "other"),))
 
     def test_no_return_callback_or_resurrection_during_unrelated_cleanup(self):
-        child = actor("child", "lamp", triggers=(CHILD,))
-        bg = replace(BACKGROUND, cleanup=Call("child"))
+        child = actor("child", "lamp", activation=Activation(triggers=(CHILD,)))
+        bg = replace(BACKGROUND, lifecycle=Lifecycle(cleanup=Call("child")))
         rt = self.runtime(bg, child, actor("other", "main"), loans=(Loan("background", "other"),))
         first = rt.start("background")
         other = rt.start("other")
@@ -773,7 +878,10 @@ class OptionalTests(unittest.TestCase):
                     return {}
                 super().poll()
 
-        rt = self.runtime(FOREGROUND, replace(BACKGROUND, handler=CheckPrimary))
+        rt = self.runtime(FOREGROUND, replace(
+            BACKGROUND,
+            execution=replace(BACKGROUND.execution, handler=CheckPrimary),
+        ))
         block = rt.start("foreground")
         first = rt.start("background")
         self.handles["main"].poll.return_value = {"status": "completed"}
@@ -801,7 +909,12 @@ class OptionalTests(unittest.TestCase):
             def ready(self):
                 return True
 
-        service = launch_service("service", Service, ready_timeout_s=1, delegates=("foreground",))
+        service = launch_service(
+            name="service",
+            handler=Service,
+            communication=Communication(delegates=("foreground",)),
+            timeouts=Timeouts(ready_s=1),
+        )
         rt = self.runtime(service, BACKGROUND, FOREGROUND)
         block = rt.start("foreground")
         bg = rt.start("background")
@@ -833,8 +946,10 @@ class OptionalTests(unittest.TestCase):
         self.assertTrue(rt.ready)
 
     def test_same_pass_explicit_or_event_request_beats_new_demand(self):
-        alert = replace(FOREGROUND, triggers=(EXPLICIT, on_event("alert")))
-        rt = self.runtime(replace(BACKGROUND, emits={"alert": {"type": "object"}}), alert)
+        alert = replace(FOREGROUND, activation=Activation(triggers=(EXPLICIT, on_event("alert"))))
+        rt = self.runtime(
+            replace(BACKGROUND, communication=Communication(emits={"alert": {"type": "object"}})), alert
+        )
         block = rt.start("foreground")
         bg = rt.start("background")
         rt.cancel(block["run_id"])

@@ -8,22 +8,24 @@ For a first walkthrough, see [The lifecycle of a behavior](lifecycle.md). To imp
 
 The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines the fields. A controller profile selects behaviors and optionally permits [resource loans](#resource-ownership-and-concurrency). A resolved plan combines those declarations with adapter manifests. Run `uv run behaviors check lamp_noodle/laptop` with the service running to inspect the plan without opening controller sessions. The same declarations are available through `GET /api/v1/actions`. The JSON describes conditions by reason and omits Python implementation code.
 
-| Fields | Contract |
+### Field groups
+
+Pass all fields by keyword, including `name`. Every behavior declares `name` and `execution`. Helpers such as `launch_service` and `playback_behavior` supply the execution group. The Python declaration, [resolved YAML](#reading-a-resolved-behavior), Explorer and `GET /api/v1/actions` use the same paths.
+
+| Group | What belongs here |
 |---|---|
-| `name`, `description` | Unique catalog name and human-readable description |
-| `execution` | The default is `finite`. An `immediate` behavior must return a result on its first poll. Use `finite` for tasks expected to finish and `ongoing` for work that usually runs until stopped. |
-| `handler` or `composition` | Choose one implementation. A handler class implements custom logic. A composition runs a tree of child steps during `RUNNING`. Immediate behaviors require a handler. |
-| `triggers` | Defaults to `(EXPLICIT,)` for direct starts from Studio or another API client. Child calls and events require opt-in. Launch services use `(LAUNCH,)` alone. |
-| `dependencies` | Adapter schema checks, [optional operations](#optional-operations), live producers and deployment checks |
-| `arguments`, `result_schema`, `emits` | JSON Schema objects for input, final result and each named event payload. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. |
-| `listens` | Event selectors that deliver to an active ongoing handler through `ctx.observations()` |
-| `delegates` | Allowlist of behaviors a launch service can request as independent roots through `ctx.request()` |
-| `configuration` | Handler constants, including thresholds and counts. Treat these as read-only. |
-| `provides`, `ready_timeout_s` | Live output schema ID and bounded startup wait for a launch service |
-| `resource_policy`, `concurrency_policy`, `max_instances` | Resource arbitration, duplicate handling and per-name capacity |
-| `setup`, `cleanup`, `recovery` | Optional child steps available with either implementation |
-| `preconditions`, `invariants`, `postconditions` | Tuples of named read-only predicates, each receiving the current handler |
-| `acquisition_timeout_s`, `timeout_s`, `cleanup_timeout_s`, `recovery_timeout_s` | Seconds on the monotonic clock. Admission, cleanup and recovery default to five seconds each. Work defaults to no deadline. |
+| `name`, `description` | Unique identifier and human-readable purpose. |
+| `execution` | Choose one `handler` class or `composition` tree. The `type` defaults to `finite`. An `immediate` handler must return a result on its first poll. Use `ongoing` for work that usually continues until stopped. |
+| `activation.triggers` | Defaults to `(EXPLICIT,)`. Add child calls and events explicitly. Launch services use `(LAUNCH,)` alone. |
+| `interface` | JSON schemas for `arguments` and the final `result`. Arguments default to an empty object with no extra properties. Top-level defaults are copied into each run. |
+| `configuration` | Handler settings such as tracking thresholds. Treat these as read-only. |
+| `dependencies` | Group SDK calls in `operations`, readable feeds in `streams`, live producers in `services`, and shared-session or deployment checks in `checks`. See [optional operations](#optional-operations). |
+| `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. `delegates` lists independent behaviors a launch service can request. |
+| `resources.policy` | Choose whether to wait for busy resources and whether to yield to optional effects. Resolution adds claims and permissions. |
+| `concurrency` | `policy` handles duplicate starts. `max_instances` limits simultaneous runs of the same behavior. Defaults are `reject` and one instance. |
+| `lifecycle` | `preconditions`, `invariants` and `postconditions` are tuples of named predicates. `setup`, `cleanup` and `recovery` can call child behaviors with either main implementation. |
+| `timeouts` | `ready_s` bounds startup. `execution_s` measures from run creation and defaults to no deadline. `acquisition_s`, `cleanup_s` and `recovery_s` default to five seconds each. |
+| `presentation` | Optional `title`, `icon` and `group` for Studio and Explorer. |
 
 The resolver checks operation and stream schema IDs and access, along with the output of `ready` launch services. Custom checks such as `model` use evaluators passed to `resolve`. Every behavior must have a catalog declaration. The resolver follows calls to registered child-only behaviors even when omitted from the profile. Public behaviors and launch dependencies must appear in the profile. The resolver rejects missing children, invalid schemas and cycles in the child and readiness graph. Consumers check the producer's `ready()` on each work tick, including admission and suspension, and when reading `ctx.output()`. A missing, stopped or unready producer or a readiness exception fails the consumer with `dependency_failed`. Keep readiness checks fast and side-effect free. The controller can accept new consumers after readiness returns if the producer is still running and the controller is healthy.
 
@@ -107,6 +109,7 @@ Every profile entry and child call must refer to a registered behavior. To expos
 Profiles load at startup. After editing YAML, restart the affected service and restart the controller to repeat discovery. A dashboard tab connected to the same address picks up the new catalog automatically.
 
 - `uv run behaviors check lamp_noodle/laptop` validates the profile against the running service without opening sessions.
+- `uv run behaviors export lamp_noodle/laptop` writes the resolved declarations to YAML without opening sessions.
 - `uv run behaviors ready lamp_noodle/laptop` opens required providers, waits for workers and shuts down.
 - `uv run behaviors serve lamp_noodle/laptop` also accepts HTTP commands. If a required worker fails, the runtime rejects new work until restarted.
 
@@ -116,7 +119,7 @@ Profiles load at startup. After editing YAML, restart the affected service and r
 
 | Question | Where to look |
 |---|---|
-| What does the task do? | The `Behavior` declaration in `behavior.py` identifies operations, arguments, triggers, lifecycle checks and local `resource_policy`. Custom code runs in `handler.py`. |
+| What does the task do? | The `Behavior` declaration in `behavior.py` identifies operations, arguments, triggers, lifecycle checks and local `resources.policy`. Custom code runs in `handler.py`. |
 | What does an operation access? | Each SDK manifest lists its `claims`. Both `play_audio` and `stream_audio` write `audio.output`. |
 | Who may take over? | The [profile](../profiles/lamp_noodle/laptop.yaml) selects behaviors and grants directional loans and interruptions. |
 | What does this deployment allow? | The [resolver](../src/behavior_controllers/runtime/dependency_resolver.py) combines the above into one `ResolvedBehavior` per entry, including child requirements. |
@@ -143,7 +146,7 @@ resources:
   interruptible_by: {}
 ```
 
-The dependency list shows the operations that produced these claims. `unavailable_operations` lists optional interfaces the adapter omitted. When `sway` is absent, the optional map is empty. The speaker appears once even though the handler chooses between two required audio interfaces.
+Read `dependencies.operations` to see which calls produced these claims. Each operation and stream has a `resolved` section containing `available`, `provider` and `claims`. When the adapter omits `sway`, its declaration remains visible with `available: false`, a null provider and empty claims. The `resources.optional` map is then empty. The speaker appears once even though the handler chooses between two required audio interfaces.
 
 A **loan** transfers overlapping required writes temporarily. The lender and borrower see the same resource names under `lends_to` and `borrows_from`. An **interruption** cancels the entire conflicting owner. Both sides see the conflicting resources and `automatic` flag under `interrupts` and `interruptible_by`. Stopping an optional effect releases only that effect. Its handler can ask again later.
 

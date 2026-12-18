@@ -160,8 +160,9 @@ class OptionalFeaturesTests(unittest.TestCase):
         speaker.start.return_value.poll.return_value = {"status": "running"}
         plan, factory = plan_for("fixture", ["play_music"], [speaker])
         music = plan.entries["play_music"].describe()
-        self.assertEqual(music["unavailable_operations"], ["sway"])
-        self.assertFalse(music["dependencies"][-1]["available"])
+        sway = music["dependencies"]["operations"][-1]
+        self.assertEqual(sway["name"], "sway")
+        self.assertEqual(sway["resolved"], {"available": False, "provider": None, "claims": {}})
         self.assertEqual(music["resources"]["optional"], {})
         with Runtime(plan, factory) as runtime:
             run = runtime.start("play_music", {"demo": True})
@@ -241,7 +242,7 @@ class OptionalFeaturesTests(unittest.TestCase):
             plan_for("fixture", ["set_light"], [provider])
         light["parameters"] = {"type": "object", "properties": {"brightness": {"type": "number"}}}
         plan, _ = plan_for("fixture", ["set_light"], [provider])
-        self.assertEqual(plan.entries["set_light"].spec.arguments, light["parameters"])
+        self.assertEqual(plan.entries["set_light"].spec.interface.arguments, light["parameters"])
         provider.open.assert_not_called()
 
     def test_capture_consumes_the_result_once(self):

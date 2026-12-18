@@ -40,14 +40,31 @@ Inspect the resolved plan and the live receipt separately.
 
 ```powershell
 $music = (Invoke-RestMethod "$base/actions").behaviors.play_music
-$music.dependencies | Select-Object name, availability, acquisition, available, claims
+$music.dependencies.operations | Select-Object name, availability, acquisition, resolved
+$music.interface.arguments | ConvertTo-Json -Depth 8
 $music.resources | ConvertTo-Json -Depth 8
 (Invoke-RestMethod "$base/runs/$($run.run_id)").resources
 ```
 
 The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior) lists requirements and permissions. A receipt reports `resources.held` (root reservations or a child grant), `borrowed_from` and `lent_to` keyed by resource with the other run's name and ID, plus `optional_held` and `optional_errors`. Completed runs have released ownership. The two optional fields also remain at receipt level for existing readers.
 
-**Migration.** Update catalog clients from `claims` and `optional_claims` to `resources.required` and `resources.optional`. Read `wait` and `yield_to_optional` under `resources.policy`. Relationship lists are now maps keyed by peer. Read `resources.interrupts[owner].automatic` instead of `automatic_interrupts`. Operation dependencies now expose `availability` and `acquisition`. Adapter operation names changed from `audio.output` and `audio.stream` to `play_audio` and `stream_audio`. The speaker resource remains `audio.output`. Update the SDK and controller together.
+### Migrating catalog clients
+
+The fields under `behaviors.<name>` now match the [grouped declaration](behavior-contract.md#field-groups). The run request body still takes `name` and `arguments` at the top level.
+
+| Previous catalog field | Current path |
+|---|---|
+| `execution`, `composition` | `execution.type`, `execution.composition`. `execution.handler` gives the class name for Python handlers. |
+| `triggers` | `activation.triggers` |
+| `arguments`, `result_schema`, `accepts_empty` | `interface.arguments`, `interface.result`, `interface.accepts_empty` |
+| `dependencies`, `ports`, `unavailable_operations` | `dependencies.operations`, `dependencies.streams`, `dependencies.services`, `dependencies.checks`. Read `resolved.provider`, `resolved.claims` and `resolved.available` on each operation or stream. |
+| `provides`, `emits`, `listens`, `delegates` | The same field names under `communication` |
+| `claims`, `optional_claims` | `resources.required`, `resources.optional`. The policy and directional permissions also live under `resources`. |
+| `concurrency_policy`, `max_instances` | `concurrency.policy`, `concurrency.max_instances` |
+| Lifecycle steps and predicates | The same field names under `lifecycle` |
+| `timeout_s`, `ready_timeout_s`, `acquisition_timeout_s`, `cleanup_timeout_s`, `recovery_timeout_s` | `timeouts.execution_s`, `timeouts.ready_s`, `timeouts.acquisition_s`, `timeouts.cleanup_s`, `timeouts.recovery_s` |
+
+Adapter operations `play_audio` and `stream_audio` both write the `audio.output` resource. Upgrade the adapter and controller together.
 
 ## Follow an object
 

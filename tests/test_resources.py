@@ -8,10 +8,10 @@ from unittest.mock import Mock
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
-from behavior_controllers.schema.behavior import Behavior
+from behavior_controllers.schema.behavior import Activation, Behavior, Execution
 from behavior_controllers.schema.composition import Call, parallel
-from behavior_controllers.schema.dependencies import DependencyCheck
-from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy
+from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
+from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy, Resources
 from behavior_controllers.schema.triggers import CHILD, EXPLICIT
 
 
@@ -27,13 +27,12 @@ class Writer(BehaviorHandler):
 
 def writer(name, *keys, triggers=(EXPLICIT,), **policy):
     return Behavior(
-        name,
-        "ongoing",
-        Writer,
-        triggers=triggers,
-        resource_policy=ResourcePolicy(**policy),
+        name=name,
+        execution=Execution(type="ongoing", handler=Writer),
+        activation=Activation(triggers=triggers),
         configuration={"keys": keys},
-        dependencies=(DependencyCheck("operations", name, "out", "in", "write"),),
+        dependencies=Dependencies(operations=(DependencyCheck("operations", name, "out", "in", "write"),)),
+        resources=Resources(policy=ResourcePolicy(**policy)),
     )
 
 
@@ -48,7 +47,7 @@ class ResourceTests(unittest.TestCase):
                 "claims": dict.fromkeys(spec.configuration["keys"], "write"),
             }
             for spec in specs
-            if spec.handler
+            if spec.execution.handler
         }
         device = Mock()
         device.describe.return_value = {
@@ -76,8 +75,8 @@ class ResourceTests(unittest.TestCase):
             ((first,), (Loan("first", "first"),), "distinct enabled roots"),
             ((first, other), (loan, loan), "duplicate loan"),
             ((first, writer("other", "b")), (loan,), "no shared write"),
-            ((replace(first, handler=BehaviorHandler), other), (loan,), "must implement lend"),
-            ((first, replace(other, triggers=(CHILD,))), (loan,), "distinct enabled roots"),
+            ((replace(first, execution=replace(first.execution, handler=BehaviorHandler)), other), (loan,), "must implement lend"),
+            ((first, replace(other, activation=Activation(triggers=(CHILD,)))), (loan,), "distinct enabled roots"),
         ):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 self.runtime(*specs, loans=loans)
@@ -156,8 +155,12 @@ class ResourceTests(unittest.TestCase):
             writer("left", "a", triggers=(CHILD,)),
             writer("right", "b", triggers=(CHILD,)),
             writer("peer", "b"),
-            Behavior("inner", "finite", composition=Call("left"), triggers=(CHILD,)),
-            Behavior("root", "finite", composition=parallel(Call("inner"), Call("right"))),
+            Behavior(
+                name="inner",
+                execution=Execution(composition=Call("left")),
+                activation=Activation(triggers=(CHILD,)),
+            ),
+            Behavior(name="root", execution=Execution(composition=parallel(Call("inner"), Call("right")))),
         )
         run = rt.start("root")
         self.assertEqual(len(rt.active), 4)
@@ -172,7 +175,7 @@ class ResourceTests(unittest.TestCase):
         rt = self.runtime(
             writer("left", "a", triggers=(CHILD,)),
             writer("right", "a", triggers=(CHILD,)),
-            Behavior("root", "finite", composition=parallel(Call("left"), Call("right"))),
+            Behavior(name="root", execution=Execution(composition=parallel(Call("left"), Call("right")))),
         )
         run = rt.start("root")
         self.assertEqual(run["cause"]["reason"], "delegation_conflict")

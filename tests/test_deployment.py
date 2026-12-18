@@ -16,13 +16,16 @@ from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.sdk_capability_handler import SDKCapabilityHandler
-from behavior_controllers.schema.behavior import Behavior
+from behavior_controllers.schema.behavior import Behavior, Execution
 from behavior_controllers.schema.composition import Call
-from behavior_controllers.schema.dependencies import DependencyCheck
+from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
 
 PARK = Behavior(
-    "park", "finite", SDKCapabilityHandler,
-    dependencies=(DependencyCheck("operations", "park", "parked.v1", "empty.v1", "write"),),
+    name="park",
+    execution=Execution(handler=SDKCapabilityHandler),
+    dependencies=Dependencies(
+        operations=(DependencyCheck("operations", "park", "parked.v1", "empty.v1", "write"),)
+    ),
 )
 
 
@@ -115,7 +118,7 @@ class ProfileFormatTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f"{name} -> scheduler: missing from profile"):
                     plan_for("cart", [name], [device])
                 plan, _ = plan_for("cart", [name, "scheduler"], [device])
-                self.assertEqual(plan.entries[name].dependencies, {"scheduler"})
+                self.assertEqual(plan.entries[name].services, {"scheduler"})
         device.open.assert_not_called()
 
     def test_large_playback_catalog_uses_the_same_validation(self):
@@ -184,7 +187,7 @@ class ManifestTests(unittest.TestCase):
         device = provider()
         with self.assertRaisesRegex(ValueError, "park: unknown behavior"):
             plan_for("cart", ["park"], [device])
-        parent = Behavior("finish", "finite", composition=Call("park"))
+        parent = Behavior(name="finish", execution=Execution(composition=Call("park")))
         with patch.dict(CATALOG, {"finish": parent}), self.assertRaisesRegex(ValueError, "Unavailable child park"):
             plan_for("cart", ["finish"], [device])
         device.open.assert_not_called()
@@ -195,8 +198,11 @@ class ManifestTests(unittest.TestCase):
         operations["locate"] = {"input": "empty.v1", "output": "position.v1",
                                 "parameters": {"type": "object"}, "claims": {"odometry": "read"}}
         locate = Behavior(
-            "locate", "finite", SDKCapabilityHandler,
-            dependencies=(DependencyCheck("operations", "locate", "position.v1", "empty.v1", "read"),),
+            name="locate",
+            execution=Execution(handler=SDKCapabilityHandler),
+            dependencies=Dependencies(
+                operations=(DependencyCheck("operations", "locate", "position.v1", "empty.v1", "read"),)
+            ),
         )
         with patch.dict(CATALOG, {"locate": locate}):
             plan, _ = plan_for("cart", ["locate"], [device])

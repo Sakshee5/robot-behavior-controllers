@@ -40,31 +40,31 @@ class BehaviorContext:
 
     def available(self, name):
         """Whether a declared operation or stream has a compatible provider."""
-        return name in self.run.entry.ports
+        return name in self.run.entry.bindings
 
     def interface(self, name):
-        manifest = self.runtime.plan.manifests[self.run.entry.ports[name]]
+        manifest = self.runtime.plan.manifests[self.run.entry.bindings[name].provider]
         return manifest["streams"].get(name) or manifest["operations"][name]
 
     def read_since(self, name, cursor):
-        return self.runtime.sessions[self.run.entry.ports[name]].read_since(name, cursor)
+        return self.runtime.sessions[self.run.entry.bindings[name].provider].read_since(name, cursor)
 
     def emit(self, name, payload=None, *, observed_at=None):
         if self.run.phase not in (Phase.RUNNING, Phase.SUSPENDED):
             raise BehaviorFailure("event_outside_execution")
-        if name not in self.run.spec.emits:
+        if name not in self.run.spec.communication.emits:
             raise ValueError(f"Undeclared event {name}")
-        data = validate_payload(self.run.spec.emits[name], {} if payload is None else payload)
+        data = validate_payload(self.run.spec.communication.emits[name], {} if payload is None else payload)
         self.runtime.events.publish(self.run, name, data, observed_at)
         self.run.record(name)
 
     def output(self, name):
-        if name not in self.run.entry.dependencies:
+        if name not in self.run.entry.services:
             raise ValueError("Undeclared dependency")
         return self.runtime.ready_producer(name).output
 
     def latest(self, name):
-        return self.runtime.sessions[self.run.entry.ports[name]].latest(name)
+        return self.runtime.sessions[self.run.entry.bindings[name].provider].latest(name)
 
     def has_optional(self, name):
         """Whether this run currently holds the entire optional operation."""
@@ -75,10 +75,12 @@ class BehaviorContext:
             raise BehaviorFailure("operation_outside_execution")
         if self.runtime.resources.transferring:
             raise BehaviorFailure("resource_transfer", category=FailureCategory.RESOURCE)
-        if name in self.run.entry.unavailable_operations:
-            if optional and any(d.name == name and d.acquisition == "optional" for d in self.run.spec.dependencies):
-                return
-            raise BehaviorFailure("operation_unavailable", name, category=FailureCategory.DEPENDENCY)
+        if not self.available(name):
+            for operation in self.run.spec.dependencies.operations:
+                if operation.name == name and operation.availability == "optional":
+                    if optional and operation.acquisition == "optional":
+                        return
+                    raise BehaviorFailure("operation_unavailable", name, category=FailureCategory.DEPENDENCY)
         if optional != (name in self.run.entry.resources.optional):
             reason = "not_optional" if optional else "optional_operation"
             raise BehaviorFailure(reason, category=FailureCategory.RESOURCE)
@@ -104,8 +106,8 @@ class BehaviorContext:
         self._check_operation(name, optional=False)
         if self.runtime.fault and not self.run.in_exit:
             raise BehaviorFailure("controller_fault", self.runtime.fault, category=FailureCategory.DEPENDENCY)
-        key = self.run.entry.ports[name]
-        claims = self.runtime.plan.manifests[key]["operations"][name]["claims"]
+        binding = self.run.entry.bindings[name]
+        key, claims = binding.provider, binding.claims
         for resource, mode in claims.items():
             if resource in self.runtime.resources.unsafe_outputs:
                 raise BehaviorFailure("unsafe_output", resource, category=FailureCategory.RESOURCE)

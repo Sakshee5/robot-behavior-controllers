@@ -55,7 +55,7 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 
 `behaviors check` resolves enabled behaviors and their children against the published descriptions. It can check metadata without exercising hardware. Sessions and handles must still implement the advertised methods when opened or used.
 
-- **Argument forwarding.** When a behavior declares `arguments=None`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
+- **Argument forwarding.** When a behavior declares `interface=Interface(arguments=None)`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
 - **Music.** [Playback](#music-playback) requires `play_audio` and `stream_audio` with `drainable: true` on the stream. The adapter may omit `sway`. When advertised, its schema and access must match even if a request disables motion. Both audio operations must advertise an integer `sample_rate` from 1 to 192000 Hz.
 - **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `stream_audio` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
 - **Rest.** With `rest` enabled, all streams and operations used by the plan must share one provider with top-level `"rest_control": true`. A single provider can manage several devices. Unused providers do not count. Without `rest`, a profile can use separate providers for the body, camera and audio.
@@ -94,7 +94,7 @@ Add `"controls": ["reset_view"]` to an embed to show a reset button. The viewer 
 
 ### Behavior labels
 
-A controller behavior may declare `presentation`, for example `{"title": "Acknowledge", "group": "Motion", "icon": "activity"}`. Each key is optional and takes a nonempty string. By default the dashboard formats the behavior name, groups it under **Actions** and uses a generic icon. The behavior's argument schema determines whether a click starts the action or opens a form.
+A controller behavior may declare `presentation`, for example `Presentation(title="Acknowledge", group="Motion", icon="activity")`. Each key is optional and takes a nonempty string. By default the dashboard formats the behavior name, groups it under **Actions** and uses a generic icon. The behavior's argument schema determines whether a click starts the action or opens a form.
 
 ## Lamp deployment
 

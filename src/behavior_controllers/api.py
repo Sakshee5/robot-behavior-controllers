@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from .explorer import render
-from .runtime.validation import validate_payload
 
 UI = Path(__file__).parent / "ui"
 
@@ -55,13 +54,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data((UI / path[1:]).read_bytes(), mime + "; charset=utf-8")
         if path == "/api/v1/actions":
             catalog = rt.plan.describe()
-            for spec in catalog["behaviors"].values():
-                # Use the same defaults and JSON Schema rules as an actual start.
-                try:
-                    validate_payload(spec["arguments"], {}, defaults=True)
-                    spec["accepts_empty"] = True
-                except (TypeError, ValueError):
-                    spec["accepts_empty"] = False
             return self.send_data(dict(catalog, catalog_id=self.server.catalog_id))
         if path == "/api/v1/resources":
             return self.send_data(rt.resources.snapshot())

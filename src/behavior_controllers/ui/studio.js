@@ -221,7 +221,7 @@ function buildLibrary() {
   $('actions').replaceChildren();
   const music = catalog.behaviors.play_music && catalog.behaviors.search_music;
   const actions = Object.values(catalog.behaviors).filter(s =>
-    !(music && s.name === 'search_music') && s.triggers.some(t => t.kind === 'explicit'));
+    !(music && s.name === 'search_music') && s.activation.triggers.some(t => t.kind === 'explicit'));
   $('count').textContent = actions.length;
   const groups = new Map();
   for (const spec of actions.sort((a,b) => a.name.localeCompare(b.name))) {
@@ -246,11 +246,11 @@ function buildLibrary() {
     };
     const launch = add(row,'button','','launch');
     launch.title = spec.description || title;
-    launch.append(icon(spec.presentation?.icon),title + (spec.accepts_empty ? '' : '…'));
-    if (spec.accepts_empty) {
+    launch.append(icon(spec.presentation?.icon),title + (spec.interface.accepts_empty ? '' : '…'));
+    if (spec.interface.accepts_empty) {
       launch.append(icon('play'));
       launch.onclick = () => run({});
-      if (Object.keys(spec.arguments.properties || {}).length || spec.arguments.additionalProperties !== false) {
+      if (Object.keys(spec.interface.arguments.properties || {}).length || spec.interface.arguments.additionalProperties !== false) {
         const more = add(row,'button','','more');
         more.title = 'Options for ' + title;
         more.setAttribute('aria-label',more.title);
@@ -337,7 +337,8 @@ function renderRun(parent, run, expanded) {
     add(info,'code',key + ' · ' + mode + (lender ? ' · borrowed from ' + lender.name : '')).style.display = 'block';
   }
   for (const [key, peer] of Object.entries(resources.lent_to)) add(info,'p',key + ' · lent to ' + peer.name);
-  for (const name of declared.unavailable_operations) add(info,'p',name + ' · unavailable on adapter');
+  for (const op of declared.dependencies.operations)
+    if (!op.resolved.available) add(info,'p',op.name + ' · unavailable on adapter');
   for (const [name, group] of Object.entries(declared.resources.optional)) {
     const held = resources.optional_held.includes(name);
     add(info,'p','Optional · ' + name + (held ? ' · held' : ' · unheld'));

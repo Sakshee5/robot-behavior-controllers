@@ -44,13 +44,13 @@ Most preconditions run before the controller reserves resources. **Follow object
 
 | When | Field | Question | Example |
 |---|---|---|---|
-| Before acquisition | `preconditions` | Can I request resources? | Check that exactly one matching object is visible in a fresh frame. |
-| With resources held | `setup` | What should I change? | Move to neutral if needed. |
-| After setup | `preconditions` with `after_setup=True` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
-| During | `invariants` | What must stay true on every controller tick? | Follow object must retain the original track and see at most one matching object. |
-| After | `cleanup` | What should I do on the way out? | A dance could return to neutral, even after cancellation. |
-| After | `postconditions` | Did I leave the lamp as promised? | Check that it actually reached neutral. |
-| If that check fails | `recovery` | What corrective action can I try once? | If another move is appropriate, request neutral again and recheck the pose. |
+| Before acquisition | `lifecycle.preconditions` | Can I request resources? | Check that exactly one matching object is visible in a fresh frame. |
+| With resources held | `lifecycle.setup` | What should I change? | Move to neutral if needed. |
+| After setup | `lifecycle.preconditions` with `after_setup=True` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
+| During | `lifecycle.invariants` | What must stay true on every controller tick? | Follow object must retain the original track and see at most one matching object. |
+| After | `lifecycle.cleanup` | What should I do on the way out? | A dance could return to neutral, even after cancellation. |
+| After | `lifecycle.postconditions` | Did I leave the lamp as promised? | Check that it actually reached neutral. |
+| If that check fails | `lifecycle.recovery` | What corrective action can I try once? | If another move is appropriate, request neutral again and recheck the pose. |
 
 Seven behaviors in the laptop profile have preconditions. Follow object, Point at object, Greet person and Idle motion check before acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
 
@@ -67,7 +67,7 @@ An invariant failure appears as `INVARIANT_FAILURE` in the receipt. For example,
 
 1. **Before setup**, the controller validates the request and reserves motion, light and audio. If it never gets the resources, there is nothing to clean up.
 2. **During setup**, Stop cancels the active neutral move. **During playback**, Stop cancels the song. Neither path commands another move back to neutral.
-3. **On the way out**, the controller stops outstanding children and closes the handler. It then runs any declared cleanup and postconditions before releasing resources. This also happens on success or failure after acquisition. The two behaviors with declared `cleanup` steps are `point_at_object` and `rest`. The dances rely on their handlers to stop playback.
+3. **On the way out**, the controller stops outstanding children and closes the handler. It then runs any declared cleanup and postconditions before releasing resources. This also happens on success or failure after acquisition. The two behaviors with declared `lifecycle.cleanup` steps are `point_at_object` and `rest`. The dances rely on their handlers to stop playback.
 
 Recovery is specifically for a failed final check. If recovery restores the promised state, the run still reads `FAILED` with `recovered: true` and controller health normally becomes `DEGRADED`. If the check remains unresolved or there is no recovery, the controller requires assistance and blocks new work.
 
@@ -76,9 +76,12 @@ Recovery is specifically for a failed final check. If recovery restores the prom
 Think of a dance as a parent asking another behavior to do one job. Here's the setup from all three dances, formatted across lines.
 
 ```python
-setup=when(
-    Condition("needs_neutral", lambda h: not is_neutral(h)),
-    Call("neutral"),
+lifecycle=Lifecycle(
+    setup=when(
+        Condition("needs_neutral", lambda h: not is_neutral(h)),
+        Call("neutral"),
+    ),
+    preconditions=(Condition("not_neutral", is_neutral, after_setup=True),),
 )
 ```
 
@@ -87,7 +90,7 @@ Read it aloud as **“If I'm away from neutral, run Neutral and wait for it.”*
 - **Already neutral?** Skip the call. The dance still checks its precondition.
 - **Away from neutral?** Start a child run with its own ID. If it succeeds, check the pose again. If the required child fails, skip playback and start finalization.
 
-The laptop profile grants `child` permission to **two** behaviors, `neutral` and `droop`. **Five** behaviors use both `call` and `when`. The three dances conditionally call `neutral` during setup. `point_at_object` and `rest` conditionally call it during cleanup. `rest` also calls `droop` during setup. The same child steps can go in setup, cleanup, recovery or the main `composition`. A `handler` implements the main work in Python instead.
+The laptop profile grants `child` permission to **two** behaviors, `neutral` and `droop`. **Five** behaviors use both `call` and `when`. The three dances conditionally call `neutral` during setup. `point_at_object` and `rest` conditionally call it during cleanup. `rest` also calls `droop` during setup. The same child steps can go in setup, cleanup, recovery or the main `execution.composition`. A `execution.handler` implements the main work in Python instead.
 
 ### Choosing a step
 
@@ -118,9 +121,11 @@ Two switches change how a `Call` works.
 Suppose you add two camera behaviors that accept child calls. You want one photo. Give the main camera two chances before trying the backup.
 
 ```python
-composition=fallback(
-    retry(Call("main_camera"), attempts=2),
-    Call("backup_camera"),
+execution=Execution(
+    composition=fallback(
+        retry(Call("main_camera"), attempts=2),
+        Call("backup_camera"),
+    ),
 )
 ```
 
@@ -134,7 +139,7 @@ Follow a bottle to see how data moves between behaviors.
 
 - **Inputs** answer “What do I want this time?” **Follow object** accepts custom arguments such as `{"object": "bottle"}`. Its `configuration` sets reusable rules such as how fresh a detection must be.
 - **Dependencies** answer “What do I need?” **Detect objects** needs a camera feed (`streams`) and a detector file (`model`). **Follow object** needs the detector to stay ready (`ready`) and permission to aim the lamp (`operations`).
-- **Outputs** answer “Who needs the answer, and when?” A detector `provides` live tracks. A behavior that `emits` an event can trigger a separate run. Result constraints (`result_schema`) check the final answer, such as the number of nods returned by **Acknowledge**.
+- **Outputs** answer “Who needs the answer, and when?” A detector uses `communication.provides` to publish live tracks. A behavior that declares an event in `communication.emits` can trigger a separate run. Result constraints (`interface.result`) check the final answer, such as the number of nods returned by **Acknowledge**.
 
 ## Automatic behaviors in the laptop profile
 

@@ -15,39 +15,47 @@ from ..schema.triggers import CHILD
 from .validation import child_names, describe, validate_payload, validate_spec
 
 
+@dataclass(frozen=True)
+class Binding:
+    provider: str
+    claims: dict[str, str]
+
+
 @dataclass
 class ResolvedBehavior:
     spec: Behavior
     resources: ResolvedResources = field(init=False)
-    unavailable_operations: list[str] = field(default_factory=list)
-    ports: dict = field(default_factory=dict)
-    interface_claims: dict[str, dict[str, str]] = field(default_factory=dict)
-    dependencies: set = field(default_factory=set)
-    children: set = field(default_factory=set)
+    bindings: dict[str, Binding] = field(default_factory=dict)
+    services: set[str] = field(default_factory=set)
+    children: set[str] = field(default_factory=set)
 
     def __post_init__(self):
-        self.resources = ResolvedResources(self.spec.resource_policy)
+        self.resources = ResolvedResources(self.spec.resources.policy)
 
     def describe(self):
+        """Keep the authored groups and attach resolution to each interface."""
         data = describe(self.spec)
-        del data["resource_policy"]
-        for dependency in data["dependencies"]:
-            name = dependency["name"]
-            if dependency["kind"] != "operations":
-                del dependency["availability"], dependency["acquisition"]
-            if dependency["kind"] in ("operations", "streams"):
-                dependency["available"] = name in self.ports
-                dependency["claims"] = self.interface_claims.get(name, {}).copy()
-        return {
-            "name": data.pop("name"),
-            "execution": data.pop("execution"),
-            "description": data.pop("description"),
-            "resources": asdict(self.resources),
-            "unavailable_operations": sorted(self.unavailable_operations),
-            "dependencies": data.pop("dependencies"),
-            "ports": self.ports.copy(),
-            **data,
-        }
+        data["resources"] = asdict(self.resources)
+        try:
+            validate_payload(self.spec.interface.arguments, {}, defaults=True)
+        except (TypeError, ValueError):
+            data["interface"]["accepts_empty"] = False
+        else:
+            data["interface"]["accepts_empty"] = True
+        for group, dependencies in data["dependencies"].items():
+            for dependency in dependencies:
+                if group != "checks":
+                    del dependency["kind"]
+                if group != "operations":
+                    del dependency["availability"], dependency["acquisition"]
+                if group in ("operations", "streams"):
+                    binding = self.bindings.get(dependency["name"])
+                    dependency["resolved"] = {
+                        "available": binding is not None,
+                        "provider": binding.provider if binding else None,
+                        "claims": binding.claims.copy() if binding else {},
+                    }
+        return data
 
 
 @dataclass
@@ -64,7 +72,7 @@ class ExecutionPlan:
 
     @property
     def required_providers(self):
-        return {key for entry in self.entries.values() for key in entry.ports.values()}
+        return {binding.provider for entry in self.entries.values() for binding in entry.bindings.values()}
 
     def describe(self):
         return {
@@ -84,14 +92,14 @@ def resolve_loans(entries, loans):
         lender, borrower = entries.get(loan.lender), entries.get(loan.borrower)
         prefix = f"Loan {loan.lender} -> {loan.borrower}"
         if not lender or not borrower or lender is borrower or any(
-            entry.spec.triggers == (CHILD,) for entry in (lender, borrower)
+            entry.spec.activation.triggers == (CHILD,) for entry in (lender, borrower)
         ):
             raise ValueError(f"{prefix}: expected two distinct enabled roots")
         if loan.borrower in lender.resources.lends_to:
             raise ValueError(f"{prefix}: duplicate loan")
-        if lender.spec.resource_policy.yield_to_optional or borrower.spec.resource_policy.yield_to_optional:
+        if lender.spec.resources.policy.yield_to_optional or borrower.spec.resources.policy.yield_to_optional:
             raise ValueError(f"{prefix}: a yielding behavior cannot participate in loans")
-        if lender.spec.handler is None or not callable(getattr(lender.spec.handler, "lend", None)):
+        if lender.spec.execution.handler is None or not callable(getattr(lender.spec.execution.handler, "lend", None)):
             raise ValueError(f"{prefix}: lender must implement lend(resources, enabled)")
         shared = {key for key, mode in lender.resources.required.items()
                   if mode == borrower.resources.required.get(key) == "write"}
@@ -100,7 +108,7 @@ def resolve_loans(entries, loans):
         # A suspended lender may exit before its borrower. Even a conditional
         # exit child must be able to use the parent's remaining reservations.
         for phase in ("cleanup", "recovery"):
-            step = getattr(lender.spec, phase)
+            step = getattr(lender.spec.lifecycle, phase)
             if step is None:
                 continue
             for child in child_names(step, catalog):
@@ -116,7 +124,7 @@ def resolve_interrupts(entries, rules):
         requester, owner = entries.get(rule.requester), entries.get(rule.owner)
         prefix = f"Interrupt {rule.requester} -> {rule.owner}"
         if (not requester or not owner or requester is owner or owner.spec.launch
-                or any(e.spec.triggers == (CHILD,) for e in (requester, owner))):
+                or any(e.spec.activation.triggers == (CHILD,) for e in (requester, owner))):
             raise ValueError(f"{prefix}: expected distinct roots and a non-launch owner")
         if type(rule.automatic) is not bool or rule.owner in requester.resources.interrupts:
             raise ValueError(f"{prefix}: invalid or duplicate rule")
@@ -145,14 +153,15 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
     entries, errors = {}, []
     session_checks = []
     # Only follow private children that an enabled behavior actually calls.
-    available = {n: spec for n, spec in catalog.items() if n in names or spec.triggers == (CHILD,)}
+    available = {n: spec for n, spec in catalog.items() if n in names or spec.activation.triggers == (CHILD,)}
     # Same-name SDK wrappers may use the adapter's exact public argument schema.
     for name, spec in available.items():
-        if spec.arguments is None:
+        if spec.interface.arguments is None:
             port = ports.get(name)
             if not port or port[1] != "operations" or not isinstance(port[2].get("parameters"), dict):
                 raise ValueError(f"{name}: missing operation parameters")
-            available[name] = replace(spec, arguments=deepcopy(port[2]["parameters"]))
+            interface = replace(spec.interface, arguments=deepcopy(port[2]["parameters"]))
+            available[name] = replace(spec, interface=interface)
     pending = sorted(names, reverse=True)
     while pending:
         name = pending.pop()
@@ -179,16 +188,14 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     errors.append(f"{prefix}: missing from profile")
                 else:
                     peer = catalog[target]
-                    if not peer.launch or not peer.provides or peer.provides != check.output:
+                    if not peer.launch or not peer.communication.provides or peer.communication.provides != check.output:
                         errors.append(f"{prefix}: incompatible launch producer")
-                    entry.dependencies.add(target)
+                    entry.services.add(target)
             elif check.kind == "shared_session":
                 session_checks.append((name, target))
             elif check.kind in ("operations", "streams"):
                 if target not in ports:
-                    if check.availability == "optional":
-                        entry.unavailable_operations.append(target)
-                    else:
+                    if check.availability == "required":
                         errors.append(f"{prefix}: adapter interface missing")
                     continue
                 key, kind, info = ports[target]
@@ -205,8 +212,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                         validate_payload(check.metadata, info)
                     except ValueError as exc:
                         errors.append(f"{prefix}: invalid adapter metadata: {exc}")
-                entry.ports[target] = key
-                entry.interface_claims[target] = info["claims"]
+                entry.bindings[target] = Binding(key, info["claims"])
                 if check.acquisition == "optional":
                     entry.resources.optional[target] = dict(info["claims"])
                     continue
@@ -222,7 +228,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
     try:
         order = tuple(
             TopologicalSorter(
-                {n: sorted(e.dependencies | e.children) for n, e in entries.items()}
+                {n: sorted(e.services | e.children) for n, e in entries.items()}
             ).static_order()
         )
     except CycleError as exc:

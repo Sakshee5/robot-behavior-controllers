@@ -31,7 +31,7 @@ class ResourceManager:
 
     def foreground_busy(self, key):
         """Optional effects and yielding idle work need not suppress a foreground alert."""
-        return any(key in owner.entry.resources.required and not owner.spec.resource_policy.yield_to_optional
+        return any(key in owner.entry.resources.required and not owner.spec.resources.policy.yield_to_optional
                    for owner in self.owners.get(key, ()))
 
     def snapshot(self):
@@ -65,7 +65,7 @@ class ResourceManager:
         """Protect the whole request while an interruption or wait is outstanding."""
         for run in active:
             if (run.phase != Phase.ACQUIRING or run.parent or run.cancel_reason
-                    or run.spec.resource_policy.yield_to_optional):
+                    or run.spec.resources.policy.yield_to_optional):
                 continue
             other = run.entry.resources.required
             if any(key in other and "write" in (mode, other[key]) for key, mode in claims.items()):
@@ -90,12 +90,12 @@ class ResourceManager:
                     if "write" in (mode, held)
                 }
                 if conflicts:
-                    if all(owner.spec.resource_policy.yield_to_optional for owner in conflicts):
+                    if all(owner.spec.resources.policy.yield_to_optional for owner in conflicts):
                         for owner in conflicts:
                             owner.cancel("interrupted")
                     continue
                 # The controller is serialized. Publish only successful starts.
-                session = run.runtime.sessions[run.entry.ports[name]]
+                session = run.runtime.sessions[run.entry.bindings[name].provider]
                 try:
                     handle = session.start(name, arguments)
                 except Exception as exc:
@@ -183,7 +183,7 @@ class ResourceManager:
                 optional = next((name for name in owner.optional_handles
                                  if key in owner.entry.resources.optional[name]), None)
                 if optional is not None:
-                    if run.spec.resource_policy.yield_to_optional:
+                    if run.spec.resources.policy.yield_to_optional:
                         blocked.add(owner.id)
                     else:
                         revoke[owner, optional] = None

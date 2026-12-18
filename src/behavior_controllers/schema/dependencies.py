@@ -33,3 +33,27 @@ def shared_session(capability):
 
 def ready(name, output):
     return DependencyCheck("ready", name, output)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Dependencies:
+    """Group checks by what supplies them. A service is a ready launch producer."""
+
+    operations: tuple[DependencyCheck, ...] = ()
+    streams: tuple[DependencyCheck, ...] = ()
+    services: tuple[DependencyCheck, ...] = ()
+    checks: tuple[DependencyCheck, ...] = ()
+
+    def __post_init__(self):
+        groups = {"operations": "operations", "streams": "streams", "ready": "services"}
+        for group in ("operations", "streams", "services", "checks"):
+            for check in getattr(self, group):
+                expected = groups.get(check.kind, "checks")
+                if group != expected:
+                    raise ValueError(f"{check.name} belongs in dependencies.{expected}")
+
+    def __iter__(self):
+        yield from self.operations
+        yield from self.streams
+        yield from self.services
+        yield from self.checks

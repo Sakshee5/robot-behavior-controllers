@@ -9,12 +9,19 @@ class Loan:
     borrower: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ResourcePolicy:
     """Per-behavior conflict handling. The profile owns loan and interruption permissions."""
 
     wait: bool = False
     yield_to_optional: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class Resources:
+    """Only local policy is authored. The resolver fills in claims and permissions."""
+
+    policy: ResourcePolicy = field(default_factory=ResourcePolicy)
 
 
 @dataclass(frozen=True)
