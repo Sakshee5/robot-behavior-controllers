@@ -64,15 +64,15 @@ Each connection owns its handles. If the client disconnects, the lamp server can
 
 The lamp client requests each sample. The SDK doesn't continuously push video over the socket.
 
-1. The [detector](../src/behavior_controllers/behaviors/detect_objects/behavior.py) calls `self.ctx.latest("camera.rgb")`. The adapter sends a `latest` request and reconstructs a BGR image from the binary reply.
+1. The [detector](../src/behavior_controllers/behaviors/detect_objects/handler.py) calls `self.ctx.latest("camera.rgb")`. The adapter sends a `latest` request and reconstructs a BGR image from the binary reply.
 2. The detector uses the capture timestamp to skip duplicate frames. It runs detection inside the controller process and shares object tracks with other behaviors.
-3. [Object following](../src/behavior_controllers/behaviors/follow_object/behavior.py) reads those tracks, selects a target and calls `aim_light_at` with normalized image coordinates and the image aspect ratio. Only the target parameters travel back to the lamp.
+3. [Object following](../src/behavior_controllers/behaviors/follow_object/handler.py) reads those tracks, selects a target and calls `aim_light_at` with normalized image coordinates and the image aspect ratio. Only the target parameters travel back to the lamp.
 
-Raw frames and audio use binary buffers. [Capture frame](../src/behavior_controllers/behaviors/capture_frame/behavior.py) takes a different path because it needs a portable snapshot. It starts `capture_frame` and receives a timestamped, base64-encoded PNG in JSON.
+Raw frames and audio use binary buffers. [Capture frame](../src/behavior_controllers/behaviors/capture_frame/handler.py) takes a different path because it needs a portable snapshot. It starts `capture_frame` and receives a timestamped, base64-encoded PNG in JSON.
 
 ## Voice sessions and permissions
 
-The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session/behavior.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
+The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session/handler.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
 
 The standard install includes the WebSocket client. `voice_session` needs access to its configured models and an ordered microphone stream. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
 

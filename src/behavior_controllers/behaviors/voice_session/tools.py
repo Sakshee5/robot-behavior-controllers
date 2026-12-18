@@ -17,7 +17,7 @@ def definitions(commands):
         "type": "object", "required": ["name"], "additionalProperties": False,
         "properties": {
             "name": {"type": "string", "enum": [name], "description": spec.description},
-            "arguments": spec.arguments,
+            "arguments": spec.interface.arguments,
             "user_requested": {"type": "boolean", "description": "True only for an action the person requested."},
         },
     } for name, spec in commands.items()]

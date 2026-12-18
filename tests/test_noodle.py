@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from behavior_controllers.behaviors.detect_face.behavior import FaceScene
+from behavior_controllers.behaviors.detect_face.handler import FaceScene
 from behavior_controllers.behaviors.detect_face.model import Encounter
 from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
@@ -138,7 +138,7 @@ class LaptopTests(LaptopTestCase):
             if response["type"] == "response.item.create":
                 return json.loads(response["item"]["output"])
 
-    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
     def test_voice_search_waits_for_results_then_plays_selected_track_and_stops(self, worker):
         tracks = [{"id": "one", "title": "Clouds", "artist": "Mira"},
                   {"id": "two", "title": "Clouds", "artist": "Kai"}]
@@ -188,7 +188,7 @@ class LaptopTests(LaptopTestCase):
         source.close.assert_called_once()
         sink.cancel.assert_called_once()
 
-    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
     def test_voice_can_cancel_a_pending_search(self, worker):
         worker.return_value.read.return_value = None
         find = {"name": "search_music", "arguments": {"query": "Rain"}, "user_requested": True}
@@ -203,7 +203,7 @@ class LaptopTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.lent)
         self.assertIsNone(self.rt.by_name("play_music"))
 
-    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
     def test_music_requires_direct_requests_and_conversation_ownership(self, worker):
         find = {"name": "search_music", "arguments": {"query": "Clouds"}}
         demo = {"name": "play_music", "arguments": {"demo": True}}
@@ -227,7 +227,7 @@ class LaptopTests(LaptopTestCase):
             with self.subTest(name=name):
                 self.assertTrue(spec.description.strip())
                 self.assertEqual(by_name[name]["name"]["description"], spec.description)
-                self.assertEqual(by_name[name]["arguments"], spec.arguments)
+                self.assertEqual(by_name[name]["arguments"], spec.interface.arguments)
 
     def test_voice_can_play_and_stop_demo_by_id(self):
         demo = {"name": "play_music", "arguments": {"demo": True}, "user_requested": True}
@@ -513,7 +513,7 @@ class LaptopTests(LaptopTestCase):
     def test_voice_acknowledgment_uses_requested_nod_count(self):
         for name in ("nod", "aim_light_at", "move_joints"):
             self.assertNotIn(name, self.rt.plan.entries)
-            self.assertNotIn(name, self.voice.spec.delegates)
+            self.assertNotIn(name, self.voice.spec.communication.delegates)
         reply = self.call("subtle", {"name": "acknowledge", "arguments": {"cycles": 2}, "user_requested": True})
         self.assertEqual(reply["status"], "RUNNING", reply)
         self.assertEqual(self.rt.by_name("acknowledge").handler.cycles, 2)
@@ -596,7 +596,7 @@ class LaptopTests(LaptopTestCase):
 
     def test_sdk_schema_reuse_and_light_interrupt(self):
         spec = self.rt.plan.entries["set_light"].spec
-        self.assertEqual(spec.arguments, self.rt.plan.manifests["robot"]["operations"]["set_light"]["parameters"])
+        self.assertEqual(spec.interface.arguments, self.rt.plan.manifests["robot"]["operations"]["set_light"]["parameters"])
         self.assertEqual(self.rt.start("set_light", {"color": "oops"})["status"], "FAILED")
         self.assertEqual(self.rt.start("blink", {"cycles": 0})["status"], "FAILED")
         blink = self.rt.start("blink", {"cycles": 2})

@@ -76,6 +76,7 @@ Press Ctrl+C in each terminal to stop.
 | --- | --- |
 | Try tracking, music, voice or reminders | [Behavior Studio](docs/behavior-studio.md) |
 | Follow a dance from Play to Stop | [The lifecycle of a behavior](docs/lifecycle.md) |
+| Compare required resources, optional effects and loans | [Reading a resolved behavior](docs/behavior-contract.md#reading-a-resolved-behavior) |
 | Configure a robot or change who gets control | [Profiles and resource ownership](docs/behavior-contract.md#profiles) |
 | Run a behavior from my own program | [HTTP API](docs/api.md) |
 | Write a behavior and decide what triggers it | [Adding a behavior](docs/adding-a-behavior.md) |

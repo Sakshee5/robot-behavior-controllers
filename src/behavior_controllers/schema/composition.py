@@ -10,15 +10,34 @@ from dataclasses import dataclass, field
 class Condition:
     reason: str
     test: Callable
-    after_setup: bool = field(default=False, kw_only=True)
+    check_at: tuple[str, ...] | None = field(default=None, kw_only=True)
+    on: tuple[str, ...] | None = field(default=None, kw_only=True)
+
+    @property
+    def checkpoints(self):
+        return ("validation",) if self.check_at is None else self.check_at
+
+    @property
+    def outcomes(self):
+        return ("success", "failure", "cancellation") if self.on is None else self.on
+
+
+@dataclass(frozen=True)
+class ResultRef:
+    """Use a prior call's object or one of its fields as an argument."""
+
+    source: str
+    path: tuple[str | int, ...] = ()
 
 
 @dataclass(frozen=True)
 class Call:
     name: str
     arguments: dict = field(default_factory=dict)
-    forward_arguments: bool = False
-    optional: bool = False
+    forward_arguments: bool = field(default=False, kw_only=True)
+    on_failure: str = field(default="fail", kw_only=True)
+    save_as: str | None = field(default=None, kw_only=True)
+    inputs: dict[str, ResultRef] = field(default_factory=dict, kw_only=True)
 
 
 @dataclass(frozen=True)

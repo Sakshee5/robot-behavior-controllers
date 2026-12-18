@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 
 import numpy as np
 
-from behavior_controllers.behaviors.detect_face.behavior import FaceScene
+from behavior_controllers.behaviors.detect_face.handler import FaceScene
 from behavior_controllers.behaviors.detect_objects.tracks import Box
 from behavior_controllers.behaviors.play_music import audius
 from behavior_controllers.behaviors.play_music.worker import Worker
@@ -21,7 +21,7 @@ from behavior_controllers.schema.lifecycle import BehaviorFailure
 from helpers import LaptopTestCase
 
 TRACK = {"id": "abc", "title": "Clouds", "artist": "Mira"}
-BEHAVIOR = "behavior_controllers.behaviors.play_music.behavior"
+BEHAVIOR = "behavior_controllers.behaviors.play_music.handler"
 
 
 def blocked(queue):
@@ -122,9 +122,21 @@ class MusicTests(LaptopTestCase):
         self.assertTrue(self.voice.handler.lent)
         return run["run_id"]
 
+    def test_stalled_demo_releases_the_speaker_after_its_duration_and_grace(self):
+        key = self.demo(sway=False)
+        self.sample(16)
+        self.assertEqual(self.rt.get(key)["status"], "RUNNING")
+        self.sample(15)
+        self.assertEqual(self.rt.get(key)["reason"], "music_stalled")
+        self.assertFalse(self.voice.handler.lent)
+
     def test_automatic_handoffs_preserve_audio_and_mic(self):
         key = self.demo()
         self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        resources = self.rt.get(key)["resources"]
+        self.assertEqual(resources["held"], {"audio.output": "write", "lamp.motion": "write"})
+        self.assertEqual(resources["borrowed_from"]["audio.output"]["run_id"], self.voice.id)
+        self.assertEqual(self.rt.get(self.voice.id)["resources"]["lent_to"]["audio.output"]["run_id"], key)
         self.assertEqual(self.rt.start("play_music", {"demo": True})["reason"], "already_running")
         self.assertEqual(self.rt.start("dance_gangnam")["reason"], "resource_busy")
         self.rt.start("set_light", {"brightness": .42})
@@ -149,6 +161,8 @@ class MusicTests(LaptopTestCase):
         self.assertEqual(self.rt.get(key)["status"], "SUCCESS")
         self.assertFalse(self.voice.handler.lent)
         self.assertFalse(self.rt.resources.loans)
+        self.assertFalse(self.rt.get(key)["resources"]["held"])
+        self.assertFalse(self.rt.get(self.voice.id)["resources"]["lent_to"])
         self.audio.cancel.assert_called_once()
         self.sample(.1)
         self.assertEqual(self.speaker.stream.call_count, 2)

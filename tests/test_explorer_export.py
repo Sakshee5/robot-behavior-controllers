@@ -11,6 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import yaml
+
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.profiles import profile
 from scripts import render_behavior_diagram as exporter
@@ -34,12 +36,40 @@ class ExplorerExportTests(unittest.TestCase):
                 entries = render()
                 self.assertCountEqual(entries, CATALOG)
                 self.assertIn("dance_gangnam", entries["voice_session"]["resources"]["lends_to"])
-                self.assertEqual(entries["play_music"]["resources"]["borrows_from"], ["voice_session"])
+                self.assertEqual(entries["play_music"]["resources"]["borrows_from"],
+                                 {"voice_session": ["audio.output"]})
                 self.assertFalse(entries["search_music"]["resources"]["borrows_from"])
                 target = str(exporter.DEFAULT_PROFILE)
                 deployed = render(target)
                 self.assertCountEqual(deployed, profile(target).names)
                 self.assertEqual(deployed["voice_session"], entries["voice_session"])
+                directory = output.parent / "resolved" / "lamp_noodle" / "laptop"
+                matrix = yaml.safe_load((directory / "resources.yaml").read_text(encoding="utf8"))["behaviors"]
+                self.assertCountEqual(matrix, deployed)
+                for name, entry in deployed.items():
+                    spec = yaml.safe_load((directory / f"{name}.yaml").read_text(encoding="utf8"))
+                    self.assertEqual(spec["schema_version"], 2)
+                    self.assertEqual(set(spec), {
+                        "schema_version", "name", "description", "execution", "activation", "interface", "configuration",
+                        "dependencies", "communication", "resources", "concurrency", "lifecycle", "timeouts",
+                        "presentation",
+                    })
+                    self.assertEqual(spec, {key: entry[key] for key in spec}, name)
+                    self.assertEqual(set(spec["dependencies"]), {"operations", "streams", "services", "checks"})
+                music = deployed["play_music"]
+                self.assertEqual(music["execution"]["handler"], "PlayMusic")
+                operations = {op["name"]: op for op in music["dependencies"]["operations"]}
+                self.assertEqual(operations["sway"]["resolved"], {
+                    "available": True, "provider": "robot", "claims": {"lamp.motion": "write"},
+                })
+                self.assertEqual(deployed["follow_object"]["dependencies"]["services"][0]["name"],
+                                 "detect_objects")
+                self.assertEqual(deployed["detect_objects"]["dependencies"]["checks"][0]["kind"], "model")
+                self.assertEqual(matrix["play_music"]["access"]["lamp.motion"], "optional write (sway)")
+                self.assertNotIn("follow_object", matrix["play_music"]["required_conflicts"])
+                self.assertEqual(matrix["play_music"]["required_conflicts"]["dance_gangnam"], ["audio.output"])
+                self.assertEqual(matrix["acknowledge"]["interrupts"]["idle_motion"],
+                                 {"resources": ["lamp.motion"], "automatic": True})
                 previous = output.read_bytes()
                 with self.assertRaises(FileNotFoundError):
                     render(str(Path(folder) / "robot" / "missing.yaml"))

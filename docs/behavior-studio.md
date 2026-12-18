@@ -53,4 +53,4 @@ By voice, Noodle can infer a useful object from the purpose of the reminder and 
 
 Behavior Studio displays the active profile, its behaviors, resource ownership and run traces. The `visualizations` list in `GET /api/v1/actions` contains [adapter views](adapter-v1.md#dashboard-discovery) such as a static diagram, interactive CAD model or camera preview. With no views the trace fills the workspace.
 
-Open [Explorer](lifecycle.md#explore-a-behavior) to inspect the rules for a behavior. Open a [Behavior trace](lifecycle.md#read-a-run-in-studio) to see the trigger, resource claims and timing of a particular run. The [HTTP API](api.md) exposes the same actions to other local clients.
+Open [Explorer](lifecycle.md#explore-a-behavior) to inspect the rules for a behavior. Open a [Behavior trace](lifecycle.md#read-a-run-in-studio) to see the trigger, held resources and timing of a particular run. While music plays, the trace identifies the speaker lender and shows whether sway currently holds motion. A finished run has released its resources. The [HTTP API](api.md) exposes the same actions to other local clients.

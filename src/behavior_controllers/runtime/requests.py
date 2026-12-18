@@ -36,7 +36,7 @@ class Requests:
 
     def commands(self, source):
         return {name: entry.spec for name, entry in self.runtime.plan.entries.items()
-                if name in source.spec.delegates and EXPLICIT in entry.spec.triggers}
+                if name in source.spec.communication.delegates and EXPLICIT in entry.spec.activation.triggers}
 
     def active(self, source):
         return (self.runtime.ready and not source.cancel_reason and not source.paused

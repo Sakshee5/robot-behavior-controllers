@@ -30,7 +30,8 @@ from behavior_controllers.profiles import Profile, profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.scheduling.sleep import SleepWindow
-from behavior_controllers.schema.dependencies import DependencyCheck
+from behavior_controllers.schema.behavior import Activation, Presentation
+from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
 from behavior_controllers.schema.objects import TRACKABLE
 from behavior_controllers.schema.triggers import (
     CHILD,
@@ -71,7 +72,7 @@ class ProfileTests(OfflineTestCase):
         with patch.object(lamp, "describe", return_value=manifest):
             plan, _ = plan_for("lamp_noodle", ["neutral"], [lamp])
             self.assertIs(plan.entries["neutral"].spec, CATALOG["neutral"])
-        invalid = replace(CATALOG["neutral"], presentation={"title": " "})
+        invalid = replace(CATALOG["neutral"], presentation=Presentation(title=" "))
         with self.assertRaisesRegex(ValueError, "presentation"):
             self.plan(["neutral"], catalog={"neutral": invalid})
 
@@ -88,22 +89,27 @@ class ProfileTests(OfflineTestCase):
     def test_hardware_streams_and_playback_resolve_without_opening_devices(self):
         sdk = Robot(camera=RealSense(rgbd=True, pointcloud=True), microphone=Microphone(), speaker=Speaker())
         providers = [RobotAdapter("lamp_test", robot=sdk)]
-        checks = (
+        streams = (
             DependencyCheck("streams", "camera.rgb", "bgr8.v1", access="read"),
             DependencyCheck("streams", "camera.rgbd", "aligned-rgbd.v1", access="read"),
             DependencyCheck("streams", "camera.pointcloud", "xyz-metres.v1", access="read"),
             DependencyCheck("streams", "audio.input", "mono-f32.v1", access="read"),
-            DependencyCheck("operations", "audio.output", "empty.v1", "mono-f32.v1", "write"),
         )
-        spec = replace(CATALOG["acknowledge"], name="devices", dependencies=checks)
+        clip = DependencyCheck("operations", "play_audio", "empty.v1", "mono-f32.v1", "write")
+        spec = replace(
+            CATALOG["acknowledge"],
+            name="devices",
+            dependencies=Dependencies(operations=(clip,), streams=streams),
+        )
         entry = self.plan(["devices"], providers, {"devices": spec}).entries["devices"]
-        self.assertEqual(entry.ports["camera.rgbd"], "robot")
-        for check in checks:
-            self.assertEqual(entry.claims[check.name], check.access)
+        self.assertEqual(entry.bindings["camera.rgbd"].provider, "robot")
+        for check in streams:
+            self.assertEqual(entry.resources.required[check.name], check.access)
+        self.assertEqual(entry.resources.required["audio.output"], clip.access)
 
     def test_shared_camera_and_exclusive_dance_claims(self):
         plan, factory = local_plan()
-        self.assertEqual(plan.entries["follow_object"].claims, {"camera.rgb": "read", "lamp.motion": "write"})
+        self.assertEqual(plan.entries["follow_object"].resources.required, {"camera.rgb": "read", "lamp.motion": "write"})
         robot = plan.providers["robot"].robot
         with Runtime(plan, factory) as rt:
             dance = rt.start("dance_gangnam")
@@ -291,12 +297,19 @@ class ProfileTests(OfflineTestCase):
             self.plan(["acknowledge"], [lamp])
 
     def test_custom_check_and_cycle(self):
-        a = replace(CATALOG["acknowledge"], name="custom",
-                    dependencies=(DependencyCheck("custom", "present"),))
+        a = replace(
+            CATALOG["acknowledge"],
+            name="custom",
+            dependencies=Dependencies(checks=(DependencyCheck("custom", "present"),)),
+        )
         plan = resolve("lamp_test", ["custom"], {"custom": a}, [], {"custom": lambda c: True})
         self.assertIn("custom", plan.describe()["behaviors"])
-        loop = replace(CATALOG["detect_objects"],
-                       dependencies=(DependencyCheck("ready", "detect_objects", "object-tracks.v1"),))
+        loop = replace(
+            CATALOG["detect_objects"],
+            dependencies=Dependencies(
+                services=(DependencyCheck("ready", "detect_objects", "object-tracks.v1"),)
+            ),
+        )
         with self.assertRaisesRegex(ValueError, "Cyclic"):
             self.plan(["detect_objects"], catalog={"detect_objects": loop})
 
@@ -317,12 +330,12 @@ class ProfileTests(OfflineTestCase):
     def test_laptop_launches_voice_and_lends_the_speaker_on_request(self):
         plan, factory = local_plan()
         music = plan.entries["play_music"]
-        self.assertEqual(music.claims, {"audio.output": "write"})
-        self.assertEqual(music.optional_claims, {"sway": {"lamp.motion": "write"}})
-        self.assertEqual(music.borrows_from, {"voice_session"})
-        self.assertFalse(plan.entries["search_music"].claims)
+        self.assertEqual(music.resources.required, {"audio.output": "write"})
+        self.assertEqual(music.resources.optional, {"sway": {"lamp.motion": "write"}})
+        self.assertEqual(music.resources.borrows_from, {"voice_session": ["audio.output"]})
+        self.assertFalse(plan.entries["search_music"].resources.required)
         speaker = plan.providers["robot"].robot.speaker
-        with patch("behavior_controllers.behaviors.play_music.behavior.Worker") as worker, Runtime(plan, factory) as rt:
+        with patch("behavior_controllers.behaviors.play_music.handler.Worker") as worker, Runtime(plan, factory) as rt:
             worker.assert_not_called()
             speaker.play.assert_not_called()
             speaker.stream.assert_called_once()
@@ -349,7 +362,7 @@ class ProfileTests(OfflineTestCase):
             }
             for name, entry in rt.plan.entries.items():
                 with self.subTest(name=name):
-                    self.assertEqual(entry.spec.triggers, expected.get(name, (EXPLICIT,)))
+                    self.assertEqual(entry.spec.activation.triggers, expected.get(name, (EXPLICIT,)))
             run = rt.start("neutral")
             self.assertIsNone(run["parent_run_id"])
             self.assertEqual(run["status"], "SUCCESS")
@@ -399,15 +412,15 @@ class ProfileTests(OfflineTestCase):
             self.assertRaisesRegex(ValueError, "manifest"),
         ):
             self.plan(["acknowledge"], [lamp])
-        bad = replace(CATALOG["acknowledge"], triggers=(Trigger("unknown"),))
+        bad = replace(CATALOG["acknowledge"], activation=Activation(triggers=(Trigger("unknown"),)))
         with self.assertRaisesRegex(ValueError, "trigger"):
             self.plan(["acknowledge"], catalog={"acknowledge": bad})
 
     def test_timeout(self):
         plan, factory = local_plan()
-        with patch.object(CATALOG["detect_objects"].handler, "_sample", lambda self: self.stop.wait(2)):
+        with patch.object(CATALOG["detect_objects"].execution.handler, "_sample", lambda self: self.stop.wait(2)):
             entry = plan.entries["detect_objects"]
-            entry.spec = replace(entry.spec, ready_timeout_s=.03)
+            entry.spec = replace(entry.spec, timeouts=replace(entry.spec.timeouts, ready_s=.03))
             with self.assertRaisesRegex(RuntimeError, "timeout"), Runtime(plan, factory):
                 self.fail()
         with Runtime(*local_plan()):
@@ -652,6 +665,21 @@ class RunTests(LaptopTestCase):
         self.assertNotIn("returned", self.rt.get(follow)["events"])
         self.assertEqual(self.rt.get(follow)["reason"], "controller_fault")
 
+    def test_pointing_checks_pose_after_successful_cleanup(self):
+        key = self.rt.start("point_at_object", {"object": "bottle", "duration_s": 0.1})["run_id"]
+        session = self.rt.sessions["robot"]
+        with patch.object(session, "latest", return_value=(self.now, {"is_neutral": False})):
+            for _ in range(40):
+                self.now += 0.1
+                self.scene([self.bottle])
+                self.rt.tick()
+                if key not in self.rt.active:
+                    break
+        run = self.rt.get(key)
+        self.assertEqual(self.rt.get(run["child_run_ids"][0])["status"], "SUCCESS")
+        self.assertEqual((run["category"], run["reason"]), ("POSTCONDITION_FAILURE", "not_neutral"))
+        self.assertEqual(self.rt.health, "ASSISTANCE_REQUIRED")
+
     def test_unconfirmed_point_stop_blocks_neutral_cleanup(self):
         run = self.rt.start("point_at_object", {"object": "bottle"})["run_id"]
         handle = self.rt.active[run].handler.operation
@@ -726,13 +754,15 @@ class HttpTests(OfflineTestCase):
                         self.assertTrue(response.read())
                 with urlopen(base+"/api/v1/actions", timeout=3) as response:
                     catalog = json.load(response)
+                    self.assertEqual(catalog["schema_version"], 2)
                     self.assertEqual(catalog["visualizations"], [])
                     self.assertNotIn("viewer_url", catalog)
                     specs = catalog["behaviors"]
+                    self.assertEqual(specs, json.loads(json.dumps(plan.describe()["behaviors"])))
                     self.assertEqual(specs["dance_gangnam"]["presentation"], {"group": "Dances", "icon": "music"})
-                    self.assertTrue(specs["acknowledge"]["accepts_empty"])
-                    self.assertFalse(specs["follow_object"]["accepts_empty"])
-                    fields = specs["follow_object"]["arguments"]["properties"]
+                    self.assertTrue(specs["acknowledge"]["interface"]["accepts_empty"])
+                    self.assertFalse(specs["follow_object"]["interface"]["accepts_empty"])
+                    fields = specs["follow_object"]["interface"]["arguments"]["properties"]
                     self.assertEqual(list(fields), ["object"])
                     self.assertEqual(fields["object"]["enum"], sorted(TRACKABLE))
                     self.assertEqual(fields["object"]["examples"], ["bottle"])

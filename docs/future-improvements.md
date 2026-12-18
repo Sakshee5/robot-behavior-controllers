@@ -29,14 +29,14 @@ Try a short wait on the affected behavior. The current [resource policy](../src/
 | `ResourcePolicy(wait=False)` (default) | Fail immediately with `resource_busy`. |
 | `ResourcePolicy(wait=True)` | Stay in `ACQUIRING` and retry until admitted, cancelled or timed out. |
 
-Set `acquisition_timeout_s` on the behavior to bound the wait. For example, try two seconds for pointing and keep automatic greetings immediate. [Pointing](../src/behavior_controllers/behaviors/point_at_object/behavior.py) already checks for a fresh, unambiguous target again before moving. A policy on the behavior also affects direct user requests. If only reminder cues should wait, distinguish automatic and requested runs first.
+Set `timeouts.acquisition_s` on the behavior to bound the wait. For example, try two seconds for pointing and keep automatic greetings immediate. [Pointing](../src/behavior_controllers/behaviors/point_at_object/behavior.py) already checks for a fresh, unambiguous target again before moving. A policy on the behavior also affects direct user requests. If only reminder cues should wait, distinguish automatic and requested runs first.
 
 The controller checks two things in order. Neither opt-in setting is used by a shipped behavior today.
 
-1. **Is there an instance slot?** With `concurrency_policy="queue"`, a second `point_at_object` waits behind the first when `max_instances=1`, even if the two requests target different objects. The default is `reject`.
+1. **Is there an instance slot?** With `concurrency=Concurrency(policy="queue")`, a second `point_at_object` waits behind the first when `max_instances=1`, even if the two requests target different objects. The default is `reject`.
 2. **Are the resources available?** With `ResourcePolicy(wait=True)`, pointing can wait for a greeting to release motion. Waiting does not guarantee FIFO order across behaviors.
 
-Both checks share one `acquisition_timeout_s` budget measured from the start of the run (five seconds by default). A queued duplicate can still fail with `resource_busy` once its turn arrives if `wait=False`.
+Both checks share one `timeouts.acquisition_s` budget measured from the start of the run (five seconds by default). A queued duplicate can still fail with `resource_busy` once its turn arrives if `wait=False`.
 
 ### Proposed priority for same-tick arrivals
 

@@ -34,6 +34,9 @@ CREATE = fields({
 }, ["message", "schedule"])
 RECORD = fields({**CREATE["properties"], "id": ID, "next_due": {"type": "number", "minimum": 0}},
                 ["id", "message", "schedule", "next_due"])
+# Public receipts use an ISO timestamp. Persistence uses epoch seconds.
+PUBLIC_RECORD = fields({**RECORD["properties"], "next_due": {"type": "string", "format": "date-time"}},
+                       RECORD["required"])
 DUE = fields({"id": ID, "message": MESSAGE, "cue": CUE}, ["id", "message"])
 
 

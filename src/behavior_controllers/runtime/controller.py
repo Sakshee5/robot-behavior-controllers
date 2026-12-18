@@ -71,17 +71,16 @@ class Runtime:
             for entry in self.plan.entries.values():
                 if self.rest.booting_asleep:
                     break
-                for check in entry.spec.dependencies:
-                    if check.kind == "streams":
-                        try:
-                            self.sessions[entry.ports[check.name]].latest(check.name)
-                        except Exception as exc:
-                            raise RuntimeError(f"{entry.spec.name} -> {check.name}: {exc}") from exc
+                for check in entry.spec.dependencies.streams:
+                    try:
+                        self.sessions[entry.bindings[check.name].provider].latest(check.name)
+                    except Exception as exc:
+                        raise RuntimeError(f"{entry.spec.name} -> {check.name}: {exc}") from exc
             for name in self.plan.order:
                 spec = self.plan.entries[name].spec
                 if spec.launch:
                     receipt = self.spawn(name, {}, "launch").receipt()
-                    deadline = monotonic() + spec.ready_timeout_s
+                    deadline = monotonic() + spec.timeouts.ready_s
                     while True:
                         self.tick()
                         run = self.by_name(name)
@@ -115,7 +114,7 @@ class Runtime:
                 if run.parent or run.phase == Phase.TERMINATED:
                     continue
                 run.cancel("shutdown")
-                deadline = monotonic() + run.spec.cleanup_timeout_s + run.spec.recovery_timeout_s
+                deadline = monotonic() + run.spec.timeouts.cleanup_s + run.spec.timeouts.recovery_s
                 while run.phase != Phase.TERMINATED:
                     self.advance(run)
                     if run.phase == Phase.TERMINATED:
@@ -167,7 +166,7 @@ class Runtime:
         return run.receipt()
 
     def start(self, name, arguments=None):
-        if name not in self.plan.entries or EXPLICIT not in self.plan.entries[name].spec.triggers:
+        if name not in self.plan.entries or EXPLICIT not in self.plan.entries[name].spec.activation.triggers:
             raise ValueError(f"Unavailable explicit behavior: {name}")
         yielding = self._advance_foreground()
         if not self.ready:
@@ -189,10 +188,10 @@ class Runtime:
             if not parent and not run.spec.launch and self.rest.mode != "awake":
                 raise BehaviorFailure("robot_resting")
             run.paused = run.spec.launch and name != "scheduler" and self.rest.booting_asleep
-            run.arguments = validate_payload(run.spec.arguments, arguments, defaults=True)
-            run.handler = (run.spec.handler or BehaviorHandler)(BehaviorContext(self, run), run.spec)
+            run.arguments = validate_payload(run.spec.interface.arguments, arguments, defaults=True)
+            run.handler = (run.spec.execution.handler or BehaviorHandler)(BehaviorContext(self, run), run.spec)
             run.key = run.handler.prepare(run.arguments)
-            check_preconditions(run, after_setup=False)
+            check_preconditions(run, "validation")
         except Exception as exc:  # noqa: BLE001 - convert errors from user handlers into receipts
             invalid = isinstance(exc, (TypeError, ValueError))
             run.fail(exc, Category.VALIDATION if invalid else Category.PRECONDITION)
@@ -200,7 +199,7 @@ class Runtime:
             return run
         if run.requested:
             self.sleep.activity()
-        if not parent and run.spec.concurrency_policy == "reuse":
+        if not parent and run.spec.concurrency.policy == "reuse":
             for previous in self.active.values():
                 if (
                     not previous.parent
@@ -224,9 +223,9 @@ class Runtime:
                 break
             if other.name == run.name:
                 peers.append(other)
-        if len(peers) < run.spec.max_instances:
+        if len(peers) < run.spec.concurrency.max_instances:
             return run.name != "rest" or self.rest.drain(run)
-        policy = run.spec.concurrency_policy
+        policy = run.spec.concurrency.policy
         if policy == "replace" and run.requested and not run.parent and not peers[0].parent:
             peers[0].cancel("replaced")
             return False

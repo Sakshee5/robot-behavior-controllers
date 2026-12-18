@@ -4,7 +4,7 @@ Imagine the lamp is looking down at your desk. You press **Dance gangnam**. Befo
 
 A **behavior** is the recipe. A **run** is one attempt to follow it. The [dance recipe](../src/behavior_controllers/behaviors/dance/behavior.py) checks the lamp's pose each time.
 
-| Question to remember | Where to look in Explorer |
+| Question to remember | Where to look in this guide |
 |---|---|
 | How do I inspect a behavior or a run? | [Explorer](#explore-a-behavior) and [Behavior trace](#read-a-run-in-studio) |
 | Who can start it? | [Start permissions](#start-permissions) |
@@ -14,8 +14,6 @@ A **behavior** is the recipe. A **run** is one attempt to follow it. The [dance 
 | What does it need and what does it give back? | [Inputs, outputs and dependencies](#inputs-outputs-and-dependencies) |
 | When does the lamp greet me or move on its own? | [Automatic behaviors](#automatic-behaviors-in-the-laptop-profile) |
 | What if something else is running? | [Concurrency and resource policy](#concurrency-and-resource-policy) |
-
-**Reading the numbers.** In **Explorer → Contract usage**, each number counts behaviors that declare a feature, including defaults and private children. In the [laptop profile](../profiles/lamp_noodle/laptop.yaml), `setup 4` counts the three dances and `rest`. A single dance can run a hundred times and that number stays four. **In use** hides zero counts. **Overrides** also hides the default features. **Available** shows the whole checklist and **Unused** shows only zero counts.
 
 ## Start permissions
 
@@ -42,23 +40,23 @@ Start and finish are separate choices. **Follow object** and **Detect objects** 
 
 ## Lifecycle
 
-Most preconditions run before the controller reserves resources. **Follow object** checks for one fresh match before it can interrupt idle motion. A dance needs to move first, so it marks its pose check with `after_setup=True`. Explorer shows the first kind under **Validating** and the second under **Preparing**.
+Most preconditions run before the controller reserves resources. **Follow object** checks for one fresh match before it can interrupt idle motion. A dance needs to move first, so it marks its pose check with `check_at=("before_execution",)`. Explorer shows these as **Preconditions** and **Before execution**. Pointing and greeting appear at both checkpoints because a target can change during acquisition.
 
 | When | Field | Question | Example |
 |---|---|---|---|
-| Before acquisition | `preconditions` | Can I request resources? | Check that exactly one matching object is visible in a fresh frame. |
-| With resources held | `setup` | What should I change? | Move to neutral if needed. |
-| After setup | `preconditions` with `after_setup=True` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
-| During | `invariants` | What must stay true on every controller tick? | Follow object must retain the original track and see at most one matching object. |
-| After | `cleanup` | What should I do on the way out? | A dance could return to neutral, even after cancellation. |
-| After | `postconditions` | Did I leave the lamp as promised? | Check that it actually reached neutral. |
-| If that check fails | `recovery` | What corrective action can I try once? | If another move is appropriate, request neutral again and recheck the pose. |
+| Before acquisition | `lifecycle.preconditions` | Can I request resources? | Check that exactly one matching object is visible in a fresh frame. |
+| With resources held | `lifecycle.setup` | What should I change? | Move to neutral if needed. |
+| After setup | `lifecycle.preconditions` with `check_at=("before_execution",)` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
+| During | `lifecycle.invariants` | What must stay true on every controller tick? | Follow object must retain the original track and see at most one matching object. |
+| After | `lifecycle.cleanup` | What should I do on the way out? | A dance could return to neutral, even after cancellation. |
+| After | `lifecycle.postconditions` | Did I leave the lamp as promised? | Check that it actually reached neutral. |
+| If that check fails | `lifecycle.recovery` | What corrective action can I try once? | If another move is appropriate, request neutral again and recheck the pose. |
 
-In the laptop profile, **Contract usage** counts seven behaviors with preconditions. Follow object, Point at object, Greet person and Idle motion check before acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
+Seven behaviors in the laptop profile have preconditions. Follow object, Point at object, Greet person and Idle motion check before acquisition. Point at object and Greet person check again after acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
 
 ### What must stay true while a behavior runs?
 
-**Contract usage** lists three behaviors under `invariants`. Select one to inspect the checks in **Running**.
+Select one of these behaviors in Explorer and follow the loop from **Invariants** back to **Execution**.
 
 - **Follow object** needs exactly one visible match to start. Once running, it can tolerate a brief gap. It pauses steering if the target disappears or its observation is over 0.5 seconds old. Losing the original track or going more than one second without seeing it ends the run with `target_lost`. Multiple matches end the run with `ambiguous_target`. These checks continue in **Suspended** while another behavior borrows motion.
 - **Detect objects** and **Detect face** wait for their first frame under their startup deadlines. After that, each needs a scene at most two seconds old. An empty scene is valid. A stalled feed fails the launch service with `detector_stalled` and faults the controller.
@@ -69,7 +67,9 @@ An invariant failure appears as `INVARIANT_FAILURE` in the receipt. For example,
 
 1. **Before setup**, the controller validates the request and reserves motion, light and audio. If it never gets the resources, there is nothing to clean up.
 2. **During setup**, Stop cancels the active neutral move. **During playback**, Stop cancels the song. Neither path commands another move back to neutral.
-3. **On the way out**, the controller stops outstanding children and closes the handler. It then runs any declared cleanup and postconditions before releasing resources. This also happens on success or failure after acquisition. The two behaviors with declared `cleanup` steps are `point_at_object` and `rest`. The dances rely on their handlers to stop playback.
+3. **On the way out**, the controller stops outstanding children and closes the handler. It then runs any declared cleanup and postconditions before releasing resources. This also happens on success or failure after acquisition. The two behaviors with declared `lifecycle.cleanup` steps are `point_at_object` and `rest`. The dances rely on their handlers to stop playback.
+
+Each final check can select success, failure or cancellation with `on`. The default covers every acquired exit. Pointing checks the neutral pose on success. Explorer skips that decision if the request fails before execution. Expand **Run details** in the execution card to see applicable limits, settings, result fields and failure reasons.
 
 Recovery is specifically for a failed final check. If recovery restores the promised state, the run still reads `FAILED` with `recovered: true` and controller health normally becomes `DEGRADED`. If the check remains unresolved or there is no recovery, the controller requires assistance and blocks new work.
 
@@ -78,9 +78,12 @@ Recovery is specifically for a failed final check. If recovery restores the prom
 Think of a dance as a parent asking another behavior to do one job. Here's the setup from all three dances, formatted across lines.
 
 ```python
-setup=when(
-    Condition("needs_neutral", lambda h: not is_neutral(h)),
-    Call("neutral"),
+lifecycle=Lifecycle(
+    setup=when(
+        Condition("needs_neutral", lambda h: not is_neutral(h)),
+        Call("neutral"),
+    ),
+    preconditions=(Condition("not_neutral", is_neutral, check_at=("before_execution",)),),
 )
 ```
 
@@ -89,7 +92,7 @@ Read it aloud as **“If I'm away from neutral, run Neutral and wait for it.”*
 - **Already neutral?** Skip the call. The dance still checks its precondition.
 - **Away from neutral?** Start a child run with its own ID. If it succeeds, check the pose again. If the required child fails, skip playback and start finalization.
 
-The laptop profile grants `child` permission to **two** behaviors, `neutral` and `droop`. **Five** behaviors use both `call` and `when`. The three dances conditionally call `neutral` during setup. `point_at_object` and `rest` conditionally call it during cleanup. `rest` also calls `droop` during setup. The same child steps can go in setup, cleanup, recovery or the main `composition`. A `handler` implements the main work in Python instead.
+The laptop profile grants `child` permission to **two** behaviors, `neutral` and `droop`. **Five** behaviors use both `call` and `when`. The three dances conditionally call `neutral` during setup. `point_at_object` and `rest` conditionally call it during cleanup. `rest` also calls `droop` during setup. The same child steps can go in setup, cleanup, recovery or the main `execution.composition`. A `execution.handler` implements the main work in Python instead.
 
 ### Choosing a step
 
@@ -106,11 +109,13 @@ The remaining examples illustrate possible designs. Only `call` and `when` appea
 | `retry` | **Try the same thing again on failure.** | `attempts=3` allows three attempts in total. Stop on the first success. |
 | `loop` | **Keep doing it while needed.** | Take another picture while the subject is visible, up to a limit. Check before each pass, even the first. |
 
-Two switches change how a `Call` works.
+Child calls can pass inputs, name results and handle failures. See [passing results](adding-a-behavior.md#pass-results-between-children).
 
-| Switch | What it changes | Example |
+| Option | What it changes | Example |
 |---|---|---|
-| `optional=True` | An ordinary child failure returns an empty result and the parent continues. Controller faults still stop the run. | A greeting can skip a failed chime and still wave. |
+| `on_failure="continue"` | An ordinary child failure returns an empty result and the parent continues. Controller faults still stop the run. | A greeting can skip a failed chime and still wave. |
+| `save_as="photo"` | Keep a successful result for later siblings in this sequence. | Save a captured frame. |
+| `inputs={"image": ResultRef("photo", ("data_base64",))}` | Bind a result field to a child argument. | Send the image to an analysis handler. |
 | `forward_arguments=True` | Copy the parent's input into the call. Values set directly on the call override matching keys. | A parent that receives `{"object": "bottle"}` can pass it to a child that accepts `object`. |
 
 **Quick test.** Want to take three photos even if the first one works? Use a `loop` with a limit of three and a condition that stays true. Want one good photo with up to three chances? Use `retry`. A failed required step stops a loop. A successful step stops a retry.
@@ -120,15 +125,17 @@ Two switches change how a `Call` works.
 Suppose you add two camera behaviors that accept child calls. You want one photo. Give the main camera two chances before trying the backup.
 
 ```python
-composition=fallback(
-    retry(Call("main_camera"), attempts=2),
-    Call("backup_camera"),
+execution=Execution(
+    composition=fallback(
+        retry(Call("main_camera"), attempts=2),
+        Call("backup_camera"),
+    ),
 )
 ```
 
 If the first call works, you're done. If both main attempts fail normally, the backup gets one turn. Using `race` instead would let the backup compete from the start. Only retry work whose effects you can safely repeat.
 
-Children need `child` permission even when optional. Two parallel children cannot both write to the same motor. See [Compose existing behaviors](adding-a-behavior.md#compose-existing-behaviors) for the Python syntax.
+Children need `child` permission even when the parent can continue after a failure. Two parallel children cannot both write to the same motor. See [Compose existing behaviors](adding-a-behavior.md#compose-existing-behaviors) for the Python syntax.
 
 ## Inputs, outputs and dependencies
 
@@ -136,7 +143,7 @@ Follow a bottle to see how data moves between behaviors.
 
 - **Inputs** answer “What do I want this time?” **Follow object** accepts custom arguments such as `{"object": "bottle"}`. Its `configuration` sets reusable rules such as how fresh a detection must be.
 - **Dependencies** answer “What do I need?” **Detect objects** needs a camera feed (`streams`) and a detector file (`model`). **Follow object** needs the detector to stay ready (`ready`) and permission to aim the lamp (`operations`).
-- **Outputs** answer “Who needs the answer, and when?” A detector `provides` live tracks. A behavior that `emits` an event can trigger a separate run. Result constraints (`result_schema`) check the final answer, such as the number of nods returned by **Acknowledge**.
+- **Outputs** answer “Who needs the answer, and when?” A detector uses `communication.provides` to publish live tracks. A behavior that declares an event in `communication.emits` can trigger a separate run. Result constraints (`interface.result`) check the final answer, such as the number of nods returned by **Acknowledge**.
 
 ## Automatic behaviors in the laptop profile
 
@@ -192,7 +199,7 @@ Each free period has a generation number. [Idle motion](../src/behavior_controll
 
 **Same behavior twice?** The default is one instance. At capacity, `reject` refuses a duplicate, `reuse` shares an equivalent run, `replace` cancels the old run and `queue` waits in order. Raising `max_instances` allows multiple instances if their resources permit it. Ask to follow the same bottle twice and `reuse` gives you the same run ID.
 
-**Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits a loan from Follow to Acknowledge. Explorer counts both participants under `loans`. With the default settings, the lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
+**Different behaviors need the same motor?** While following a bottle, press **Acknowledge**. The [laptop profile](../profiles/lamp_noodle/laptop.yaml) permits a loan from Follow to Acknowledge. Open **Lend to** in Follow object or **Borrow from** in Acknowledge to see which way motion control travels. With the default settings, the lamp nods three times, then returns motion so tracking can resume. Both runs stay separate.
 
 Other options include waiting for a required resource (`wait`) or interrupting the owner. A profile interruption cancels the owner and requires a directional `interrupts` rule. Automatic starts need the rule to include `automatic: true`. Without an applicable policy a busy required resource can block the request with `resource_busy`.
 
@@ -240,13 +247,18 @@ See [resource ownership](behavior-contract.md#resource-ownership-and-concurrency
 
 Open **Explorer** in Behavior Studio or visit [the lifecycle explorer](http://127.0.0.1:8765/explorer) while the controller runs. The page shows a read-only snapshot of the resolved profile. Reload after restarting the controller. Use **Behavior trace** in Studio to see what actually happened in a run.
 
-- Follow the arrows in **Flow preview** to see the main steps. The animation illustrates their order. It runs independently of the robot and you can pause it.
-- In **Dance gangnam**, select **Neutral** under **Get ready** to follow the child behavior. Use the breadcrumb to return. Open **Technical details** to inspect individual lifecycle phases, checks and implementation details.
-- **Validating** shows preconditions checked before reserving resources, such as a unique target for **Follow object**. **Preparing** shows checks marked `after_setup=True`, such as the neutral pose required for a dance.
-- **Acquiring** separates required reservations from [optional operations](behavior-contract.md#optional-operations). A handler requests an effect with `ctx.try_start()` after checking its primary task. Studio shows held outputs and effect failures. Foreground work can take an optional output while the original run continues.
-- **Running** shows invariants and their failure reasons. **Follow object** keeps checking the original target while motion is on loan. Open **Suspended** to see those checks. Both camera detectors check for stalled scenes after the first frame.
-- Links below the flow show related behaviors. **Follow object** needs **Detect objects** to be ready and can lend motion control to **Acknowledge**. These behaviors run separately.
-- Under **Contract usage**, the loans row counts both lenders and borrowers. A child trigger grants permission, while **Called by** shows actual declarations. The counts exclude a handler’s Python checks and `close()` hook from declared postconditions and cleanup. Review notes flag events without subscribers. The resolver rejects invalid interruption rules.
+Select a behavior and follow **Run flow** from top to bottom. **Step through** lets you try choices without sending commands to the robot. Use **Back** to change one decision or **Reset** to see the whole flow again.
+
+- In **Follow object**, answer **No** to the preconditions to see why a rejected request leaves resources alone. Use **Back** and choose **Yes** to follow a successful start. An invariant failure during tracking leads to cleanup and release.
+- In **Dance gangnam**, follow **Neutral** under **Setup** to see how a child uses its parent’s resources. Return via the breadcrumb. The dance checks the pose even when it skips the move.
+- In **Follow object**, choose **Lend** during execution. Tracking checks continue while another behavior uses motion. Compare **Return and resume** with **Interrupt**, which sends the run to cleanup.
+- In **Play music**, the speaker is required. The lamp can keep playing if another behavior needs the optional motion used for sway.
+
+Open a branch beside a step to see the behaviors involved. On a phone the branches sit directly below that step. **Expand all** shows all branches together.
+
+- **Triggers** shows how a request arrives. For example, **Follow object** can start directly or when **Detect objects** emits `object_alert`. In **Step through**, choose a trigger to follow its path. An event can use only interruptions marked automatic and cannot borrow resources.
+- **Acquire resources** shows required access. **Borrow from** and **Can interrupt** explain how to get a busy resource. **If busy** lists potential conflicts, including behaviors that have no permission to interrupt one another.
+- **Execution** shows **Lend to**, **Interrupted by** and **Optional effects** when the profile allows them. Expand **While running** to see events and other actions the behavior can request.
 
 ### Offline Explorer
 
@@ -256,9 +268,11 @@ For the **full offline catalog**, run this from the controller checkout with the
 uv run python scripts/render_behavior_diagram.py
 ```
 
+The export writes a [resolved YAML](behavior-contract.md#reading-a-resolved-behavior) file for each behavior and a `resources.yaml` index beside the HTML under `resolved/lamp_noodle/laptop-full-catalog/`. Pass `lamp_noodle/laptop` to export only that deployment under `resolved/lamp_noodle/laptop/`.
+
 Open `build/behavior-explorer.html`. After changing behaviors, schemas, profiles or the Explorer UI, rerun the command and refresh the browser. Each successful export replaces the same file. If validation fails, the previous export stays available.
 
-To inspect a specific deployment, pass its name, for example `lamp_noodle/laptop`. For another adapter, use `<robot>/<config> --discover` against its running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model. Offline exports include available Python predicate source. Review them before sharing. Studio omits Python source.
+To inspect a specific deployment, pass its name, for example `lamp_noodle/laptop`. For another adapter, use `<robot>/<config> --discover` against its running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model.
 
 ## Read a run in Studio
 

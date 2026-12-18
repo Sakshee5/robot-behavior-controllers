@@ -1,15 +1,21 @@
 """Handler hooks run on the controller thread and must return promptly."""
 
 
+from copy import deepcopy
+
+
 class BehaviorHandler:
     def __init__(self, context, spec):
         self.ctx = context
-        self.configuration = spec.configuration
+        self.configuration = deepcopy(spec.configuration.values)
         self.operation = None
 
     def prepare(self, arguments):
         """Read-only validation. Return an identity key for reuse."""
         return arguments
+
+    def refresh(self):
+        """Refresh observations once before late preconditions, without changing the reuse key."""
 
     def start(self):
         pass

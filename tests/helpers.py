@@ -51,7 +51,7 @@ def local_plan(robot="lamp_noodle", names=None, *, clock=monotonic):
 
 class OfflineTestCase(TestCase):
     def setUp(self):
-        live = patch("behavior_controllers.behaviors.voice_session.behavior.LiveWorker")
+        live = patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
         self.worker = live.start().return_value
         self.addCleanup(live.stop)
         self.worker.connected.is_set.return_value = True

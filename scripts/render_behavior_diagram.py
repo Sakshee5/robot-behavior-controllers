@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.deployment import build, plan_from_profile
 from behavior_controllers.explorer import render
+from behavior_controllers.inspection import export_resolved
 from behavior_controllers.profiles import profile
 
 DEFAULT_PROFILE = Path("lamp_noodle/laptop")
@@ -26,7 +27,9 @@ def export(args):
             deployment = replace(deployment, names=tuple(sorted(set(deployment.names) | CATALOG.keys())),
                                  config=f"{deployment.config} (full catalog)")
         plan, _ = plan_from_profile(deployment, providers, args.model)
-    page = render(plan, include_source=True)
+    page = render(plan)
+    directory = export_resolved(plan, args.output.parent / "resolved")
+    print(f"Resolved YAML in {directory}")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     file = NamedTemporaryFile(mode="w", encoding="utf8", dir=args.output.parent, delete=False)
     temporary = Path(file.name)

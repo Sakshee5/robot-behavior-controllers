@@ -34,6 +34,49 @@ The actions and state responses share a `catalog_id` for each controller instanc
 
 The laptop profile exposes 24 explicit behaviors. Studio groups search and playback under **Play music**, giving 23 actions in the sidebar. Both `neutral` and `droop` also accept child calls. Dances use `neutral` during setup, and `rest` uses `droop` before sleep. See [Choose triggers](adding-a-behavior.md#choose-triggers) for the available start permissions.
 
+## Resource fields
+
+Inspect the resolved plan and the live receipt separately.
+
+```powershell
+$music = (Invoke-RestMethod "$base/actions").behaviors.play_music
+$music.dependencies.operations | Select-Object name, availability, acquisition, resolved
+$music.interface.arguments | ConvertTo-Json -Depth 8
+$music.resources | ConvertTo-Json -Depth 8
+(Invoke-RestMethod "$base/runs/$($run.run_id)").resources
+```
+
+The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior) lists requirements and permissions. A receipt reports `resources.held` (root reservations or a child grant), `borrowed_from` and `lent_to` keyed by resource with the other run's name and ID, plus `optional_held` and `optional_errors`. Completed runs have released ownership. The two optional fields also remain at receipt level for existing readers.
+
+### Migrating catalog clients
+
+Read `schema_version` on `GET /api/v1/actions` or on an individual resolved behavior. Version `2` is the first explicitly versioned catalog. Older catalogs omit this field. The HTTP route version and the adapter manifest version are independent. `catalog_id` still identifies a running controller instance.
+
+| Version 2 field | Meaning |
+|---|---|
+| `configuration.values` | Effective settings, previously directly under `configuration`. |
+| `configuration.schema` | Allowed settings, types, bounds and declared defaults. |
+| `interface.result`, `interface.failures` | Success payload schema and a dictionary of domain-specific reasons. Generic runtime failures remain possible. Read `reason` and `category` on a failed receipt. |
+| `lifecycle.preconditions[].check_at` | Array of checkpoints. Earlier `after_setup: true` maps to `["before_execution"]` and false maps to `["validation"]`. Both can now apply. |
+| `lifecycle.postconditions[].on` | Selected exits from `success`, `failure` and `cancellation`. |
+| Child calls | `on_failure` is `fail` or `continue`, replacing the `optional` flag. `save_as` stores a result and `inputs` maps arguments to a result `source` and `path`. |
+
+The fields under `behaviors.<name>` now match the [grouped declaration](behavior-contract.md#field-groups). The run request body still takes `name` and `arguments` at the top level.
+
+| Previous catalog field | Current path |
+|---|---|
+| `execution`, `composition` | `execution.type`, `execution.composition`. `execution.handler` gives the class name for Python handlers. |
+| `triggers` | `activation.triggers` |
+| `arguments`, `result_schema`, `accepts_empty` | `interface.arguments`, `interface.result`, `interface.accepts_empty` |
+| `dependencies`, `ports`, `unavailable_operations` | `dependencies.operations`, `dependencies.streams`, `dependencies.services`, `dependencies.checks`. Read `resolved.provider`, `resolved.claims` and `resolved.available` on each operation or stream. |
+| `provides`, `emits`, `listens`, `delegates` | The same field names under `communication` |
+| `claims`, `optional_claims` | `resources.required`, `resources.optional`. The policy and directional permissions also live under `resources`. |
+| `concurrency_policy`, `max_instances` | `concurrency.policy`, `concurrency.max_instances` |
+| Lifecycle steps and predicates | The same field names under `lifecycle` |
+| `timeout_s`, `ready_timeout_s`, `acquisition_timeout_s`, `cleanup_timeout_s`, `recovery_timeout_s` | `timeouts.execution_s`, `timeouts.ready_s`, `timeouts.acquisition_s`, `timeouts.cleanup_s`, `timeouts.recovery_s` |
+
+Adapter operations `play_audio` and `stream_audio` both write the `audio.output` resource. Upgrade the adapter and controller together.
+
 ## Follow an object
 
 ```powershell

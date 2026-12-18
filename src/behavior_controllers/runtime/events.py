@@ -27,7 +27,7 @@ class EventDispatcher:
         self.deferred = {}
         self.subscriptions = []
         for name, entry in runtime.plan.entries.items():
-            for trigger in entry.spec.triggers:
+            for trigger in entry.spec.activation.triggers:
                 if trigger.kind == "event":
                     self.subscriptions.append((name, trigger))
 
@@ -50,7 +50,7 @@ class EventDispatcher:
             for run in self.runtime.active.values():
                 if (run.phase in (Phase.RUNNING, Phase.SUSPENDED) and not run.cancel_reason and not run.paused
                         and run.started_at <= observation.observed_at and run.name not in observation.path
-                        and any(observation.matches(t) for t in run.spec.listens)):
+                        and any(observation.matches(t) for t in run.spec.communication.listens)):
                     run.inbox.append(deepcopy(observation))
                     run.record(f"received:{observation.event}")
             delivered = set()
@@ -63,7 +63,7 @@ class EventDispatcher:
                     and observation.matches(trigger)
                 ):
                     delivered.add(name)
-                    if self.runtime.plan.entries[name].spec.resources.yield_to_optional:
+                    if self.runtime.plan.entries[name].spec.resources.policy.yield_to_optional:
                         yielding.append((name, observation))
                     else:
                         self.start(name, observation)
@@ -75,7 +75,7 @@ class EventDispatcher:
             if not rt.ready or rt.rest.mode != "awake":
                 self.deferred.clear()
                 break
-            claims = rt.plan.entries[name].claims
+            claims = rt.plan.entries[name].resources.required
             if rt.resources.foreground_pending(rt.active.values(), claims):
                 # Keep at most the latest blocked event for each yielding behavior.
                 self.deferred[name] = observation

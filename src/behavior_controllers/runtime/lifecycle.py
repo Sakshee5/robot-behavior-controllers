@@ -12,8 +12,11 @@ def check(conditions, handler):
             raise BehaviorFailure(condition.reason)
 
 
-def check_preconditions(run, *, after_setup):
-    check((c for c in run.spec.preconditions if c.after_setup == after_setup), run.handler)
+def check_preconditions(run, checkpoint):
+    checks = [c for c in run.spec.lifecycle.preconditions if checkpoint in c.checkpoints]
+    if checks and checkpoint == "before_execution":
+        run.handler.refresh()
+    check(checks, run.handler)
 
 
 def acquire(run):
@@ -23,7 +26,7 @@ def acquire(run):
     while True:
         if runtime.fault and not run.parent:
             raise BehaviorFailure("controller_fault", runtime.fault, category=Category.DEPENDENCY)
-        if runtime.clock() - run.started_at >= run.spec.acquisition_timeout_s:
+        if runtime.clock() - run.started_at >= run.spec.timeouts.acquisition_s:
             raise BehaviorFailure("acquisition_timeout", category=Category.TIMEOUT)
         if not runtime.admit(run):
             yield
@@ -33,7 +36,7 @@ def acquire(run):
             run.acquired = True
             return
         except BehaviorFailure as exc:
-            waiting = exc.reason == "resource_busy" and run.spec.resources.wait
+            waiting = exc.reason == "resource_busy" and run.spec.resources.policy.wait
             if exc.reason == "interrupt_pending" or waiting:
                 yield
             else:
@@ -47,14 +50,14 @@ def work(run):
     run.category = Category.PRECONDITION
     if run is run.runtime.rest.run:
         yield from run.runtime.rest.suspend()
-    yield from execute(run, spec.setup)
-    check_preconditions(run, after_setup=True)
+    yield from execute(run, spec.lifecycle.setup)
+    check_preconditions(run, "before_execution")
     run.transition(Phase.RUNNING)
     run.category = Category.INVARIANT
-    check(spec.invariants, run.handler)
+    check(spec.lifecycle.invariants, run.handler)
     run.category = Category.EXECUTION
-    if spec.composition is not None:
-        result = yield from execute(run, spec.composition)
+    if spec.execution.composition is not None:
+        result = yield from execute(run, spec.execution.composition)
     else:
         while run.paused:
             yield
@@ -66,31 +69,31 @@ def work(run):
             result = run.handler.poll()
             if result is not None:
                 break
-            if spec.execution == "immediate":
+            if spec.execution.type == "immediate":
                 raise BehaviorFailure("immediate_result_missing")
             yield
     run.category = Category.INVARIANT
-    check(spec.invariants, run.handler)
+    check(spec.lifecycle.invariants, run.handler)
     run.category = Category.POSTCONDITION
-    return validate_payload(spec.result_schema, result)
+    return validate_payload(spec.interface.result, result)
 
 
 def guard(run):
-    if run.spec.timeout_s is not None and run.runtime.clock() - run.started_at >= run.spec.timeout_s:
+    if run.spec.timeouts.execution_s is not None and run.runtime.clock() - run.started_at >= run.spec.timeouts.execution_s:
         raise BehaviorFailure("execution_timeout", category=Category.TIMEOUT)
-    for name in run.entry.dependencies:
+    for name in run.entry.services:
         run.runtime.ready_producer(name)
     if run.phase in (Phase.RUNNING, Phase.SUSPENDED):
         run.category = Category.INVARIANT
-        check(run.spec.invariants, run.handler)
+        check(run.spec.lifecycle.invariants, run.handler)
         run.category = Category.EXECUTION
 
 
 def finish(run):
-    """Postconditions apply to all acquired exits, including cancellation."""
+    """Filter acquired exits after cleanup. Recovery must recheck the original obligations."""
     spec = run.spec
     run.transition(Phase.FINALIZING)
-    run.exit_deadline = run.runtime.clock() + spec.cleanup_timeout_s
+    run.exit_deadline = run.runtime.clock() + spec.timeouts.cleanup_s
     failures = yield from stop_children(run.children)
     if failures:
         run.fail(BehaviorFailure("child_cleanup_failed", cause=failures[0]), Category.CLEANUP)
@@ -110,25 +113,31 @@ def finish(run):
             # A wake may arrive while the SDK is still closing devices.
             if run.runtime.rest.transition is not None:
                 yield from run.runtime.rest.wait_device()
-        yield from execute(run, spec.cleanup)
+        yield from execute(run, spec.lifecycle.cleanup)
         if run is run.runtime.rest.run:
             yield from run.runtime.rest.resume()
     except Exception as exc:  # noqa: BLE001 - always drain children and verify postconditions
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run)
         yield from stop_children(run.children)
+    outcome = {
+        Outcome.SUCCESS: "success",
+        Outcome.FAILED: "failure",
+        Outcome.CANCELLED: "cancellation",
+    }[run.outcome]
+    checks = [c for c in spec.lifecycle.postconditions if outcome in c.outcomes]
     try:
-        check(spec.postconditions, run.handler)
+        check(checks, run.handler)
     except Exception as exc:  # noqa: BLE001 - an unreadable state also requires recovery
         run.fail(exc, Category.POSTCONDITION)
-        if spec.recovery is None:
+        if spec.lifecycle.recovery is None:
             run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
             return
         run.transition(Phase.RECOVERING)
-        run.exit_deadline = run.runtime.clock() + spec.recovery_timeout_s
+        run.exit_deadline = run.runtime.clock() + spec.timeouts.recovery_s
         try:
-            yield from execute(run, spec.recovery)
-            check(spec.postconditions, run.handler)
+            yield from execute(run, spec.lifecycle.recovery)
+            check(checks, run.handler)
             run.fields["recovered"] = True
             if not run.runtime.fault:
                 run.runtime.health = Health.DEGRADED

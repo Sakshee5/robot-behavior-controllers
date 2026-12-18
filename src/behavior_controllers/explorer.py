@@ -4,11 +4,19 @@ import inspect
 import json
 from pathlib import Path
 
-from .schema.behavior import Behavior
+from .inspection import resource_matrix
+from .runtime.dependency_resolver import SCHEMA_VERSION
+from .schema.behavior import Activation, Concurrency, Execution
 from .schema.composition import Call
 
 UI = Path(__file__).parent / "ui"
-STEPS = ("setup", "composition", "cleanup", "recovery")
+
+
+def steps(spec):
+    yield "setup", spec.lifecycle.setup
+    yield "execution", spec.execution.composition
+    yield "cleanup", spec.lifecycle.cleanup
+    yield "recovery", spec.lifecycle.recovery
 
 
 def walk(step):
@@ -21,30 +29,32 @@ def walk(step):
 
 def features(spec):
     """Count declarations once per behavior, even for repeated calls."""
-    used = {spec.execution, spec.concurrency_policy}
-    used.update(t.kind for t in spec.triggers)
-    for field in ("setup", "preconditions", "invariants", "cleanup", "postconditions", "recovery",
-                  "listens", "delegates", "emits", "provides", "configuration"):
-        if getattr(spec, field):
-            used.add(field)
-    if spec.resources.wait:
+    used = {spec.execution.type, spec.concurrency.policy}
+    used.update(t.kind for t in spec.activation.triggers)
+    for group in (spec.lifecycle, spec.communication):
+        used.update(field for field, value in vars(group).items() if value)
+    if spec.configuration.values:
+        used.add("configuration")
+    if spec.resources.policy.wait:
         used.add("wait")
-    if spec.resources.yield_to_optional:
+    if spec.resources.policy.yield_to_optional:
         used.add("yield_to_optional")
-    if any(check.optional for check in spec.dependencies):
+    if any(check.acquisition == "optional" for check in spec.dependencies):
         used.add("optional operations")
-    if spec.max_instances > 1:
+    if spec.concurrency.max_instances > 1:
         used.add("multiple instances")
-    if spec.result_schema != {"type": "object"}:
+    if spec.interface.result != {"type": "object"}:
         used.add("result constraints")
-    if spec.arguments != {"type": "object", "additionalProperties": False}:
+    if spec.interface.arguments != {"type": "object", "additionalProperties": False}:
         used.add("custom arguments")
-    for field in STEPS:
-        for step in walk(getattr(spec, field)):
+    for _, root in steps(spec):
+        for step in walk(root):
             if isinstance(step, Call):
                 used.add("call")
-                if step.optional:
-                    used.add("optional")
+                if step.on_failure == "continue":
+                    used.add("continue on failure")
+                if step.inputs or step.save_as:
+                    used.add("result passing")
                 if step.forward_arguments:
                     used.add("forward_arguments")
             else:
@@ -52,7 +62,7 @@ def features(spec):
     return used
 
 
-DEFAULT_FEATURES = {Behavior.execution, Behavior.concurrency_policy, *(t.kind for t in Behavior.triggers)}
+DEFAULT_FEATURES = {Execution.type, Concurrency.policy, *(t.kind for t in Activation.triggers)}
 
 
 def source_of(symbol):
@@ -64,9 +74,9 @@ def source_of(symbol):
 
 
 def predicates(spec):
-    yield from (*spec.preconditions, *spec.invariants, *spec.postconditions)
-    for field in STEPS:
-        for step in walk(getattr(spec, field)):
+    yield from (*spec.lifecycle.preconditions, *spec.lifecycle.invariants, *spec.lifecycle.postconditions)
+    for _, root in steps(spec):
+        for step in walk(root):
             if not isinstance(step, Call) and step.condition:
                 yield step.condition
 
@@ -76,35 +86,49 @@ def catalog(plan, *, include_source=False):
     for name, entry in plan.entries.items():
         spec = entry.spec
         declaration = entry.describe()
-        del declaration["timeout_s"]
-        steps = declaration.pop("composition")
         used = features(spec)
         for field in ("interrupts", "interruptible_by"):
-            if getattr(entry, field):
+            if getattr(entry.resources, field):
                 used.add(field)
-        if entry.lends_to or entry.borrows_from:
+        if entry.resources.lends_to or entry.resources.borrows_from:
             used.add("loans")
         entries[name] = dict(
-            declaration, steps=steps,
-            predicates=[dict(reason=c.reason, **source) for c in predicates(spec)
-                        if (source := source_of(c.test))] if include_source else [],
-            features=sorted(used), callers=[], listeners={},
+            declaration,
+            predicates=[
+                dict(reason=c.reason, **source) for c in predicates(spec) if (source := source_of(c.test))
+            ]
+            if include_source
+            else [],
+            features=sorted(used),
+            callers=[],
+            listeners={},
         )
     for name, entry in plan.entries.items():
-        for field in STEPS:
-            for step in walk(getattr(entry.spec, field)):
+        for field, root in steps(entry.spec):
+            for step in walk(root):
                 if isinstance(step, Call):
                     callers = entries[step.name]["callers"]
-                    caller = [name, "execution" if field == "composition" else field]
+                    caller = [name, field]
                     if caller not in callers:
                         callers.append(caller)
-        for event in entry.spec.emits:
+        for event in entry.spec.communication.emits:
             entries[name]["listeners"][event] = [
-                peer for peer, other in plan.entries.items()
-                if peer != name and any(t.kind == "event" and t.event == event and t.source in ("", name)
-                                        for t in (*other.spec.triggers, *other.spec.listens))
+                peer
+                for peer, other in plan.entries.items()
+                if peer != name
+                and any(
+                    t.kind == "event" and t.event == event and t.source in ("", name)
+                    for t in (*other.spec.activation.triggers, *other.spec.communication.listens)
+                )
             ]
-    return {"robot": plan.robot, "config": plan.config, "entries": entries, "defaults": sorted(DEFAULT_FEATURES)}
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "robot": plan.robot,
+        "config": plan.config,
+        "entries": entries,
+        "matrix": resource_matrix(plan),
+        "defaults": sorted(DEFAULT_FEATURES),
+    }
 
 
 def render(plan, *, include_source=False):

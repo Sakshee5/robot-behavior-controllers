@@ -12,7 +12,7 @@ Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a 
 
 One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.
 
-**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to [`voice_session.delegates`](../src/behavior_controllers/behaviors/voice_session/behavior.py). For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
+**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to [`voice_session.communication.delegates`](../src/behavior_controllers/behaviors/voice_session/behavior.py). For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
 
 ## Choose the smallest implementation
 
@@ -20,7 +20,7 @@ One request can use all three layers. For “nod twice,” the controller starts
 |---|---|
 | Expose an empty-input lamp playback | Use [playback_behavior](../src/behavior_controllers/behaviors/helpers/playback.py) to declare the same-named operation and handler together. |
 | Expose another SDK operation | Declare its operation dependency and arguments in a `Behavior` using [SDKCapabilityHandler](../src/behavior_controllers/runtime/sdk_capability_handler.py). It forwards validated arguments to the same-named operation. See [neutral](../src/behavior_controllers/behaviors/neutral/behavior.py). |
-| Combine existing behaviors | Set `composition` to a [tree of child steps](../src/behavior_controllers/schema/composition.py). |
+| Combine existing behaviors | Set `execution.composition` to a [tree of child steps](../src/behavior_controllers/schema/composition.py). |
 | React to live data, keep state or issue several commands | Implement a [BehaviorHandler](../src/behavior_controllers/runtime/handler.py). |
 | Add hardware support | Publish the operation or stream through the adapter before declaring its controller dependency. |
 
@@ -32,31 +32,28 @@ from ..helpers.playback import playback_behavior
 SPEC = playback_behavior("excited", description="Express excitement.")
 ```
 
-This creates an ordinary `finite` behavior with direct starts, a single instance and the SDK forwarding handler. It checks for `empty.v1` input, `playback.v1` output and write access. Pass `dependencies=(check,)` for extra checks. See [dance](../src/behavior_controllers/behaviors/dance/behavior.py) for a family that shares setup and preconditions.
+This creates an ordinary `finite` behavior with direct starts, a single instance and the SDK forwarding handler. It checks for `empty.v1` input, `playback.v1` output and write access. Pass `dependencies=Dependencies(streams=(check,))` for an additional stream check. See [dance](../src/behavior_controllers/behaviors/dance/behavior.py) for a family that shares setup and preconditions.
 
-Use `playback_behavior("set_light", input="light.v1")` for pass-through arguments. The helper sets `arguments=None` so the resolver copies the same-named operation's published parameters. Supply a custom schema for different behavior inputs and translate them in a handler.
+Use `playback_behavior("set_light", input="light.v1")` for pass-through arguments. The helper sets `interface=Interface(arguments=None)` so the resolver copies the same-named operation's published parameters. Supply a custom schema for different behavior inputs and translate them in a handler.
 
 [Acknowledge](../src/behavior_controllers/behaviors/acknowledge/behavior.py), [Blink](../src/behavior_controllers/behaviors/blink/behavior.py) and [Pulse](../src/behavior_controllers/behaviors/pulse/behavior.py) use the `repeated` helper with `adjustable=True`. All three default to three cycles and accept an explicit `cycles` argument from 1 to 1,000.
 
 For a custom handler, use `playback("nod")` as a dependency or `playback("aim_light_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 
-Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `shared_session("rest_control")` only when the feature needs [one provider for the whole plan](adapter-v1.md#requirements-checked-before-opening-a-session).
+Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(shared_session("rest_control"),))` only when the feature needs [one provider for the whole plan](adapter-v1.md#requirements-checked-before-opening-a-session).
 
 ## Add a handler using the existing lifecycle
 
-This example reads the lamp's neutral flag and returns it. It also publishes a named event for other behaviors. Create `src/behavior_controllers/behaviors/read_neutral/` with an empty `__init__.py` and save this code as `behavior.py`.
+Keep the declaration in `behavior.py`. Pass `Behavior` and its [field groups](behavior-contract.md#field-groups) keyword arguments so each setting has a name. Put custom handler classes in `handler.py` beside it, or import a shared handler from `helpers/`. For a family of behaviors, each registered name has one declaration. Keep deployment permissions in the profile. The [resolved YAML](behavior-contract.md#reading-a-resolved-behavior) is generated from these sources.
+
+All `Behavior` and group constructors take named arguments. Start with `name` and `execution=Execution(handler=...)`. Add only the [groups](behavior-contract.md#field-groups) that differ from their defaults. Import `Dependencies` from `schema.dependencies` and `Resources` and `ResourcePolicy` from `schema.resources`. The other groups live in `schema.behavior`.
+
+For example, use `resources=Resources(policy=ResourcePolicy(wait=True))` to wait on a busy required resource. Use `concurrency=Concurrency(policy="queue")` to queue a duplicate. Set `timeouts=Timeouts(acquisition_s=2)` to bound the shared wait. Profile loans and interruptions remain in YAML.
+
+Create `src/behavior_controllers/behaviors/read_neutral/`. In `handler.py`, read the lamp's neutral flag and publish it as an event.
 
 ```python
 from ...runtime.handler import BehaviorHandler
-from ...schema.behavior import Behavior
-from ...schema.dependencies import stream
-
-STATE = {
-    "type": "object",
-    "properties": {"neutral": {"type": "boolean"}},
-    "required": ["neutral"],
-    "additionalProperties": False,
-}
 
 
 class ReadNeutral(BehaviorHandler):
@@ -65,18 +62,29 @@ class ReadNeutral(BehaviorHandler):
         result = {"neutral": state["is_neutral"]}
         self.ctx.emit("pose_checked", result)
         return result
+```
 
+In `behavior.py`, declare the stream, handler and result schema.
+
+```python
+from ...schema.behavior import Behavior, Communication, Execution, Interface
+from ...schema.dependencies import Dependencies, stream
+from .handler import ReadNeutral
+
+STATE = {
+    "type": "object",
+    "properties": {"neutral": {"type": "boolean"}},
+    "required": ["neutral"],
+    "additionalProperties": False,
+}
 
 SPEC = Behavior(
     name="read_neutral",
     description="Read the lamp's current neutral flag.",
-    execution="immediate",
-    handler=ReadNeutral,
-    dependencies=(
-        stream("lamp.state", "lamp-state.v1"),
-    ),
-    result_schema=STATE,
-    emits={"pose_checked": STATE},
+    execution=Execution(type="immediate", handler=ReadNeutral),
+    interface=Interface(result=STATE),
+    dependencies=Dependencies(streams=(stream("lamp.state", "lamp-state.v1"),)),
+    communication=Communication(emits={"pose_checked": STATE}),
 )
 ```
 
@@ -105,16 +113,16 @@ Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
 
 Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a required operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and required handles and call the base method as needed. A start failure may leave initialization incomplete.
 
-For live data, use `launch_service` from `schema.behavior` with a handler, `ready_timeout_s` and a `provides` schema ID. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. The consumer declares `ready("detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
+For live data, use `launch_service` from `schema.behavior`. For example, `launch_service(name="producer", handler=Producer, timeouts=Timeouts(ready_s=5), communication=Communication(provides="scene.v1"))` declares a live scene producer. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. A consumer declares `dependencies=Dependencies(services=(ready("producer", "scene.v1"),))` and reads `self.ctx.output("producer")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/handler.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
 
 ### Use an optional operation
 
-This example counts distinct camera frames. Every hundredth frame it requests one blink. If the LED is busy the monitor skips the blink and keeps counting. Register the example as a root to try it with the lamp adapter.
+This example counts distinct camera frames. Every hundredth frame it requests one blink. If the adapter lacks `blink` or the LED is busy, the monitor skips the blink and keeps counting. The example shows the handler and declaration together. Register the example as a root to try it with the lamp adapter.
 
 ```python
 from ...runtime.handler import BehaviorHandler
-from ...schema.behavior import Behavior
-from ...schema.dependencies import stream
+from ...schema.behavior import Behavior, Execution
+from ...schema.dependencies import Dependencies, stream
 from ..helpers.playback import playback
 
 
@@ -133,10 +141,11 @@ class Monitor(BehaviorHandler):
 
 
 SPEC = Behavior(
-    "monitor", "ongoing", Monitor,
-    dependencies=(
-        stream("camera.rgb", "bgr8.v1"),
-        playback("blink", optional=True),
+    name="monitor",
+    execution=Execution(type="ongoing", handler=Monitor),
+    dependencies=Dependencies(
+        streams=(stream("camera.rgb", "bgr8.v1"),),
+        operations=(playback("blink", availability="optional", acquisition="optional"),),
     ),
 )
 ```
@@ -145,26 +154,54 @@ For a continuous effect, first check whether the primary task has finished. Then
 
 See [optional operations](behavior-contract.md#optional-operations) for eligibility, arbitration and failure handling.
 
-### Choose when to check preconditions
+### Validate settings and override them
 
-Use one `preconditions` tuple. By default a predicate sees the handler just after `prepare(arguments)`. Save a snapshot there if several checks and the reuse key must refer to the same observation. A false predicate fails the request before it can displace another run. Use `after_setup=True` for checks that need the reservation or the result of a setup step.
+Use `settings` from `schema.behavior` to declare a closed set of internal parameters. Each property supplies a JSON Schema and a default. `seconds` is shorthand for a strictly positive number. For example, a tracker might declare the following group.
 
 ```python
-preconditions=(
-    Condition("target_unavailable", lambda h: bool(h.matches)),
-    Condition("not_neutral", is_neutral, after_setup=True),
+from ...schema.behavior import seconds, settings
+
+configuration = settings(
+    fresh_s=seconds(0.5),
+    deadband={"type": "number", "minimum": 0, "maximum": 1, "default": 0.015},
 )
 ```
 
-This example checks for a target before acquiring motion and verifies the pose after setup. The runtime evaluates each predicate once at its specified time. If a target can change during a wait, recheck it before acting, as [Greet person](../src/behavior_controllers/behaviors/greet_person/behavior.py) does.
+Pass this as `configuration=configuration` on `Behavior`. A handler reads `self.configuration["fresh_s"]`. Settings are copied for each run. Reserve `interface.arguments` for caller input and `interface.result` for the successful result object. Put specific reason codes that callers can act on in `interface.failures`, for example `{"target_lost": "The original track is no longer available."}`. The runtime still reports shared errors such as `resource_busy` and preserves unexpected driver failures.
 
-**Migrating an existing behavior** — Add `after_setup=True` to any precondition that relied on the old timing. The flag applies only to preconditions. Conditions on branches, invariants and postconditions retain their original timing.
+To tune the laptop profile for a different camera, keep its existing `behaviors` list and add an optional top-level mapping.
+
+```yaml
+overrides:
+  follow_object:
+    deadband: 0.025
+    fresh_s: 0.4
+```
+
+Only enabled behaviors can receive overrides. Each supplied value replaces one named setting, including a whole list if applicable. Unknown keys, invalid types, out-of-range values and invalid defaults fail resolution before sessions open. Inspect `configuration.schema` for defaults and `configuration.values` for the effective values. The declaration and other profiles keep their own settings. Re-export after changes.
+
+### Choose when to check preconditions
+
+Use one `lifecycle.preconditions` tuple. By default a predicate sees the handler just after `prepare(arguments)`. Save a snapshot there if several checks and the reuse key must refer to the same observation. A false predicate fails the request before it can displace another run. Use `check_at=("before_execution",)` for checks that need the reservation or the result of a setup step.
+
+```python
+lifecycle=Lifecycle(
+    preconditions=(
+        Condition("target_unavailable", lambda h: bool(h.matches)),
+        Condition("not_neutral", is_neutral, check_at=("before_execution",)),
+    ),
+)
+```
+
+A predicate runs once at each selected checkpoint. To reject a missing target early and check again just before moving, set `check_at=("validation", "before_execution")`. Implement the read-only `refresh()` hook to update the snapshot. The controller invokes it once before the late checks, after setup. It keeps the reuse key from `prepare()`. See [the face checks](../src/behavior_controllers/behaviors/helpers/face_target.py) and [the object checks](../src/behavior_controllers/behaviors/helpers/object_target.py).
+
+Use `on=("success",)` on a postcondition that describes the goal, such as a verified neutral pose after pointing. Omit `on` for guarantees that must hold even after cancellation or failure. A failed check can require assistance, so use a [result schema](behavior-contract.md#field-groups) for malformed return values and [postconditions](behavior-contract.md#checking-the-outcome) for physical state.
 
 ### Declare checks that must keep passing
 
-Use `invariants` for conditions that must hold on entry to `RUNNING`, on each active tick including `SUSPENDED`, and before accepting a result. The first check runs **before** `start()`. Initialize any state it needs in `prepare()` or account for startup in the predicate. The [camera workers](../src/behavior_controllers/behaviors/helpers/camera_worker.py) allow time for the first frame, then check the age of each scene.
+Use `lifecycle.invariants` for conditions that must hold on entry to `RUNNING`, on each active tick including `SUSPENDED`, and before accepting a result. The first check runs **before** `start()`. Initialize any state it needs in `prepare()` or account for startup in the predicate. The [camera workers](../src/behavior_controllers/behaviors/helpers/camera_worker.py) allow time for the first frame, then check the age of each scene.
 
-When a worker publishes data asynchronously, make the checks and the action use the same observation. [Follow object](../src/behavior_controllers/behaviors/follow_object/behavior.py) caches one scene for its two tracking invariants and steering, then discards it at each poll, including while motion is lent.
+When a worker publishes data asynchronously, make the checks and the action use the same observation. [Follow object](../src/behavior_controllers/behaviors/follow_object/handler.py) caches one scene for its two tracking invariants and steering, then discards it at each poll, including while motion is lent.
 
 ## Set up a dance before playback
 
@@ -172,9 +209,9 @@ When a worker publishes data asynchronously, make the checks and the action use 
 
 | Phase | Declaration | What happens |
 |---|---|---|
-| `PREPARING` | `setup` | Read `lamp.state`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
-| `PREPARING` | `Condition("not_neutral", is_neutral, after_setup=True)` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
-| `RUNNING` | `handler` | The SDK capability handler starts the operation with the song's name and polls its handle. |
+| `PREPARING` | `lifecycle.setup` | Read `lamp.state`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
+| `PREPARING` | `Condition("not_neutral", is_neutral, check_at=("before_execution",))` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
+| `RUNNING` | `execution.handler` | The SDK capability handler starts the operation with the song's name and polls its handle. |
 
 The dance reserves motion, lighting and audio before setup. Stopping the dance during setup cancels the neutral child. Stopping during playback cancels the song. Neither action starts another move.
 
@@ -185,21 +222,22 @@ Every dance profile must include `neutral`. Its [declaration](../src/behavior_co
 A condition only observes state. A setup or cleanup action can change it. A child uses the same contract as any other behavior and can itself compose more children. The default maximum child depth is 16, with the root at zero. Override `Runtime(..., max_depth=...)` to adjust it. The resolver rejects cycles even in a conditional branch.
 
 ```python
-from ...schema.behavior import Behavior
+from ...schema.behavior import Behavior, Execution, Timeouts
 from ...schema.composition import Call, retry, sequence
 
 SPEC = Behavior(
     name="greet_and_capture",
-    execution="finite",
-    composition=sequence(
-        Call("acknowledge", optional=True),
-        retry(Call("capture_frame"), attempts=2),
+    execution=Execution(
+        composition=sequence(
+            Call("acknowledge", on_failure="continue"),
+            retry(Call("capture_frame"), attempts=2),
+        ),
     ),
-    timeout_s=15,
+    timeouts=Timeouts(execution_s=15),
 )
 ```
 
-To use this example, import `CHILD` and `EXPLICIT` from `...schema.triggers` in both `acknowledge` and `capture_frame`. Set `triggers=(EXPLICIT, CHILD)` on each so they accept parent calls and remain available in Studio. Register `greet_and_capture` and include all three behaviors in the profile. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
+To use this example, import `CHILD` and `EXPLICIT` from `...schema.triggers` in both `acknowledge` and `capture_frame`. Import `Activation` from `...schema.behavior` and set `activation=Activation(triggers=(EXPLICIT, CHILD))` on each so they accept parent calls and remain available in Studio. Register `greet_and_capture` and include all three behaviors in the profile. `on_failure="continue"` allows a child execution failure to be skipped. The child must still exist in the plan.
 
 | Step | Completion and result |
 |---|---|
@@ -214,25 +252,46 @@ To use this example, import `CHILD` and `EXPLICIT` from `...schema.triggers` in 
 
 Call `retry` only for operations where repeating a partial attempt is acceptable. Each attempt has a distinct child ID. Cancellation drains descendants before releasing parent resources. A failed child is recorded under `cause`. The [lifecycle tests](../tests/test_lifecycle.py) cover nested causes and cancellation.
 
+### Pass results between children
+
+Use a sequence when a later child needs an earlier result. The example assumes an application-defined `analyze_image` handler accepting `image` and a child-enabled `capture_frame`. Both must be declared and enabled for this example. The stock capture behavior accepts direct requests only.
+
+```python
+from ...schema.composition import Call, ResultRef, sequence
+
+steps = sequence(
+    Call("capture_frame", save_as="photo"),
+    Call("analyze_image", inputs={"image": ResultRef("photo", ("data_base64",))}),
+)
+```
+
+Pass `steps` to `Execution(composition=steps)`. Each child can be a Python handler or another composition. For custom work between calls, put it in a handler child so it gets the usual argument checks, resource grant, cancellation and receipt. Use `when` for a predicate, or lifecycle setup and cleanup around a main handler.
+
+- `save_as` names the result of a required call directly inside a sequence. Reusing a visible name, referencing a future call or capturing a call with `on_failure="continue"` is rejected at resolution.
+- A later sibling or its descendants can read the value. Nested sequences, parallel branches, repetitions and lifecycle stages keep their own bindings. A sequence returns its final step's result.
+- `ResultRef("photo")` passes the whole result. A path selects object fields by name and array elements by nonnegative index. A missing path fails with `missing_child_result` before the child starts.
+- Forwarded parent arguments can be overridden by literals or inputs. A literal and an input cannot set the same argument. The child validates the assembled object at invocation.
+- `on_failure="fail"` propagates the failed child receipt. `"continue"` records `child_failed_continued:<name>` and returns an empty object on an ordinary child failure. It never bypasses a controller fault or relaxes the child's resource requirements.
+
 ## Choose triggers
 
-Import the trigger constants and factories from [schema/triggers.py](../src/behavior_controllers/schema/triggers.py). Supplying a tuple replaces the default triggers.
+Import the trigger constants and factories from [schema/triggers.py](../src/behavior_controllers/schema/triggers.py). Pass one of the tuples below as `activation=Activation(triggers=...)`. It replaces the default triggers.
 
 | Declaration | Effect |
 |---|---|
 | `(EXPLICIT,)` | Default. Studio and other API clients can start the behavior directly through `POST /api/v1/actions/run_behavior`. |
 | `(EXPLICIT, CHILD)` | Allow direct starts and calls by parents. The dances call `neutral` this way. |
 | `(CHILD,)` | Private to compositions. The resolver includes the behavior when an enabled parent calls it. |
-| `(LAUNCH,)` | Singleton ongoing service. Supply a positive `ready_timeout_s`. Override `ready()` to test worker readiness. |
-| `(on_event("pose_checked", source="read_neutral"),)` | Receive the example handler's payload as the argument object. Set the receiver's `arguments` schema to accept it. Omit source to accept any producer of that name. |
+| `(LAUNCH,)` | Singleton ongoing service. Supply a positive `timeouts.ready_s`. Override `ready()` to test worker readiness. |
+| `(on_event("pose_checked", source="read_neutral"),)` | Receive the example handler's payload as the argument object. Set the receiver's `interface.arguments` schema to accept it. Omit source to accept any producer of that name. |
 
 An emitted event starts an independent root on a controller dispatch pass. It does not keep the producer alive. Its payload must satisfy the producer's event schema and is validated again against the receiver's input schema. Delivery is queued to avoid recursive calls. When a general subscription and a source-specific subscription both match, the receiver gets one start attempt per event. A behavior name already in the causal path is skipped, and the queue holds at most 1,024 pending events. Receipt entries such as `acquiring` and `returned` are diagnostics. Only `ctx.emit` publishes an event.
 
 ### Receive observations and request work
 
-An ongoing handler can declare `listens=(on_event("face_alert"),)` separately from its start triggers. Drain `self.ctx.observations()` in `poll()`, including during suspension. The inbox retains 64 recent observations. Each includes an event name, source, source run ID, capture time, payload and causal path. One matching observation is delivered per active run. Queued observations expire with the run.
+An ongoing handler can declare `communication=Communication(listens=(on_event("face_alert"),))` separately from its start triggers. Drain `self.ctx.observations()` in `poll()`, including during suspension. The inbox retains 64 recent observations. Each includes an event name, source, source run ID, capture time, payload and causal path. One matching observation is delivered per active run. Queued observations expire with the run.
 
-A launch service declares `delegates` as an allowlist. `self.ctx.commands()` intersects it with enabled explicit behaviors. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id, requested=False)`. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. An equivalent reused run remains under the original caller's control. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
+A launch service declares `communication.delegates` as an allowlist. `self.ctx.commands()` intersects it with enabled explicit behaviors. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id, requested=False)`. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. An equivalent reused run remains under the original caller's control. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
 
 ### Start a behavior after an idle period
 

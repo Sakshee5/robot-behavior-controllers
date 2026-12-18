@@ -6,7 +6,14 @@ import unittest
 from behavior_controllers.explorer import catalog, render
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
-from behavior_controllers.schema.behavior import Behavior
+from behavior_controllers.schema.behavior import (
+    Activation,
+    Behavior,
+    Communication,
+    Execution,
+    Lifecycle,
+    Timeouts,
+)
 from behavior_controllers.schema.composition import (
     Call,
     Condition,
@@ -26,15 +33,40 @@ class Example(BehaviorHandler):
 def fixture():
     check = Condition("needs_work", lambda h: True)
     specs = [
-        Behavior("parent", "finite", setup=when(check, Call("leaf")),
-                 preconditions=(Condition("early", lambda h: True), Condition("late", lambda h: True, after_setup=True)),
-                 composition=sequence(Call("branch"), Call("branch", optional=True)), timeout_s=15,
-                 cleanup=Call("leaf"), postconditions=(check,), recovery=Call("leaf")),
-        Behavior("branch", "finite", triggers=(CHILD,),
-                 composition=parallel(retry(Call("leaf", forward_arguments=True), attempts=3), Call("leaf"))),
-        Behavior("leaf", "finite", Example, triggers=(CHILD,), description="</script><script>bad()</script>",
-                 emits={"done": {"type": "object"}, "ignored": {"type": "object"}}),
-        Behavior("listener", "finite", Example, triggers=(on_event("done", source="leaf"),)),
+        Behavior(
+            name="parent",
+            execution=Execution(composition=sequence(Call("branch"), Call("branch", on_failure="continue"))),
+            lifecycle=Lifecycle(
+                setup=when(check, Call("leaf")),
+                preconditions=(
+                    Condition("early", lambda h: True),
+                    Condition("late", lambda h: True, check_at=("before_execution",)),
+                ),
+                cleanup=Call("leaf"),
+                postconditions=(check,),
+                recovery=Call("leaf"),
+            ),
+            timeouts=Timeouts(execution_s=15),
+        ),
+        Behavior(
+            name="branch",
+            execution=Execution(
+                composition=parallel(retry(Call("leaf", forward_arguments=True), attempts=3), Call("leaf"))
+            ),
+            activation=Activation(triggers=(CHILD,)),
+        ),
+        Behavior(
+            name="leaf",
+            description="</script><script>bad()</script>",
+            execution=Execution(handler=Example),
+            activation=Activation(triggers=(CHILD,)),
+            communication=Communication(emits={"done": {"type": "object"}, "ignored": {"type": "object"}}),
+        ),
+        Behavior(
+            name="listener",
+            execution=Execution(handler=Example),
+            activation=Activation(triggers=(on_event("done", source="leaf"),)),
+        ),
     ]
     return resolve("cart", ["parent", "listener"], {s.name: s for s in specs}, [])
 
@@ -45,23 +77,36 @@ class ExplorerTests(unittest.TestCase):
         original = plan.describe()
         entries = catalog(plan)["entries"]
         self.assertEqual(original, plan.describe())
-        self.assertTrue(entries["parent"]["steps"]["steps"][1]["optional"])
+        self.assertEqual(entries["parent"]["execution"]["composition"]["steps"][1]["on_failure"], "continue")
         self.assertEqual(entries["branch"]["callers"], [["parent", "execution"]])
-        self.assertCountEqual(entries["leaf"]["callers"], [
-            ["parent", "setup"], ["parent", "cleanup"], ["parent", "recovery"], ["branch", "execution"],
-        ])
-        self.assertEqual(entries["branch"]["steps"]["steps"][0]["limit"], 3)
+        self.assertCountEqual(
+            entries["leaf"]["callers"],
+            [
+                ["parent", "setup"],
+                ["parent", "cleanup"],
+                ["parent", "recovery"],
+                ["branch", "execution"],
+            ],
+        )
+        self.assertEqual(entries["branch"]["execution"]["composition"]["steps"][0]["limit"], 3)
         self.assertTrue({"parallel", "retry", "forward_arguments"} <= set(entries["branch"]["features"]))
-        self.assertTrue({"setup", "when", "optional", "recovery"} <= set(entries["parent"]["features"]))
+        self.assertTrue({"setup", "when", "continue on failure", "recovery"} <= set(entries["parent"]["features"]))
         self.assertEqual(entries["leaf"]["listeners"], {"done": ["listener"], "ignored": []})
 
     def test_precondition_timing_is_visible_but_counts_once(self):
         plan = fixture()
         entry = catalog(plan)["entries"]["parent"]
-        self.assertEqual(entry["preconditions"], [
-            {"reason": "early", "after_setup": False}, {"reason": "late", "after_setup": True},
-        ])
-        self.assertEqual(entry["preconditions"], plan.entries["parent"].describe()["preconditions"])
+        self.assertEqual(
+            entry["lifecycle"]["preconditions"],
+            [
+                {"reason": "early", "check_at": ["validation"]},
+                {"reason": "late", "check_at": ["before_execution"]},
+            ],
+        )
+        self.assertEqual(
+            entry["lifecycle"]["preconditions"],
+            plan.entries["parent"].describe()["lifecycle"]["preconditions"],
+        )
         self.assertEqual(entry["features"].count("preconditions"), 1)
 
     def test_usage_defaults_follow_the_behavior_contract(self):
@@ -70,8 +115,8 @@ class ExplorerTests(unittest.TestCase):
     def test_execution_type_is_separate_from_implementation_and_deadline(self):
         plan = fixture()
         spec = plan.entries["parent"].describe()
-        self.assertEqual(spec["timeout_s"], 15)
-        self.assertEqual(spec["composition"]["kind"], "sequence")
+        self.assertEqual(spec["timeouts"]["execution_s"], 15)
+        self.assertEqual(spec["execution"]["composition"]["kind"], "sequence")
         hidden = {"handler", "body", "composition", "timeout_s", "hooks", "source"}
         for entry in catalog(plan, include_source=True)["entries"].values():
             self.assertTrue(hidden.isdisjoint(entry))

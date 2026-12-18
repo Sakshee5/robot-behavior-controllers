@@ -22,19 +22,19 @@ def plan_from_profile(deployment: Profile, providers, model=None):
     """Use the same profile settings for live and offline providers."""
     plan, factory = plan_for(
         deployment.robot, deployment.names, providers, model,
-        loans=deployment.loans, interrupts=deployment.interrupts,
+        loans=deployment.loans, interrupts=deployment.interrupts, overrides=deployment.overrides,
     )
     plan.config = deployment.config
     plan.sleep = deployment.sleep
     return plan, factory
 
 
-def plan_for(robot, names, providers, model=None, *, loans=(), interrupts=()):
+def plan_for(robot, names, providers, model=None, *, loans=(), interrupts=(), overrides=None):
     names = tuple(names)
     if "detect_objects" in names and model is None:
         model = DEFAULT_MODEL
         if not model.is_file():
             raise ValueError(f"Detection needs {model.as_posix()} or --model PATH. See README.md for setup.")
     plan = resolve(robot, names, CATALOG, providers, {"model": lambda check: Path(model).is_file()},
-                   loans=loans, interrupts=interrupts)
+                   loans=loans, interrupts=interrupts, overrides=overrides)
     return plan, lambda: Yolo26(model)
