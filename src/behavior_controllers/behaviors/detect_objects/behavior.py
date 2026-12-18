@@ -21,7 +21,7 @@ SPEC = launch_service(
     handler=Detect,
     interface=Interface(failures=CAMERA_FAILURES),
     configuration=settings(
-        interval_s=seconds(0.12),
+        interval_s=seconds(0.06),
         max_scene_age_s=seconds(2.0),
         alert_objects={
             "type": "array",
@@ -38,5 +38,5 @@ SPEC = launch_service(
     ),
     communication=Communication(provides="object-tracks.v1", emits={"object_alert": OBJECT_ARGS}),
     lifecycle=Lifecycle(invariants=CAMERA_INVARIANTS),
-    timeouts=Timeouts(ready_s=8),
+    timeouts=Timeouts(ready_s=30),
 )

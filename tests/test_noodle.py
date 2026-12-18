@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from behavior_controllers.behaviors.detect_face.handler import FaceScene
-from behavior_controllers.behaviors.detect_face.model import Encounter
+from behavior_controllers.behaviors.helpers.encounter import Encounter
 from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
 from behavior_controllers.behaviors.voice_session.audio import VoiceAudio

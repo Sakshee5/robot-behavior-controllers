@@ -14,6 +14,7 @@ class Box:
     y: float
     width: float
     height: float
+    confidence: float = 1.0
 
     def overlap(self, other):
         if self.label != other.label or hypot(self.x - other.x, self.y - other.y) > .15:

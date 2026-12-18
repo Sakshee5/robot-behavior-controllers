@@ -2,7 +2,8 @@ from collections import deque
 from dataclasses import dataclass
 
 from ..helpers.camera_worker import CameraWorker
-from .model import Encounter, FaceClassifier
+from ..helpers.encounter import Encounter
+from .model import FaceClassifier
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,7 @@ class DetectFace(CameraWorker):
         super().start()
 
     def process(self, model, stamp, frame):
-        targets, present = model.classify(frame, self.encounter.latched)
+        targets, present = model.classify(frame)
         # OpenCV can initialize lazily during the first detection. Skip expired observations.
         if self.ctx.clock() - stamp > self.encounter.max_sample_gap_s:
             return

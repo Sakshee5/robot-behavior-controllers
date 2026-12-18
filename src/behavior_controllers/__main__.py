@@ -7,7 +7,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from .deployment import DEFAULT_MODEL, build
+from .deployment import build
 from .inspection import export_resolved
 from .runtime.controller import Runtime
 
@@ -18,11 +18,12 @@ def main():
     parser.add_argument("profile", type=Path, help="Same robot/config as robot serve, or a YAML path")
     parser.add_argument("--robot-port", type=int, default=8764, help="Local robot service port")
     parser.add_argument("--adapter", help="Installed adapter name (optional when only one is installed)")
-    parser.add_argument("--model", type=Path, help=f"Local YOLO26 ONNX model (default: {DEFAULT_MODEL.as_posix()})")
+    parser.add_argument("--model", type=Path, help="Override local YOLO26 ONNX weights (auto: x on CUDA, s on CPU)")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     logging.basicConfig(format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("behavior_controllers.behaviors.follow_object").setLevel(logging.INFO)
+    logging.getLogger("behavior_controllers.behaviors.detect_objects.model").setLevel(logging.INFO)
     try:
         load_dotenv(Path.cwd() / ".env", override=False, encoding="utf-8-sig")
         plan, factory = build(args.profile, model=args.model, robot_port=args.robot_port, adapter=args.adapter)

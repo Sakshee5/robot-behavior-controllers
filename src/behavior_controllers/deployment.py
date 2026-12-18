@@ -9,6 +9,7 @@ from .profiles import Profile, profile
 from .runtime.dependency_resolver import resolve
 
 DEFAULT_MODEL = Path("assets/models/yolo26s.onnx")
+GPU_MODEL = Path("assets/models/yolo26x.onnx")
 
 
 def build(path, *, model=None, robot_port=8764, adapter=None):
@@ -31,10 +32,13 @@ def plan_from_profile(deployment: Profile, providers, model=None):
 
 def plan_for(robot, names, providers, model=None, *, loans=(), interrupts=(), overrides=None):
     names = tuple(names)
+    cpu_fallback = None
     if "detect_objects" in names and model is None:
-        model = DEFAULT_MODEL
+        model = GPU_MODEL if GPU_MODEL.is_file() else DEFAULT_MODEL
+        if model == GPU_MODEL and DEFAULT_MODEL.is_file():
+            cpu_fallback = DEFAULT_MODEL
         if not model.is_file():
             raise ValueError(f"Detection needs {model.as_posix()} or --model PATH. See README.md for setup.")
     plan = resolve(robot, names, CATALOG, providers, {"model": lambda check: Path(model).is_file()},
                    loans=loans, interrupts=interrupts, overrides=overrides)
-    return plan, lambda: Yolo26(model)
+    return plan, lambda: Yolo26(model, cpu_fallback=cpu_fallback)

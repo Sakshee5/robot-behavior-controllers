@@ -1,39 +1,39 @@
-"""Frontal attention with profile-aware rearming using bundled OpenCV cascades."""
+"""Use face landmarks for frontal greetings, retaining side views as presence."""
 
 from pathlib import Path
 
 import cv2
 
-from ..helpers.encounter import Encounter as Encounter
+YUNET_MODEL = Path("assets/models/face_detection_yunet_2023mar.onnx")
+
+
+def _frontal(face):
+    # Project the nose onto the eye line so head tilt doesn't count as turning away.
+    right, left, nose = face[4:6], face[6:8], face[8:10]
+    axis = left - right
+    distance_sq = axis @ axis
+    return distance_sq > 0 and .15 <= (nose - right) @ axis / distance_sq <= .85
 
 
 class FaceClassifier:
     def __init__(self):
-        def load(name):
-            path = Path(cv2.data.haarcascades) / f"haarcascade_{name}.xml"
-            cascade = cv2.CascadeClassifier(str(path))
-            if cascade.empty():
-                raise RuntimeError(f"Could not load OpenCV face cascade: {path}")
-            return cascade
+        if not YUNET_MODEL.is_file():
+            raise FileNotFoundError(f"Face detection requires {YUNET_MODEL}. See docs/getting-started.md for setup.")
+        self.detector = cv2.FaceDetectorYN.create(str(YUNET_MODEL), "", (640, 480), score_threshold=.75)
 
-        self.frontal = load("frontalface_default")
-        self.profile = load("profileface")
-
-    @staticmethod
-    def _gray(frame):
+    def classify(self, frame):
         height, width = frame.shape[:2]
-        scale = min(1, 320 / max(width, height))
-        small = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))),
-                           interpolation=cv2.INTER_AREA)
-        return cv2.equalizeHist(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
-
-    def classify(self, frame, check_profile):
-        gray = self._gray(frame)
-        options = dict(scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
-        aspect = frame.shape[1] / frame.shape[0]
-        targets = tuple(((x + w / 2) / gray.shape[1], (y + h / 2) / gray.shape[0], aspect)
-                        for x, y, w, h in self.frontal.detectMultiScale(gray, **options))
-        present = bool(targets) or (check_profile and any(
-            len(self.profile.detectMultiScale(view, **options)) for view in (gray, cv2.flip(gray, 1))
-        ))
-        return targets, present
+        scale = min(1, 640 / max(width, height))
+        w, h = max(1, round(width * scale)), max(1, round(height * scale))
+        if scale < 1:
+            frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
+        self.detector.setInputSize((w, h))
+        _, faces = self.detector.detect(frame)
+        if faces is None or not len(faces):
+            return (), False
+        targets = tuple(
+            ((face[0] + face[2] / 2) / w, (face[1] + face[3] / 2) / h, width / height)
+            for face in faces if face[14] >= .85 and _frontal(face)
+        )
+        # A turned face still counts as present, but cannot trigger a greeting.
+        return targets, True

@@ -83,7 +83,8 @@ class ProfileTests(OfflineTestCase):
             for override in (None, Path("custom.onnx")):
                 _, factory = plan_for(robot, ["detect_objects"], providers, model=override)
                 factory()
-                load.assert_called_once_with(override or Path("assets/models/yolo26s.onnx"))
+                load.assert_called_once_with(override or Path("assets/models/yolo26x.onnx"),
+                                             cpu_fallback=None if override else Path("assets/models/yolo26s.onnx"))
                 load.reset_mock()
 
     def test_hardware_streams_and_playback_resolve_without_opening_devices(self):
@@ -484,7 +485,7 @@ class RunTests(LaptopTestCase):
         logits[0, 0, COCO_LABELS.index("bottle")] = 1.
         logits[0, 1, COCO_LABELS.index("bottle")] = 0.
         boxes = np.array([[[.7, .4, .2, .2], [.3, .4, .2, .2]]])
-        with patch("onnxruntime.InferenceSession") as session:
+        with patch("onnxruntime.get_available_providers", return_value=[]), patch("onnxruntime.InferenceSession") as session:
             session.return_value.run.return_value = (logits, boxes)
             model = Yolo26("mock.onnx")
             detections = model.detect(np.zeros((24, 36, 3), np.uint8))
@@ -497,7 +498,7 @@ class RunTests(LaptopTestCase):
             self.rt.tick()
             self.rt.tick()
         missed, matched = [record.getMessage() for record in logs.records]
-        self.assertIn("cell phone | matches=0 | confidence 25% | cutoff 50% | below cutoff", missed)
+        self.assertIn("cell phone | matches=0 | confidence 25% | cutoff 35% | below cutoff", missed)
         self.assertIn("higher score on same box: remote 75%", missed)
         self.assertIn("frame age 125 ms", missed)
         self.assertIn("bottle | matches=1 | confidence 50%", matched)

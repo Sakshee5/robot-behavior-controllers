@@ -32,7 +32,7 @@ The launcher automatically loads the sole installed adapter. If several are inst
 
 ## Set up object detection
 
-From `behavior_controllers`, download the [YOLO26s model](https://huggingface.co/onnx-community/yolo26s-ONNX/blob/main/onnx/model.onnx) once. Only the controller needs these weights. Git ignores local model files.
+From `behavior_controllers`, download [YOLO26s](https://huggingface.co/onnx-community/yolo26s-ONNX/blob/main/onnx/model.onnx) for CPU detection and [YuNet](https://huggingface.co/opencv/face_detection_yunet) for faces. Profiles that enable `detect_face` require YuNet. Git ignores local model files.
 
 ```powershell
 New-Item -ItemType Directory -Force assets/models | Out-Null
@@ -41,9 +41,29 @@ Invoke-WebRequest "https://huggingface.co/onnx-community/yolo26s-ONNX/resolve/ma
 if ((Get-FileHash $model).Hash -ne "c72bc5ad4e7f7c87666a051d0f01fc02d084688c1ca78e825031827a0590efb1") {
     throw "Unexpected YOLO26s checksum. Verify the download before starting the controller."
 }
+$face = "assets/models/face_detection_yunet_2023mar.onnx"
+Invoke-WebRequest "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx" -OutFile $face
+if ((Get-FileHash $face).Hash -ne "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4") {
+    throw "Unexpected YuNet checksum."
+}
 ```
 
-If you already have the faster nano model, append `--model assets/models/yolo26n.onnx` to the controller command to use it instead.
+### Optional NVIDIA acceleration on Windows x64
+
+For a laptop with an NVIDIA GPU and a CUDA 12 compatible driver, install the CUDA libraries and [YOLO26x](https://huggingface.co/onnx-community/yolo26x-ONNX). The libraries take several GB of disk space. When upgrading an older Windows x64 checkout, remove the previous CPU-only runtime first with `uv pip uninstall onnxruntime`. Both packages write to the same Python module.
+
+```powershell
+uv sync --inexact --extra cuda --reinstall-package onnxruntime-gpu
+$large = "assets/models/yolo26x.onnx"
+Invoke-WebRequest "https://huggingface.co/onnx-community/yolo26x-ONNX/resolve/032eec52a570b81e5f9d66485b9322bd9b7f4053/onnx/model.onnx" -OutFile $large
+if ((Get-FileHash $large).Hash -ne "73970a0227222a6e454b7b12f8453bd228183ebc688a62699e7ba57b3e105c42") {
+    throw "Unexpected YOLO26x checksum."
+}
+```
+
+The usual launch command prints the selected model and execution provider. Look for `yolo26x.onnx` and `CUDAExecutionProvider` after GPU warmup. Keep YOLO26s installed for CPU fallback. An explicit `--model` override keeps the selected weights even on CPU.
+
+The controller preserves camera proportions with padding and accepts supported objects at 35% confidence. Starting an automatic follow requires a unique match at 50% or higher throughout the dwell period. YuNet runs on CPU and uses the eye and nose positions to filter out turned faces for greetings.
 
 ## Choose whether to use voice
 

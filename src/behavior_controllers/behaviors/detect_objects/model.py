@@ -1,6 +1,9 @@
 """Local YOLO26 detections from the timestamped, fixed webcam stream."""
 
+import ctypes
 import logging
+import sys
+from importlib.metadata import PackageNotFoundError, distribution
 from time import monotonic
 
 import cv2
@@ -22,7 +25,7 @@ COCO_LABELS = (
     "scissors", "teddy bear", "hair drier", "toothbrush",
 )
 PHONE_CLASS = COCO_LABELS.index("cell phone")
-TRACKING_LOGIT = 0.0
+TRACKING_LOGIT = np.log(.35 / .65)
 logger = logging.getLogger(__name__)
 
 
@@ -82,20 +85,63 @@ def _debug_summary(logits, winners, scores, tracked_count):
     return f"{tracked_count} boxes accepted at {_percent(TRACKING_LOGIT)} cutoff | {', '.join(candidates)} | {phone}"
 
 
+def _cuda_session(ort, path, options):
+    if "CUDAExecutionProvider" not in ort.get_available_providers():
+        return None
+    try:
+        cudnn = distribution("nvidia-cudnn-cu12")
+    except PackageNotFoundError:
+        return None
+    try:
+        ort.preload_dlls(directory="")
+        if sys.platform == "win32":
+            # ORT 1.23's preload list predates these cuDNN components.
+            for name in ("cudnn_engines_tensor_ir64_9.dll", "cudnn_ext64_9.dll", "cudnn_cnn64_9.dll"):
+                dll = cudnn.locate_file("nvidia/cudnn/bin") / name
+                if dll.is_file():
+                    ctypes.CDLL(str(dll))
+        cuda = ("CUDAExecutionProvider", {"cudnn_conv_algo_search": "HEURISTIC"})
+        session = ort.InferenceSession(str(path), options, providers=[cuda, "CPUExecutionProvider"])
+        if "CUDAExecutionProvider" not in session.get_providers():
+            logger.warning("CUDA unavailable for %s. Using CPU.", path)
+            return None
+        # Some DLLs load only on first convolution. Avoid silently running XL on CPU.
+        session.disable_fallback()
+        session.run(["logits", "pred_boxes"], {"pixel_values": np.zeros((1, 3, 640, 640), np.float32)})
+        return session
+    except Exception as exc:
+        logger.warning("CUDA startup failed for %s. Using CPU. %s", path, exc)
+        return None
+
+
+def _letterbox(frame):
+    h, w = frame.shape[:2]
+    scale = 640 / max(w, h)
+    width, height = max(1, round(w * scale)), max(1, round(h * scale))
+    left, top = (640 - width) // 2, (640 - height) // 2
+    canvas = np.full((640, 640, 3), 114, np.uint8)
+    canvas[top:top + height, left:left + width] = cv2.resize(frame, (width, height))
+    return cv2.dnn.blobFromImage(canvas, 1 / 255, swapRB=True), (left, top, width, height)
+
+
 class Yolo26:
     """Read the ONNX Community export with normalized center boxes and COCO logits."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, cpu_fallback=None):
         import onnxruntime as ort
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
-        self.session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+        self.session = _cuda_session(ort, path, options)
+        if self.session is None:
+            path = cpu_fallback or path
+            self.session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+        logger.info("Object detector %s using %s", path, self.session.get_providers()[0])
         self.next_debug_at = 0.
         self.last_candidates = None
 
     def detect(self, frame):
-        blob = cv2.dnn.blobFromImage(frame, 1 / 255, (640, 640), swapRB=True)
+        blob, (left, top, w, h) = _letterbox(frame)
         logits, boxes = self.session.run(["logits", "pred_boxes"], {"pixel_values": blob})
         logits = logits[0]
         labels = logits.argmax(axis=1)
@@ -104,11 +150,15 @@ class Yolo26:
         accepted = {}
         for i, label in enumerate(labels):
             if COCO_LABELS[label] in TRACKABLE and scores[i] >= TRACKING_LOGIT:
+                x, y, width, height = boxes[0, i] * 640
+                x1, x2 = np.clip(((x - left - width / 2) / w, (x - left + width / 2) / w), 0, 1)
+                y1, y2 = np.clip(((y - top - height / 2) / h, (y - top + height / 2) / h), 0, 1)
+                if x2 <= x1 or y2 <= y1:
+                    continue
                 if label not in accepted or scores[i] > scores[accepted[label]]:
                     accepted[label] = i
-                x, y, width, height = boxes[0, i]
-                detections.append(Box(COCO_LABELS[label], float(np.clip(x, 0, 1)), float(np.clip(y, 0, 1)),
-                                      float(width), float(height)))
+                detections.append(Box(COCO_LABELS[label], float((x1 + x2) / 2), float((y1 + y2) / 2),
+                                      float(x2 - x1), float(y2 - y1), float(1 / (1 + np.exp(-scores[i])))))
         self.last_candidates = _candidates(logits, labels, scores, accepted)
         if logger.isEnabledFor(logging.DEBUG):
             now = monotonic()
@@ -116,7 +166,3 @@ class Yolo26:
                 logger.debug("YOLO: %s", _debug_summary(logits, labels, scores, len(detections)))
                 self.next_debug_at = now + 1.
         return detections
-
-
-# Keep existing imports working for callers that supply the nano weights.
-Yolo26n = Yolo26
