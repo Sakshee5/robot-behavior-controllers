@@ -11,13 +11,13 @@ from .triggers import EXPLICIT, LAUNCH, Trigger
 @dataclass(frozen=True)
 class Behavior:
     name: str
-    execution: str = "finite"
+    description: str = field(default="", kw_only=True)
 
+    execution: str = "finite"
     # Choose exactly one implementation.
     handler: type | None = None
     composition: Step | None = None
 
-    description: str = ""
     triggers: tuple[Trigger, ...] = (EXPLICIT,)
     dependencies: tuple[DependencyCheck, ...] = ()
     provides: str = ""

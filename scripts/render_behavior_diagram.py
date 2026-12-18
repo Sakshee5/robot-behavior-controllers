@@ -27,7 +27,7 @@ def export(args):
             deployment = replace(deployment, names=tuple(sorted(set(deployment.names) | CATALOG.keys())),
                                  config=f"{deployment.config} (full catalog)")
         plan, _ = plan_from_profile(deployment, providers, args.model)
-    page = render(plan, include_source=True)
+    page = render(plan)
     directory = export_resolved(plan, args.output.parent / "resolved")
     print(f"Resolved YAML in {directory}")
     args.output.parent.mkdir(parents=True, exist_ok=True)
