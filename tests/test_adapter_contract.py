@@ -149,13 +149,39 @@ def device(name, resource, *, operations=None, streams=None, **features):
 
 
 class OptionalFeaturesTests(unittest.TestCase):
+    def test_music_without_sway_only_acquires_the_speaker(self):
+        speaker = device("sink", "speaker", operations={
+            "play_audio": dict(input="mono-f32.v1", output="empty.v1", claims={"speaker": "write"},
+                               sample_rate=8000),
+            "stream_audio": dict(input="empty.v1", output="audio-stream.v1", claims={"speaker": "write"},
+                                 sample_rate=8000, drainable=True),
+        })
+        speaker.open.return_value = nullcontext(speaker)
+        speaker.start.return_value.poll.return_value = {"status": "running"}
+        plan, factory = plan_for("fixture", ["play_music"], [speaker])
+        music = plan.entries["play_music"].describe()
+        self.assertEqual(music["unavailable_operations"], ["sway"])
+        self.assertFalse(music["dependencies"][-1]["available"])
+        self.assertEqual(music["resources"]["optional"], {})
+        with Runtime(plan, factory) as runtime:
+            run = runtime.start("play_music", {"demo": True})
+            runtime.tick()
+            self.assertEqual(run["resources"]["held"], {"speaker": "write"})
+            self.assertEqual(runtime.get(run["run_id"])["status"], "RUNNING")
+            speaker.start.assert_called_once()
+            self.assertEqual(speaker.start.call_args.args[0], "play_audio")
+        broken = device("motor", "axis", operations={
+            "sway": dict(input="empty.v1", output="wrong", claims={"axis": "write"})})
+        with self.assertRaisesRegex(ValueError, "sway: incompatible"):
+            plan_for("fixture", ["play_music"], [speaker, broken])
+
     def test_music_requires_a_drainable_speaker_and_valid_rates_without_opening(self):
         clip = {"input": "mono-f32.v1", "output": "empty.v1", "claims": {"speaker": "write"},
                 "sample_rate": 48000}
         stream = {"input": "empty.v1", "output": "audio-stream.v1", "claims": {"speaker": "write"},
                   "sample_rate": 48000, "drainable": True}
         sway = {"input": "empty.v1", "output": "playback.v1", "claims": {"axis": "write"}}
-        providers = [device("sink", "speaker", operations={"audio.output": clip, "audio.stream": stream}),
+        providers = [device("sink", "speaker", operations={"play_audio": clip, "stream_audio": stream}),
                      device("motor", "axis", operations={"sway": sway})]
         plan_for("fixture", ["play_music"], providers)
         for desc, field, value in ((stream, "drainable", False), (stream, "drainable", None),
@@ -174,7 +200,7 @@ class OptionalFeaturesTests(unittest.TestCase):
         speaker = {"input": "empty.v1", "output": "audio-stream.v1", "claims": {"speaker": "write"},
                    "sample_rate": 48000}
         providers = [device("source", "mic", streams={"audio.input": mic}),
-                     device("sink", "speaker", operations={"audio.stream": speaker})]
+                     device("sink", "speaker", operations={"stream_audio": speaker})]
         plan_for("fixture", ["voice_session"], providers)
         for desc, key, invalid in ((mic, "ordered", [None, False, 1, "yes"]),
                                    (mic, "sample_rate", [None, 0, -1, False, "16000"]),

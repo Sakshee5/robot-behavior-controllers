@@ -31,7 +31,7 @@ def writer(name, *keys, triggers=(EXPLICIT,), **policy):
         "ongoing",
         Writer,
         triggers=triggers,
-        resources=ResourcePolicy(**policy),
+        resource_policy=ResourcePolicy(**policy),
         configuration={"keys": keys},
         dependencies=(DependencyCheck("operations", name, "out", "in", "write"),),
     )
@@ -86,8 +86,8 @@ class ResourceTests(unittest.TestCase):
         first, other = writer("first", "a"), writer("other", "a")
         rt = self.runtime(first, other, loans=(Loan("first", "other"),))
         entries = rt.plan.describe()["behaviors"]
-        self.assertEqual(entries["first"]["resources"]["lends_to"], ["other"])
-        self.assertEqual(entries["other"]["resources"]["borrows_from"], ["first"])
+        self.assertEqual(entries["first"]["resources"]["lends_to"], {"other": ["a"]})
+        self.assertEqual(entries["other"]["resources"]["borrows_from"], {"first": ["a"]})
         rt.start("other")
         self.assertEqual(rt.start("first")["reason"], "resource_busy")
         rt.close()
@@ -110,8 +110,9 @@ class ResourceTests(unittest.TestCase):
             self.runtime(low, high, loans=(Loan("low", "high"),), interrupts=(rule,))
         rt = self.runtime(low, high, interrupts=(rule,))
         descriptions = rt.plan.describe()["behaviors"]
-        self.assertEqual(descriptions["low"]["resources"]["interruptible_by"], ["high"])
-        self.assertEqual(descriptions["high"]["resources"]["interrupts"], ["low"])
+        permission = {"resources": ["a"], "automatic": False}
+        self.assertEqual(descriptions["low"]["resources"]["interruptible_by"], {"high": permission})
+        self.assertEqual(descriptions["high"]["resources"]["interrupts"], {"low": permission})
         self.assertNotIn("version", descriptions["high"])
         rt.start("high")
         self.assertEqual(rt.start("low")["reason"], "resource_busy")

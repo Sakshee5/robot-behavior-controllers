@@ -38,6 +38,10 @@ class BehaviorContext:
     def request(self, name, arguments, call_id, *, requested=False):
         return self.runtime.requests.submit(self.run, name, arguments, call_id, requested)
 
+    def available(self, name):
+        """Whether a declared operation or stream has a compatible provider."""
+        return name in self.run.entry.ports
+
     def interface(self, name):
         manifest = self.runtime.plan.manifests[self.run.entry.ports[name]]
         return manifest["streams"].get(name) or manifest["operations"][name]
@@ -71,13 +75,19 @@ class BehaviorContext:
             raise BehaviorFailure("operation_outside_execution")
         if self.runtime.resources.transferring:
             raise BehaviorFailure("resource_transfer", category=FailureCategory.RESOURCE)
-        if optional != (name in self.run.entry.optional_claims):
+        if name in self.run.entry.unavailable_operations:
+            if optional and any(d.name == name and d.acquisition == "optional" for d in self.run.spec.dependencies):
+                return
+            raise BehaviorFailure("operation_unavailable", name, category=FailureCategory.DEPENDENCY)
+        if optional != (name in self.run.entry.resources.optional):
             reason = "not_optional" if optional else "optional_operation"
             raise BehaviorFailure(reason, category=FailureCategory.RESOURCE)
 
     def try_start(self, name, arguments):
         """Return an active handle, or request one attempt after foreground work."""
         self._check_operation(name, optional=True)
+        if not self.available(name):
+            return None
         if not self.has_optional(name) and name not in self.run.optional_errors:
             self.run.optional_requests[name] = deepcopy(arguments)
         return self.run.optional_handles.get(name)

@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from behavior_controllers.behaviors.detect_face.behavior import FaceScene
+from behavior_controllers.behaviors.detect_face.handler import FaceScene
 from behavior_controllers.behaviors.detect_face.model import Encounter
 from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
@@ -138,7 +138,7 @@ class LaptopTests(LaptopTestCase):
             if response["type"] == "response.item.create":
                 return json.loads(response["item"]["output"])
 
-    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
     def test_voice_search_waits_for_results_then_plays_selected_track_and_stops(self, worker):
         tracks = [{"id": "one", "title": "Clouds", "artist": "Mira"},
                   {"id": "two", "title": "Clouds", "artist": "Kai"}]
@@ -188,7 +188,7 @@ class LaptopTests(LaptopTestCase):
         source.close.assert_called_once()
         sink.cancel.assert_called_once()
 
-    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
     def test_voice_can_cancel_a_pending_search(self, worker):
         worker.return_value.read.return_value = None
         find = {"name": "search_music", "arguments": {"query": "Rain"}, "user_requested": True}
@@ -203,7 +203,7 @@ class LaptopTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.lent)
         self.assertIsNone(self.rt.by_name("play_music"))
 
-    @patch("behavior_controllers.behaviors.play_music.behavior.Worker")
+    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
     def test_music_requires_direct_requests_and_conversation_ownership(self, worker):
         find = {"name": "search_music", "arguments": {"query": "Clouds"}}
         demo = {"name": "play_music", "arguments": {"demo": True}}

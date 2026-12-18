@@ -131,7 +131,7 @@ class ProfileFormatTests(unittest.TestCase):
             }
         plan = resolve("cart", specs, specs, [device])
         self.assertEqual(len(catalog(plan)["entries"]), 60)
-        self.assertEqual(plan.entries["gesture_59"].claims, {"wheels": "write"})
+        self.assertEqual(plan.entries["gesture_59"].resources.required, {"wheels": "write"})
         commands["gesture_59"]["output"] = "unexpected.v1"
         with self.assertRaisesRegex(ValueError, "gesture_59: incompatible schema"):
             resolve("cart", specs, specs, [device])
@@ -153,7 +153,7 @@ class DeploymentTests(unittest.TestCase):
         discover.assert_called_once_with(group="behavior_controllers.adapters")
         ep.load.return_value.assert_called_once_with("cart", 9000, config="office")
         device.open.assert_not_called()
-        self.assertEqual(plan.entries["park"].claims, {"wheels": "write"})
+        self.assertEqual(plan.entries["park"].resources.required, {"wheels": "write"})
         self.assertEqual(plan.state_stream, ("drive", "position"))
         with Runtime(plan, factory) as runtime:
             self.assertEqual(runtime.start("park")["result"], {"parked": True})
@@ -200,7 +200,7 @@ class ManifestTests(unittest.TestCase):
         )
         with patch.dict(CATALOG, {"locate": locate}):
             plan, _ = plan_for("cart", ["locate"], [device])
-            self.assertEqual(plan.entries["locate"].claims, {"odometry": "read"})
+            self.assertEqual(plan.entries["locate"].resources.required, {"odometry": "read"})
             operations["locate"]["claims"].clear()
             with self.assertRaisesRegex(ValueError, "incompatible schema or access"):
                 plan_for("cart", ["locate"], [device])

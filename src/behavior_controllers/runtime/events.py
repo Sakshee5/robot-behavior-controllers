@@ -63,7 +63,7 @@ class EventDispatcher:
                     and observation.matches(trigger)
                 ):
                     delivered.add(name)
-                    if self.runtime.plan.entries[name].spec.resources.yield_to_optional:
+                    if self.runtime.plan.entries[name].spec.resource_policy.yield_to_optional:
                         yielding.append((name, observation))
                     else:
                         self.start(name, observation)
@@ -75,7 +75,7 @@ class EventDispatcher:
             if not rt.ready or rt.rest.mode != "awake":
                 self.deferred.clear()
                 break
-            claims = rt.plan.entries[name].claims
+            claims = rt.plan.entries[name].resources.required
             if rt.resources.foreground_pending(rt.active.values(), claims):
                 # Keep at most the latest blocked event for each yielding behavior.
                 self.deferred[name] = observation

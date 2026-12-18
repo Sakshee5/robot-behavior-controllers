@@ -104,6 +104,15 @@ def check_explorer(page, plan):
         explorer.locator("#technical > summary").click()
         expect(explorer.locator("#inspector .row code").first).to_have_text("detector_stalled")
     explorer.locator("#usage-tab").click()
+    explorer.locator(".matrix summary").click()
+    music = explorer.locator(".matrix tbody tr").filter(has=explorer.get_by_role("link", name="play_music"))
+    expect(music).to_contain_text("optional write (sway)")
+    expect(music).to_contain_text("voice_session")
+    music.get_by_role("link", name="play_music").click()
+    explorer.locator("#technical > summary").click()
+    expect(explorer.locator("#inspector")).to_contain_text("audio.output")
+    expect(explorer.locator("#inspector")).to_contain_text("lamp.motion")
+    explorer.locator("#usage-tab").click()
     starts = explorer.locator("#usage section").filter(has_text="Start permissions")
     expect(starts.locator("button code")).to_have_text(["explicit", "launch", "child", "event"])
     expect(explorer.locator(".feature.unused")).to_have_count(0)
@@ -156,7 +165,7 @@ def check_explorer(page, plan):
 
 def check_music_search(page):
     # Exercise Studio through the real loopback API, with no provider or hardware access.
-    with patch("behavior_controllers.behaviors.play_music.behavior.Worker") as worker, \
+    with patch("behavior_controllers.behaviors.play_music.handler.Worker") as worker, \
             patch.object(Speaker, "stream") as stream:
         page.locator('#actions [data-name="play_music"] .launch').click()
         worker.return_value.read.return_value = None
@@ -198,7 +207,7 @@ def main():
             patch.object(Microphone, "read_since", return_value=(1, ())), \
             patch.object(Microphone, "latest_block", side_effect=lambda: (monotonic(), np.zeros(960, np.float32))), \
             patch.object(Speaker, "open"), patch.object(Speaker, "stream") as speech, \
-            patch("behavior_controllers.behaviors.voice_session.behavior.LiveWorker") as live, \
+            patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker") as live, \
             patch.object(Camera, "latest_frame", side_effect=frame):
         live.return_value.connected.is_set.return_value = True
         live.return_value.active.return_value = True

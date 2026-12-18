@@ -56,8 +56,8 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 `behaviors check` resolves enabled behaviors and their children against the published descriptions. It can check metadata without exercising hardware. Sessions and handles must still implement the advertised methods when opened or used.
 
 - **Argument forwarding.** When a behavior declares `arguments=None`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
-- **Music.** [Playback](#music-playback) requires `audio.output`, `audio.stream` with `drainable: true`, and `sway` in the manifest even when a request disables sway. Both audio operations must advertise an integer `sample_rate` from 1 to 192000 Hz.
-- **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `audio.stream` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
+- **Music.** [Playback](#music-playback) requires `play_audio` and `stream_audio` with `drainable: true` on the stream. The adapter may omit `sway`. When advertised, its schema and access must match even if a request disables motion. Both audio operations must advertise an integer `sample_rate` from 1 to 192000 Hz.
+- **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `stream_audio` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
 - **Rest.** With `rest` enabled, all streams and operations used by the plan must share one provider with top-level `"rest_control": true`. A single provider can manage several devices. Unused providers do not count. Without `rest`, a profile can use separate providers for the body, camera and audio.
 
 On startup, `session.adopt_rest() -> bool` returns whether the session owns an existing sleep state. After pausing workers, the controller calls `session.set_rest(True)` to suspend the robot's peripherals. On wake, `session.set_rest(False)` must make them available again before workers resume. If the lamp service stays asleep across a disconnect, the next session can adopt that state. A provider that cannot coordinate these transitions should omit `rest_control`.
@@ -114,7 +114,7 @@ The laptop profile uses top-level `capabilities: all` to publish commands mapped
 |---|---|---|
 | `aim_light_at` | `camera.rgb` | `lamp.motion` |
 | `capture_frame` | `camera.rgb` | None |
-| `audio.output`, `audio.stream` | None | `audio.output` |
+| `play_audio`, `stream_audio` | None | `audio.output` |
 | `greet_image` | `camera.rgb` | `lamp.motion`, `lamp.led` |
 | `idle_shift`, `sway` | None | `lamp.motion` |
 | All three dances | None | `lamp.motion`, `lamp.led`, `audio.output` |
@@ -130,7 +130,7 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 
 ### Music playback
 
-The [music handler](../src/behavior_controllers/behaviors/play_music/behavior.py) uses `audio.output` for the complete demo clip and `audio.stream` for a selected track. Both operations claim the same speaker. The controller runs Audius requests and decoding in a [worker process](../src/behavior_controllers/behaviors/play_music/worker.py) so Stop can interrupt a blocked read. The SDK receives mono float32 samples at the advertised rate. The controller keeps credentials and signed URLs out of receipts and strips the API key on redirects.
+The [music handler](../src/behavior_controllers/behaviors/play_music/handler.py) uses `play_audio` for the complete demo clip and `stream_audio` for a selected track. Both operations claim the same speaker. The controller runs Audius requests and decoding in a [worker process](../src/behavior_controllers/behaviors/play_music/worker.py) so Stop can interrupt a blocked read. The SDK receives mono float32 samples at the advertised rate. The controller keeps credentials and signed URLs out of receipts and strips the API key on redirects.
 
 The [stream player](../src/behavior_controllers/behaviors/play_music/player.py) uses `available_frames` and `queued_frames` to buffer up to half a second of audio. Count only actual samples in `rendered_frames`, excluding silence inserted when the buffer runs dry. Sway starts after the first samples render and pauses during rebuffering. After 15 seconds without progress, playback fails with `music_stalled`.
 
@@ -170,7 +170,7 @@ The adapter can use a synchronous SDK stop or wait briefly for an explicit ackno
 | `idle-shift.v1` | Optional `duration_s` from 1 to 30 seconds. Omit it for one pattern. |
 | `audio-stream.v1` | Appendable speaker handle. `append(samples)` enqueues mono float32 audio at the manifest rate, `flush()` discards pending output and `cancel()` stops the stream. |
 | `audio-stream.v1` with `drainable: true` | The handle supports `finish()`. Its `poll()` result includes the [frame counts used for music playback](#music-playback). |
-| `mono-f32.v1` | `audio.input` returns the latest mono float32 block. `audio.output` accepts a samples field containing a mono array in [−1, 1] and returns `empty.v1` on completion. Both descriptors include sample_rate in Hz. |
+| `mono-f32.v1` | `audio.input` returns the latest mono float32 block. `play_audio` accepts a samples field containing a mono array in [−1, 1] and returns `empty.v1` on completion. Both descriptors include sample_rate in Hz. |
 | `timestamped-png.v1` | PNG with `data_base64`, `mime_type`, source `aspect` and the camera's monotonic capture `timestamp` in seconds |
 
 When `audio.input` advertises `ordered: true`, call `session.read_since("audio.input", None)` to establish a cursor. Subsequent calls return the next cursor and blocks in order. The lamp retains 25 blocks and reports a buffer overrun for an expired cursor. Ordinary `latest()` readers remain independent.

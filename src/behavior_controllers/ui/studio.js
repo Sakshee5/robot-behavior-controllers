@@ -330,14 +330,20 @@ function renderRun(parent, run, expanded) {
   if (run.call_id) identity.append(' · Call ' + run.call_id);
   if (run.parent_run_id) identity.append(' · Parent ' + run.parent_run_id.slice(0,8));
   if (run.child_run_ids.length) add(info,'p','Children · ' + run.child_run_ids.map(x => x.slice(0,8)).join(', '));
-  const claims = Object.entries(catalog.behaviors[run.name]?.claims || {});
-  for (const [key,mode] of claims) add(info,'code',key + ' · ' + mode).style.display = 'block';
-  for (const [name, group] of Object.entries(catalog.behaviors[run.name]?.optional_claims || {})) {
-    const held = run.optional_held?.includes(name);
+  const declared = catalog.behaviors[run.name];
+  const resources = run.resources;
+  for (const [key, mode] of Object.entries(resources.held)) {
+    const lender = resources.borrowed_from[key];
+    add(info,'code',key + ' · ' + mode + (lender ? ' · borrowed from ' + lender.name : '')).style.display = 'block';
+  }
+  for (const [key, peer] of Object.entries(resources.lent_to)) add(info,'p',key + ' · lent to ' + peer.name);
+  for (const name of declared.unavailable_operations) add(info,'p',name + ' · unavailable on adapter');
+  for (const [name, group] of Object.entries(declared.resources.optional)) {
+    const held = resources.optional_held.includes(name);
     add(info,'p','Optional · ' + name + (held ? ' · held' : ' · unheld'));
-    if (Object.hasOwn(run.optional_errors || {}, name))
-      add(info,'p','Effect failed · ' + run.optional_errors[name],'error');
-    for (const [key,mode] of Object.entries(group)) add(info,'code',key + ' · ' + mode).style.display = 'block';
+    if (Object.hasOwn(resources.optional_errors, name))
+      add(info,'p','Effect failed · ' + resources.optional_errors[name],'error');
+    if (!held) for (const [key,mode] of Object.entries(group)) add(info,'code',key + ' · ' + mode).style.display = 'block';
   }
   const timeline = add(info,'ol','','timeline');
   run.events.forEach((event,index) => {

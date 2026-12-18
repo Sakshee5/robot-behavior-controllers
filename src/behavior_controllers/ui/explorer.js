@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const {robot, config, entries, defaults} = JSON.parse($("catalog").textContent);
+const {robot, config, entries, matrix, defaults} = JSON.parse($("catalog").textContent);
 const specs = Object.values(entries);
 const initial = specs.find(s => s.steps || s.setup) || specs[0];
 const title = s => s.presentation.title || capitalize(s.name.replaceAll("_", " "));
@@ -161,7 +161,7 @@ function checkText(s, checks) {
 
 function phases(s, child) {
   const args = keys(s.arguments.properties || {});
-  const claims = Object.values(s.claims);
+  const claims = Object.values(s.resources.required);
   const modes = ["read", "write"].map(mode => {
     const n = claims.filter(m => m === mode).length;
     return n ? n + " " + mode + (n > 1 ? "s" : "") : "";
@@ -175,8 +175,8 @@ function phases(s, child) {
     ["preparing", joined(preparation) || "No setup or checks at this stage", s.setup],
     ["running", "Execution type · " + s.execution, s.steps],
   ];
-  if (!child && s.resources.lends_to.length)
-    stages.push(["suspended", "Lend to " + s.resources.lends_to.join(", ") + " → Running on return"]);
+  if (!child && keys(s.resources.lends_to).length)
+    stages.push(["suspended", "Lend to " + keys(s.resources.lends_to).join(", ") + " → Running on return"]);
   stages.push(["finalizing", "Wrap up after success, failure or cancellation", s.cleanup]);
   if (s.recovery) stages.push(["recovering", "If a postcondition fails · recheck once", s.recovery]);
   stages.push(["terminated", "Release if acquired · record receipt"]);
@@ -236,12 +236,10 @@ function related(s, child) {
     if (other.dependencies.some(d => d.kind === "ready" && d.name === s.name))
       connect(other.name, "Needs this behavior to be ready");
   if (!child) {
-    const control = name => keys(s.claims)
-      .filter(k => s.claims[k] === "write" && entries[name].claims[k] === "write").join(", ");
-    for (const name of s.resources.lends_to)
-      connect(name, "Can borrow " + control(name) + ", then return it", "running");
-    for (const name of s.resources.borrows_from)
-      connect(name, "Can lend " + control(name) + " while this runs", "suspended");
+    for (const [name, resources] of Object.entries(s.resources.lends_to))
+      connect(name, "Can borrow " + resources.join(", ") + ", then return it", "running");
+    for (const [name, resources] of Object.entries(s.resources.borrows_from))
+      connect(name, "Can lend " + resources.join(", ") + " while this runs", "suspended");
   }
   for (const [name, field] of s.callers) connect(name, "Calls this during " + field, stepPhase[field]);
   for (const [event, names] of Object.entries(s.listeners))
@@ -352,19 +350,20 @@ function inspectPhase(s, path, child, stages) {
   if (phase === "acquiring") {
     add(note(child ? "The parent delegates a subset of its grant. Conflicting sibling access fails with delegation_conflict." :
       "Reserve the union of claims across all possible child paths. Writes take precedence over reads."));
-    add(heading(child ? "Grant" : "Reservations"));
-    if (!keys(s.claims).length) add(note("No required resources."));
-    for (const [name, mode] of Object.entries(s.claims)) add(row(name, mode));
-    if (s.resources.yield_to_optional) add(note("Stops when an optional operation needs these resources."));
-    if (keys(s.optional_claims).length) {
+    add(heading(child ? "Parent grant" : "Required resources"));
+    if (!keys(s.resources.required).length) add(note("No required resources."));
+    for (const [name, mode] of Object.entries(s.resources.required)) add(row(name, mode));
+    if (s.resources.policy.yield_to_optional) add(note("Stops when an optional operation needs these resources."));
+    for (const name of s.unavailable_operations) add(row(name, "Unavailable on this adapter"));
+    if (keys(s.resources.optional).length) {
       add(heading("Optional operations"), note("The handler requests each effect when needed. After foreground requests, the controller grants all its resources together. Completion releases them."));
-      for (const [name, claims] of Object.entries(s.optional_claims))
+      for (const [name, claims] of Object.entries(s.resources.optional))
         add(row(name, Object.entries(claims).map(([key, mode]) => key + " · " + mode).join(", ")));
     }
     add(heading("Admission"), row("Max instances", String(s.max_instances)), row("Duplicate policy", duplicatePolicy(s, child)),
       row("Deadline", seconds(s.acquisition_timeout_s)));
     if (child) add(note("Children cannot reuse or replace peers."));
-    else add(row("Busy resource", s.resources.wait ? "Wait" : "Reject unless a handoff succeeds"));
+    else add(row("Busy resource", s.resources.policy.wait ? "Wait" : "Reject unless a handoff succeeds"));
     add(note("Admission failure skips setup and finalization and goes directly to Terminated."));
   }
   if (phase === "preparing") {
@@ -412,15 +411,23 @@ function inspectPhase(s, path, child, stages) {
   if (s.dependencies.length) add(heading("Dependencies"));
   for (const d of s.dependencies) {
     const target = d.kind === "ready" ? peer(d.name) : code(d.name);
-    add(row(d.optional ? "Optional operation" : d.kind, el("div", "", target, el("small", "", joined([d.access, d.input, d.output].filter(Boolean))))));
+    const details = [d.access, d.input, d.output];
+    if (d.kind === "operations") {
+      details.push("Interface " + d.availability, "Acquisition " + d.acquisition);
+      if (!d.available) details.push("Unavailable");
+    }
+    for (const [key, mode] of Object.entries(d.claims || {})) details.push(key + " " + mode);
+    add(row(d.kind === "operations" ? "Operation" : d.kind,
+      el("div", "", target, el("small", "", joined(details.filter(Boolean))))));
   }
   if (s.callers.length) add(heading("Called by"));
   for (const [name, field] of s.callers) add(row(field, peer(name, stepPhase[field])));
   if (!child) {
     for (const key of ["lends_to", "borrows_from", "interrupts", "interruptible_by"]) {
-      for (const name of s.resources[key]) {
-        const auto = key === "interrupts" && s.resources.automatic_interrupts.includes(name);
-        add(row(key.replaceAll("_", " ") + (auto ? " (including automatic)" : ""), peer(name)));
+      for (const [name, rule] of Object.entries(s.resources[key])) {
+        const resources = rule.resources || rule;
+        add(row(key.replaceAll("_", " "), el("div", "", peer(name),
+          el("small", "", resources.join(", ") + (rule.automatic ? " · including automatic" : "")))));
       }
     }
   }
@@ -545,6 +552,24 @@ function review(s) {
   return notes;
 }
 
+function resourceMatrix() {
+  const columns = [...new Set(Object.values(matrix).flatMap(row => keys(row.access)))].sort();
+  const table = el("table", "", el("thead", "", el("tr", "",
+    ...["Behavior", ...columns, "Required conflicts", "Borrows from", "Interrupts"].map(label => el("th", "", label)))));
+  const body = el("tbody", "");
+  for (const [name, row] of Object.entries(matrix)) {
+    const r = entries[name].resources;
+    body.append(el("tr", "", el("th", "", peer(name, "acquiring")),
+      ...columns.map(key => el("td", "", row.access[key] || "—")),
+      ...[row.required_conflicts, r.borrows_from, r.interrupts].map(group =>
+        el("td", "", keys(group).join(", ") || "—"))));
+  }
+  table.append(body);
+  return el("details", "matrix", el("summary", "", "Resource matrix"),
+    note("Conflicts show required access that overlaps another root's write or requires a write itself. Select a behavior for its permissions."),
+    el("div", "", table));
+}
+
 function usage(filter = "used") {
   const area = $("usage");
   const rows = Object.entries(groups).map(([label, features]) => [label,
@@ -560,7 +585,7 @@ function usage(filter = "used") {
   }
   area.replaceChildren(el("h1", "", "Contract usage"),
     note("Counts include all " + specs.length + " resolved behaviors, including private children. Hover, focus or tap a name for help."),
-    options,
+    resourceMatrix(), options,
     note({
       used: "Features used in this profile, including defaults.",
       overrides: "Features beyond the defaults. Hidden defaults include " + defaults.join(", ") + ".",

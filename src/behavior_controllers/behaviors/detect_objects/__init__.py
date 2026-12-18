@@ -1,3 +1,4 @@
-from .behavior import SPEC, Detect
+from .behavior import SPEC
+from .handler import Detect
 
 __all__ = ["SPEC", "Detect"]

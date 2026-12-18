@@ -197,3 +197,12 @@ main svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width
   .feature-tip { left:0 }
   .feature .links { grid-column:1/-1 }
 }
+
+.matrix { margin:16px 0 }
+.matrix summary { color:var(--mint); font-weight:600 }
+.matrix > div { overflow:auto; max-height:60vh }
+.matrix table { font-size:13px; border-spacing:0 }
+.matrix th,.matrix td { padding:8px; border-bottom:1px solid var(--edge); min-width:120px; text-align:left }
+.matrix th { background:var(--panel); position:sticky; left:0; min-width:165px }
+.matrix thead th { top:0; left:auto; z-index:1 }
+.matrix thead th:first-child { left:0; z-index:2 }

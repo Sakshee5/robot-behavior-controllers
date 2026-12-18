@@ -93,6 +93,7 @@ class BehaviorRun:
             self.fields["cause"] = cause
 
     def receipt(self):
+        resources = self.runtime.resources.for_run(self)
         return dict(
             robot_id=self.runtime.plan.robot,
             run_id=self.id,
@@ -103,8 +104,10 @@ class BehaviorRun:
             trigger=self.trigger,
             **self.origin,
             phase=self.phase,
-            optional_held=sorted(self.optional_handles),
-            optional_errors=dict(self.optional_errors),
+            resources=resources,
+            # Existing receipt readers use these two fields at the top level.
+            optional_held=resources["optional_held"],
+            optional_errors=resources["optional_errors"],
             **({"paused": True} if self.paused else {}),
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",
             started_at_unix=self.started_at_unix,

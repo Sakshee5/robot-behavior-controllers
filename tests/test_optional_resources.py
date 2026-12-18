@@ -20,7 +20,7 @@ from behavior_controllers.schema.triggers import CHILD, EXPLICIT, on_event
 
 
 def op(name, optional=False):
-    return operation(name, output="out", access="write", optional=optional)
+    return operation(name, output="out", access="write", acquisition="optional" if optional else "required")
 
 
 class Actor(BehaviorHandler):
@@ -28,11 +28,11 @@ class Actor(BehaviorHandler):
         self.trace = self.ctx.runtime.trace
         self.trace.append(("start", self.ctx.run.name))
         for check in self.ctx.run.spec.dependencies:
-            if not check.optional:
+            if check.acquisition == "required":
                 self.operation = self.ctx.start(check.name, {})
 
     def poll(self):
-        for name in self.ctx.run.entry.optional_claims:
+        for name in self.ctx.run.entry.resources.optional:
             self.ctx.try_start(name, {})
 
     def lend(self, keys, enabled):
@@ -93,22 +93,49 @@ class OptionalTests(unittest.TestCase):
     def test_plan_separates_claims_and_explorer_explains_them(self):
         plan = self.plan(BACKGROUND, SCHEDULER, IDLE)
         spec = plan.describe()["behaviors"]["background"]
-        self.assertEqual(spec["claims"], {"a": "write"})
-        self.assertEqual(spec["optional_claims"], {"move": {MOTION: "write"}})
-        self.assertTrue(spec["dependencies"][1]["optional"])
+        self.assertEqual(spec["resources"]["required"], {"a": "write"})
+        self.assertEqual(spec["resources"]["optional"], {"move": {MOTION: "write"}})
+        self.assertEqual(spec["dependencies"][1]["acquisition"], "optional")
+        self.assertEqual(spec["dependencies"][1]["availability"], "required")
         entries = catalog(plan)["entries"]
         self.assertIn("optional operations", entries["background"]["features"])
         self.assertIn("yield_to_optional", entries["idle_motion"]["features"])
+
+    def test_optional_interface_with_required_acquisition(self):
+        spec = replace(FOREGROUND, dependencies=(replace(op("move"), availability="optional"),))
+        self.assertEqual(self.plan(spec).entries[spec.name].resources.required, {MOTION: "write"})
+        del self.device.describe.return_value["operations"]["move"]
+        entry = self.plan(spec).entries[spec.name]
+        self.assertEqual(entry.unavailable_operations, ["move"])
+        self.assertEqual(entry.resources.required, {})
+        self.assertEqual(self.runtime(spec).start(spec.name)["reason"], "operation_unavailable")
+
+    def test_unavailable_effect_is_safe_to_request_and_stop(self):
+        spec = replace(BACKGROUND, dependencies=(op("main"), replace(op("absent", True), availability="optional")))
+        rt = self.runtime(spec)
+        receipt = rt.start(spec.name)
+        run = rt.active[receipt["run_id"]]
+        ctx = run.handler.ctx
+        self.assertFalse(ctx.available("absent"))
+        self.assertIsNone(ctx.try_start("absent", {}))
+        self.assertFalse(run.optional_requests)
+        ctx.stop_optional("absent")
+        rt.tick()
+        self.assertFalse(run.optional_errors)
+        self.assertEqual(rt.resources.snapshot(), {"a": {run.id: "write"}})
 
     def test_invalid_declarations_and_overlaps(self):
         child = replace(FOREGROUND, triggers=(CHILD,))
         for bad, error in (
             (actor("x", optional=("absent",)), "interface missing"),
-            (actor("x", optional=("move", "move")), "duplicate optional"),
+            (replace(BACKGROUND, dependencies=(replace(op("move"), availability="bad"),)), "availability"),
+            (replace(BACKGROUND, dependencies=(replace(stream("x", "out"), availability="optional"),)),
+             "Only operations"),
+            (actor("x", optional=("move", "move")), "duplicate operation"),
             (actor("x", optional=("move", "both")), "overlapping"),
             (actor("x", "main", optional=("all",)), "overlapping"),
-            (replace(BACKGROUND, dependencies=(op("move", 1),)), "boolean"),
-            (replace(BACKGROUND, dependencies=(replace(stream("x", "out"), optional=True),)), "write operations"),
+            (replace(BACKGROUND, dependencies=(replace(op("move"), acquisition="bad"),)), "acquisition"),
+            (replace(BACKGROUND, dependencies=(replace(stream("x", "out"), acquisition="optional"),)), "write operations"),
             (replace(BACKGROUND, execution="immediate"), "root handler"),
             (replace(BACKGROUND, triggers=(EXPLICIT, CHILD)), "root handler"),
             (launch_service("service", Actor, ready_timeout_s=1, dependencies=(op("move", True),)), "root handler"),
@@ -117,8 +144,8 @@ class OptionalTests(unittest.TestCase):
             (replace(BACKGROUND, setup=Call("foreground")), "overlapping"),
             (replace(BACKGROUND, recovery=Call("foreground"),
                      postconditions=(Condition("ok", lambda h: True),)), "overlapping"),
-            (replace(BACKGROUND, resources=ResourcePolicy(yield_to_optional=True)), "finite root"),
-            (replace(BACKGROUND, execution="finite", resources=ResourcePolicy(yield_to_optional=True)), "yielding"),
+            (replace(BACKGROUND, resource_policy=ResourcePolicy(yield_to_optional=True)), "finite root"),
+            (replace(BACKGROUND, execution="finite", resource_policy=ResourcePolicy(yield_to_optional=True)), "yielding"),
         ):
             with self.subTest(error=error, name=bad.name), self.assertRaisesRegex(ValueError, error):
                 self.plan(child, bad)
@@ -132,7 +159,7 @@ class OptionalTests(unittest.TestCase):
             self.plan(SCHEDULER, IDLE, FOREGROUND, loans=(Loan("foreground", "idle_motion"),))
 
     def test_busy_start_no_wait_unauthorized_use_and_late_grant(self):
-        rt = self.runtime(replace(BACKGROUND, resources=ResourcePolicy(wait=True)), FOREGROUND)
+        rt = self.runtime(replace(BACKGROUND, resource_policy=ResourcePolicy(wait=True)), FOREGROUND)
         other = rt.start("foreground")
         run = rt.start("background")
         ctx = rt.by_name("background").handler.ctx
@@ -343,7 +370,7 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(self.trace.count(("adapter", "idle_shift")), 1)
 
     def test_idle_opportunity_survives_a_foreground_timeout_without_republishing(self):
-        waiting = actor("both", "both", resources=ResourcePolicy(wait=True))
+        waiting = actor("both", "both", resource_policy=ResourcePolicy(wait=True))
         listener = actor("listener", listens=(on_event("idle_motion_due", source="scheduler"),))
         rt = self.runtime(SCHEDULER, IDLE, actor("led", "lamp"), waiting, listener)
         rt.start("listener")
@@ -362,7 +389,7 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(len(list(rt.by_name("listener").handler.ctx.observations())), 1)
 
     def test_cancelled_waiter_releases_motion_to_optional_demand_before_deferred_idle(self):
-        waiting = actor("both", "both", resources=ResourcePolicy(wait=True))
+        waiting = actor("both", "both", resource_policy=ResourcePolicy(wait=True))
         rt = self.runtime(SCHEDULER, IDLE, actor("led", "lamp"), waiting, BACKGROUND)
         rt.start("led")
         self.now = 60
@@ -375,7 +402,7 @@ class OptionalTests(unittest.TestCase):
         self.assertNotIn(("adapter", "idle_shift"), self.trace)
 
     def test_unrelated_waiter_does_not_delay_idle(self):
-        waiting = actor("waiting", "lamp", resources=ResourcePolicy(wait=True))
+        waiting = actor("waiting", "lamp", resource_policy=ResourcePolicy(wait=True))
         rt = self.runtime(SCHEDULER, IDLE, actor("led", "lamp"), waiting)
         rt.start("led")
         self.now = 60
@@ -653,7 +680,7 @@ class OptionalTests(unittest.TestCase):
 
     def test_multi_key_conflict_notifies_once_and_waiter_never_takes_partial_group(self):
         rt = self.runtime(actor("background", optional=("both",)), actor("block", "main"),
-                          actor("wait", "all", resources=ResourcePolicy(wait=True)), actor("both", "both"))
+                          actor("wait", "all", resource_policy=ResourcePolicy(wait=True)), actor("both", "both"))
         rt.start("background")
         rt.start("block")
         wait = rt.start("wait")
@@ -695,7 +722,7 @@ class OptionalTests(unittest.TestCase):
         self.assertFalse(rt.resources.loans)
 
     def test_yielding_request_cannot_preempt_an_existing_optional_grant(self):
-        yielding = replace(FOREGROUND, execution="finite", resources=ResourcePolicy(yield_to_optional=True))
+        yielding = replace(FOREGROUND, execution="finite", resource_policy=ResourcePolicy(yield_to_optional=True))
         rt = self.runtime(BACKGROUND, yielding)
         first = rt.start("background")
         self.assertEqual(rt.start("foreground")["reason"], "resource_busy")

@@ -104,22 +104,31 @@ def validate_spec(spec, catalog):
         duration(value)
     if spec.timeout_s is not None:
         duration(spec.timeout_s)
-    if type(spec.resources.yield_to_optional) is not bool:
+    if type(spec.resource_policy.wait) is not bool:
+        raise ValueError("wait must be a boolean")
+    if type(spec.resource_policy.yield_to_optional) is not bool:
         raise ValueError("yield_to_optional must be a boolean")
-    if spec.resources.yield_to_optional and (
+    if spec.resource_policy.yield_to_optional and (
         spec.execution != "finite" or CHILD in spec.triggers or not spec.handler
         or spec.setup or spec.cleanup or spec.recovery
     ):
         raise ValueError("Only finite root handlers without children may yield to optional operations")
+    operations = set()
     for check in spec.dependencies:
-        if type(check.optional) is not bool:
-            raise ValueError("optional must be a boolean")
-        if check.optional:
+        if check.availability not in ("required", "optional") or check.acquisition not in ("required", "optional"):
+            raise ValueError("availability and acquisition must be required or optional")
+        if check.availability == "optional" and check.kind != "operations":
+            raise ValueError("Only operations can have optional availability")
+        if check.kind == "operations":
+            if check.name in operations:
+                raise ValueError(f"duplicate operation {check.name}")
+            operations.add(check.name)
+        if check.acquisition == "optional":
             if check.kind != "operations" or check.access != "write":
                 raise ValueError("Only write operations can have optional claims")
             if not spec.handler or CHILD in spec.triggers or spec.launch or spec.execution == "immediate":
                 raise ValueError("Optional operations require a finite or ongoing non-launch root handler")
-            if spec.resources.yield_to_optional:
+            if spec.resource_policy.yield_to_optional:
                 raise ValueError("A yielding behavior cannot request optional operations")
         if check.metadata is not None:
             Draft202012Validator.check_schema(check.metadata)
@@ -132,7 +141,7 @@ def validate_spec(spec, catalog):
     if spec.triggers == (CHILD,):
         if spec.concurrency_policy in ("reuse", "replace"):
             raise ValueError("Child-only behaviors cannot reuse or replace roots")
-        if spec.resources != ResourcePolicy():
+        if spec.resource_policy != ResourcePolicy():
             raise ValueError("Child-only behaviors use parent grants and cannot set root resource policies")
     if spec.recovery is not None and not spec.postconditions:
         raise ValueError("Recovery requires a postcondition to verify")

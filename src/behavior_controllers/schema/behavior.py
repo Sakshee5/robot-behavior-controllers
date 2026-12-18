@@ -27,7 +27,7 @@ class Behavior:
     listens: tuple[Trigger, ...] = ()
     emits: dict[str, dict] = field(default_factory=dict)
     configuration: dict = field(default_factory=dict)
-    resources: ResourcePolicy = field(default_factory=ResourcePolicy)
+    resource_policy: ResourcePolicy = field(default_factory=ResourcePolicy)
     concurrency_policy: str = "reject"
     max_instances: int = 1
 

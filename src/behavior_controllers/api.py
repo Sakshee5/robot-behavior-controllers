@@ -108,6 +108,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "started_at_unix",
                                 "failure_phase",
                                 "child_run_ids",
+                                "resources",
                                 "optional_held",
                                 "optional_errors",
                             )

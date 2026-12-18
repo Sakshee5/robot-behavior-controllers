@@ -93,17 +93,17 @@ class ProfileTests(OfflineTestCase):
             DependencyCheck("streams", "camera.rgbd", "aligned-rgbd.v1", access="read"),
             DependencyCheck("streams", "camera.pointcloud", "xyz-metres.v1", access="read"),
             DependencyCheck("streams", "audio.input", "mono-f32.v1", access="read"),
-            DependencyCheck("operations", "audio.output", "empty.v1", "mono-f32.v1", "write"),
+            DependencyCheck("operations", "play_audio", "empty.v1", "mono-f32.v1", "write"),
         )
         spec = replace(CATALOG["acknowledge"], name="devices", dependencies=checks)
         entry = self.plan(["devices"], providers, {"devices": spec}).entries["devices"]
         self.assertEqual(entry.ports["camera.rgbd"], "robot")
         for check in checks:
-            self.assertEqual(entry.claims[check.name], check.access)
+            self.assertEqual(entry.resources.required["audio.output" if check.name == "play_audio" else check.name], check.access)
 
     def test_shared_camera_and_exclusive_dance_claims(self):
         plan, factory = local_plan()
-        self.assertEqual(plan.entries["follow_object"].claims, {"camera.rgb": "read", "lamp.motion": "write"})
+        self.assertEqual(plan.entries["follow_object"].resources.required, {"camera.rgb": "read", "lamp.motion": "write"})
         robot = plan.providers["robot"].robot
         with Runtime(plan, factory) as rt:
             dance = rt.start("dance_gangnam")
@@ -317,12 +317,12 @@ class ProfileTests(OfflineTestCase):
     def test_laptop_launches_voice_and_lends_the_speaker_on_request(self):
         plan, factory = local_plan()
         music = plan.entries["play_music"]
-        self.assertEqual(music.claims, {"audio.output": "write"})
-        self.assertEqual(music.optional_claims, {"sway": {"lamp.motion": "write"}})
-        self.assertEqual(music.borrows_from, {"voice_session"})
-        self.assertFalse(plan.entries["search_music"].claims)
+        self.assertEqual(music.resources.required, {"audio.output": "write"})
+        self.assertEqual(music.resources.optional, {"sway": {"lamp.motion": "write"}})
+        self.assertEqual(music.resources.borrows_from, {"voice_session": ["audio.output"]})
+        self.assertFalse(plan.entries["search_music"].resources.required)
         speaker = plan.providers["robot"].robot.speaker
-        with patch("behavior_controllers.behaviors.play_music.behavior.Worker") as worker, Runtime(plan, factory) as rt:
+        with patch("behavior_controllers.behaviors.play_music.handler.Worker") as worker, Runtime(plan, factory) as rt:
             worker.assert_not_called()
             speaker.play.assert_not_called()
             speaker.stream.assert_called_once()

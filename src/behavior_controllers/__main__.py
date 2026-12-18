@@ -8,12 +8,13 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .deployment import DEFAULT_MODEL, build
+from .inspection import export_resolved
 from .runtime.controller import Runtime
 
 
 def main():
     parser = argparse.ArgumentParser(description="Run a robot behavior profile")
-    parser.add_argument("command", choices=("check", "ready", "serve"))
+    parser.add_argument("command", choices=("check", "export", "ready", "serve"))
     parser.add_argument("profile", type=Path, help="Same robot/config as robot serve, or a YAML path")
     parser.add_argument("--robot-port", type=int, default=8764, help="Local robot service port")
     parser.add_argument("--adapter", help="Installed adapter name (optional when only one is installed)")
@@ -25,6 +26,9 @@ def main():
     try:
         load_dotenv(Path.cwd() / ".env", override=False, encoding="utf-8-sig")
         plan, factory = build(args.profile, model=args.model, robot_port=args.robot_port, adapter=args.adapter)
+        if args.command == "export":
+            print(export_resolved(plan, Path("build/resolved")))
+            return
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))
             return

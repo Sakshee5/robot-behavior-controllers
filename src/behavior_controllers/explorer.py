@@ -4,6 +4,7 @@ import inspect
 import json
 from pathlib import Path
 
+from .inspection import resource_matrix
 from .schema.behavior import Behavior
 from .schema.composition import Call
 
@@ -27,11 +28,11 @@ def features(spec):
                   "listens", "delegates", "emits", "provides", "configuration"):
         if getattr(spec, field):
             used.add(field)
-    if spec.resources.wait:
+    if spec.resource_policy.wait:
         used.add("wait")
-    if spec.resources.yield_to_optional:
+    if spec.resource_policy.yield_to_optional:
         used.add("yield_to_optional")
-    if any(check.optional for check in spec.dependencies):
+    if any(check.acquisition == "optional" for check in spec.dependencies):
         used.add("optional operations")
     if spec.max_instances > 1:
         used.add("multiple instances")
@@ -80,9 +81,9 @@ def catalog(plan, *, include_source=False):
         steps = declaration.pop("composition")
         used = features(spec)
         for field in ("interrupts", "interruptible_by"):
-            if getattr(entry, field):
+            if getattr(entry.resources, field):
                 used.add(field)
-        if entry.lends_to or entry.borrows_from:
+        if entry.resources.lends_to or entry.resources.borrows_from:
             used.add("loans")
         entries[name] = dict(
             declaration, steps=steps,
@@ -104,7 +105,8 @@ def catalog(plan, *, include_source=False):
                 if peer != name and any(t.kind == "event" and t.event == event and t.source in ("", name)
                                         for t in (*other.spec.triggers, *other.spec.listens))
             ]
-    return {"robot": plan.robot, "config": plan.config, "entries": entries, "defaults": sorted(DEFAULT_FEATURES)}
+    return {"robot": plan.robot, "config": plan.config, "entries": entries,
+            "matrix": resource_matrix(plan), "defaults": sorted(DEFAULT_FEATURES)}
 
 
 def render(plan, *, include_source=False):

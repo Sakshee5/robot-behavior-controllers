@@ -1,11 +1,6 @@
 from ...schema.behavior import Behavior
-from ..helpers.reminder_command import REMINDERS, ReminderCommand
-
-
-class ListReminders(ReminderCommand):
-    def poll(self):
-        return {"reminders": self.reminders.listing()}
-
+from ..helpers.reminder_command import REMINDERS
+from .handler import ListReminders
 
 SPEC = Behavior(
     "list_reminders", "immediate", ListReminders,

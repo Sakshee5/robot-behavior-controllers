@@ -44,19 +44,14 @@ Use `metadata=` on a stream or operation to validate its descriptor against a JS
 
 ## Add a handler using the existing lifecycle
 
-This example reads the lamp's neutral flag and returns it. It also publishes a named event for other behaviors. Create `src/behavior_controllers/behaviors/read_neutral/` with an empty `__init__.py` and save this code as `behavior.py`.
+Keep the declaration in `behavior.py`. Put custom handler classes in `handler.py` beside it, or import a shared handler from `helpers/`. For a family of behaviors, each registered name has one declaration. Keep deployment permissions in the profile. The [resolved YAML](behavior-contract.md#reading-a-resolved-behavior) is generated from these sources.
+
+When migrating a declaration, rename `resources=ResourcePolicy(...)` to `resource_policy=ResourcePolicy(...)`. Replace `optional=True` on operations with `acquisition="optional"`. Set `availability="optional"` too if the adapter may omit the operation. The flag on `Call(..., optional=True)` still controls child failure handling.
+
+Create `src/behavior_controllers/behaviors/read_neutral/`. In `handler.py`, read the lamp's neutral flag and publish it as an event.
 
 ```python
 from ...runtime.handler import BehaviorHandler
-from ...schema.behavior import Behavior
-from ...schema.dependencies import stream
-
-STATE = {
-    "type": "object",
-    "properties": {"neutral": {"type": "boolean"}},
-    "required": ["neutral"],
-    "additionalProperties": False,
-}
 
 
 class ReadNeutral(BehaviorHandler):
@@ -65,7 +60,21 @@ class ReadNeutral(BehaviorHandler):
         result = {"neutral": state["is_neutral"]}
         self.ctx.emit("pose_checked", result)
         return result
+```
 
+In `behavior.py`, declare the stream, handler and result schema.
+
+```python
+from ...schema.behavior import Behavior
+from ...schema.dependencies import stream
+from .handler import ReadNeutral
+
+STATE = {
+    "type": "object",
+    "properties": {"neutral": {"type": "boolean"}},
+    "required": ["neutral"],
+    "additionalProperties": False,
+}
 
 SPEC = Behavior(
     name="read_neutral",
@@ -105,11 +114,11 @@ Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
 
 Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a required operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and required handles and call the base method as needed. A start failure may leave initialization incomplete.
 
-For live data, use `launch_service` from `schema.behavior` with a handler, `ready_timeout_s` and a `provides` schema ID. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. The consumer declares `ready("detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/behavior.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
+For live data, use `launch_service` from `schema.behavior` with a handler, `ready_timeout_s` and a `provides` schema ID. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. The consumer declares `ready("detect_objects", "object-tracks.v1")` and reads `self.ctx.output("detect_objects")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/handler.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
 
 ### Use an optional operation
 
-This example counts distinct camera frames. Every hundredth frame it requests one blink. If the LED is busy the monitor skips the blink and keeps counting. Register the example as a root to try it with the lamp adapter.
+This example counts distinct camera frames. Every hundredth frame it requests one blink. If the adapter lacks `blink` or the LED is busy, the monitor skips the blink and keeps counting. The example shows the handler and declaration together. Register the example as a root to try it with the lamp adapter.
 
 ```python
 from ...runtime.handler import BehaviorHandler
@@ -136,7 +145,7 @@ SPEC = Behavior(
     "monitor", "ongoing", Monitor,
     dependencies=(
         stream("camera.rgb", "bgr8.v1"),
-        playback("blink", optional=True),
+        playback("blink", availability="optional", acquisition="optional"),
     ),
 )
 ```
@@ -156,7 +165,7 @@ preconditions=(
 )
 ```
 
-This example checks for a target before acquiring motion and verifies the pose after setup. The runtime evaluates each predicate once at its specified time. If a target can change during a wait, recheck it before acting, as [Greet person](../src/behavior_controllers/behaviors/greet_person/behavior.py) does.
+This example checks for a target before acquiring motion and verifies the pose after setup. The runtime evaluates each predicate once at its specified time. If a target can change during a wait, recheck it before acting, as [Greet person](../src/behavior_controllers/behaviors/greet_person/handler.py) does.
 
 **Migrating an existing behavior** — Add `after_setup=True` to any precondition that relied on the old timing. The flag applies only to preconditions. Conditions on branches, invariants and postconditions retain their original timing.
 
@@ -164,7 +173,7 @@ This example checks for a target before acquiring motion and verifies the pose a
 
 Use `invariants` for conditions that must hold on entry to `RUNNING`, on each active tick including `SUSPENDED`, and before accepting a result. The first check runs **before** `start()`. Initialize any state it needs in `prepare()` or account for startup in the predicate. The [camera workers](../src/behavior_controllers/behaviors/helpers/camera_worker.py) allow time for the first frame, then check the age of each scene.
 
-When a worker publishes data asynchronously, make the checks and the action use the same observation. [Follow object](../src/behavior_controllers/behaviors/follow_object/behavior.py) caches one scene for its two tracking invariants and steering, then discards it at each poll, including while motion is lent.
+When a worker publishes data asynchronously, make the checks and the action use the same observation. [Follow object](../src/behavior_controllers/behaviors/follow_object/handler.py) caches one scene for its two tracking invariants and steering, then discards it at each poll, including while motion is lent.
 
 ## Set up a dance before playback
 

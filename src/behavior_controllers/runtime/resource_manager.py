@@ -31,11 +31,24 @@ class ResourceManager:
 
     def foreground_busy(self, key):
         """Optional effects and yielding idle work need not suppress a foreground alert."""
-        return any(key in owner.entry.claims and not owner.spec.resources.yield_to_optional
+        return any(key in owner.entry.resources.required and not owner.spec.resource_policy.yield_to_optional
                    for owner in self.owners.get(key, ()))
 
     def snapshot(self):
         return {key: {run.id: mode for run, mode in owners.items()} for key, owners in self.owners.items()}
+
+    def for_run(self, run):
+        """Report present ownership separately from permissions in the plan."""
+        held = ({key: owners[run] for key, owners in self.owners.items() if run in owners}
+                if not run.parent else dict(self.delegations.get(run, {})))
+        borrowed, lent = {}, {}
+        for key, (owner, borrower) in self.loans.items():
+            if run is borrower:
+                borrowed[key] = {"name": owner.name, "run_id": owner.id}
+            if run is owner:
+                lent[key] = {"name": borrower.name, "run_id": borrower.id}
+        return {"held": held, "borrowed_from": borrowed, "lent_to": lent,
+                "optional_held": sorted(run.optional_handles), "optional_errors": dict(run.optional_errors)}
 
     def permits(self, run, key, mode):
         if run.parent:
@@ -52,9 +65,9 @@ class ResourceManager:
         """Protect the whole request while an interruption or wait is outstanding."""
         for run in active:
             if (run.phase != Phase.ACQUIRING or run.parent or run.cancel_reason
-                    or run.spec.resources.yield_to_optional):
+                    or run.spec.resource_policy.yield_to_optional):
                 continue
-            other = run.entry.claims
+            other = run.entry.resources.required
             if any(key in other and "write" in (mode, other[key]) for key, mode in claims.items()):
                 return True
         return False
@@ -68,7 +81,7 @@ class ResourceManager:
             if run.cancel_reason or run.phase not in (Phase.RUNNING, Phase.SUSPENDED):
                 continue
             for name, arguments in demand.items():
-                claims = run.entry.optional_claims[name]
+                claims = run.entry.resources.optional[name]
                 if self.foreground_pending(active, claims):
                     continue
                 conflicts = {
@@ -77,7 +90,7 @@ class ResourceManager:
                     if "write" in (mode, held)
                 }
                 if conflicts:
-                    if all(owner.spec.resources.yield_to_optional for owner in conflicts):
+                    if all(owner.spec.resource_policy.yield_to_optional for owner in conflicts):
                         for owner in conflicts:
                             owner.cancel("interrupted")
                     continue
@@ -119,7 +132,7 @@ class ResourceManager:
 
     def _release_optional(self, run, name):
         del run.optional_handles[name]
-        for key in run.entry.optional_claims[name]:
+        for key in run.entry.resources.optional[name]:
             del self.owners[key][run]
             self._mark_free(key, run)
         run.record(f"relinquished:{name}")
@@ -140,7 +153,7 @@ class ResourceManager:
             try:
                 self.stop_optional(run, name)
             except BehaviorFailure as exc:
-                self.unsafe_outputs.update(key for key, mode in run.entry.optional_claims[name].items()
+                self.unsafe_outputs.update(key for key, mode in run.entry.resources.optional[name].items()
                                            if mode == "write")
                 errors.append(str(exc))
         if errors:
@@ -153,35 +166,35 @@ class ResourceManager:
 
     def acquire(self, run):
         if run.parent:
-            claims = run.entry.claims
+            claims = run.entry.resources.required
             if not all(self.permits(run.parent, r, mode) for r, mode in claims.items()):
                 raise BehaviorFailure("delegation_conflict")
             self.delegations[run] = claims
             return
 
-        rules = run.entry.interrupts
+        rules = run.entry.resources.interrupts
         loans = defaultdict(set)
         revoke = {}  # Ordered set of (owner, operation), even for multiple conflicting keys.
         blocked, interrupts = set(), set()
-        for key, mode in run.entry.claims.items():
+        for key, mode in run.entry.resources.required.items():
             for owner, held in self.owners.get(key, {}).items():
                 if mode == held == "read":
                     continue
                 optional = next((name for name in owner.optional_handles
-                                 if key in owner.entry.optional_claims[name]), None)
+                                 if key in owner.entry.resources.optional[name]), None)
                 if optional is not None:
-                    if run.spec.resources.yield_to_optional:
+                    if run.spec.resource_policy.yield_to_optional:
                         blocked.add(owner.id)
                     else:
                         revoke[owner, optional] = None
                 elif (
                     run.requested and held == mode == "write"
                     and key not in self.loans
-                    and run.name in owner.entry.lends_to
+                    and run.name in owner.entry.resources.lends_to
                     and self._live_lender(owner)
                 ):
                     loans[owner].add(key)
-                elif owner.name in rules and (run.requested or rules[owner.name]):
+                elif owner.name in rules and (run.requested or rules[owner.name].automatic):
                     interrupts.add(owner)
                 else:
                     blocked.add(owner.id)
@@ -234,7 +247,7 @@ class ResourceManager:
                 self.loans[key] = (owner, run)
             owner.transition(Phase.SUSPENDED)
             owner.record("lent")
-        for key, mode in run.entry.claims.items():
+        for key, mode in run.entry.resources.required.items():
             self.owners[key][run] = mode
 
     def release(self, run):

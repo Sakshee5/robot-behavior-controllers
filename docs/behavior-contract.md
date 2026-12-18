@@ -1,6 +1,6 @@
 # Behavior contract and lifecycle
 
-A **capability** is an operation published by a robot adapter, such as `nod`. A **behavior** describes a task, the resources and inputs it needs, and how to decide whether it finished correctly. A **run** is one invocation. Each run gets a new handler and receipt unless an eligible request reuses an existing run.
+A **capability** is something a robot can do. The adapter exposes it as a callable **operation**, such as `nod`. A **resource** is something the controller coordinates access to, such as `lamp.motion`. A **claim** specifies read or write access to one resource. A **behavior** describes a task, the resources and inputs it needs, and how to decide whether it finished correctly. A **run** is one invocation. Each run gets a new handler and receipt unless an eligible request reuses an existing run.
 
 For a first walkthrough, see [The lifecycle of a behavior](lifecycle.md). To implement one, see [Adding a new behavior](adding-a-behavior.md). For the transport and resource names, see [adapter v1](adapter-v1.md).
 
@@ -20,7 +20,7 @@ The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines
 | `delegates` | Allowlist of behaviors a launch service can request as independent roots through `ctx.request()` |
 | `configuration` | Handler constants, including thresholds and counts. Treat these as read-only. |
 | `provides`, `ready_timeout_s` | Live output schema ID and bounded startup wait for a launch service |
-| `resources`, `concurrency_policy`, `max_instances` | Resource arbitration, duplicate handling and per-name capacity |
+| `resource_policy`, `concurrency_policy`, `max_instances` | Resource arbitration, duplicate handling and per-name capacity |
 | `setup`, `cleanup`, `recovery` | Optional child steps available with either implementation |
 | `preconditions`, `invariants`, `postconditions` | Tuples of named read-only predicates, each receiving the current handler |
 | `acquisition_timeout_s`, `timeout_s`, `cleanup_timeout_s`, `recovery_timeout_s` | Seconds on the monotonic clock. Admission, cleanup and recovery default to five seconds each. Work defaults to no deadline. |
@@ -112,6 +112,41 @@ Profiles load at startup. After editing YAML, restart the affected service and r
 
 `ready` and `serve` start [voice](communication.md#voice-sessions-and-permissions) when the laptop profile is awake. Use [a profile without voice](getting-started.md#run-without-voice) to omit the session.
 
+## Reading a resolved behavior
+
+| Question | Where to look |
+|---|---|
+| What does the task do? | The `Behavior` declaration in `behavior.py` identifies operations, arguments, triggers, lifecycle checks and local `resource_policy`. Custom code runs in `handler.py`. |
+| What does an operation access? | Each SDK manifest lists its `claims`. Both `play_audio` and `stream_audio` write `audio.output`. |
+| Who may take over? | The [profile](../profiles/lamp_noodle/laptop.yaml) selects behaviors and grants directional loans and interruptions. |
+| What does this deployment allow? | The [resolver](../src/behavior_controllers/runtime/dependency_resolver.py) combines the above into one `ResolvedBehavior` per entry, including child requirements. |
+| What is happening now? | A [run receipt](api.md#resource-fields) shows current ownership and active loans. |
+
+Generate [offline YAML](lifecycle.md#offline-explorer) or use `uv run behaviors export lamp_noodle/laptop` with the adapter service running. Both write to `build/resolved/lamp_noodle/laptop/`. Read `resources.yaml` to compare behaviors, then open e.g. `play_music.yaml` to inspect one declaration. Regenerate after changes. These files are generated views and the runtime reads the Python declarations and profile.
+
+The laptop profile resolves `play_music` to this resource section.
+
+```yaml
+resources:
+  policy:
+    wait: false
+    yield_to_optional: false
+  required:
+    audio.output: write
+  optional:
+    sway:
+      lamp.motion: write
+  lends_to: {}
+  borrows_from:
+    voice_session: [audio.output]
+  interrupts: {}
+  interruptible_by: {}
+```
+
+The dependency list shows the operations that produced these claims. `unavailable_operations` lists optional interfaces the adapter omitted. When `sway` is absent, the optional map is empty. The speaker appears once even though the handler chooses between two required audio interfaces.
+
+A **loan** transfers overlapping required writes temporarily. The lender and borrower see the same resource names under `lends_to` and `borrows_from`. An **interruption** cancels the entire conflicting owner. Both sides see the conflicting resources and `automatic` flag under `interrupts` and `interruptible_by`. Stopping an optional effect releases only that effect. Its handler can ask again later.
+
 ## Resource ownership and concurrency
 
 A [controller profile](#profiles) is a YAML mapping with a nonempty `behaviors` list. Only `loans`, `interrupts` and `sleep` may accompany it. Omitting the resource rules grants no loans or interruptions. This subset of the [laptop profile](../profiles/lamp_noodle/laptop.yaml) allows a nod during tracking.
@@ -158,12 +193,23 @@ See [resource tests](../tests/test_resources.py) for loans, rollback, interrupti
 
 ### Optional operations
 
-Declare `operation(..., access="write", optional=True)` for an effect the primary task can do without. Resolution still checks the adapter interface, schema, access and metadata. The declaration alone never reserves an output, starts an effect or displaces idle motion.
+Use two independent settings on `operation()` or `playback()`. Both default to `"required"`.
+
+| `availability` | `acquisition` | If the adapter omits the operation | If the operation is present |
+|---|---|---|---|
+| required | required | Reject the plan | Reserve its claims before setup. Use `ctx.start()`. |
+| required | optional | Reject the plan | Request an effect with `ctx.try_start()` when needed. |
+| optional | required | Skip the missing interface. Guard calls with `ctx.available(name)`. | Reserve its claims before setup. Use `ctx.start()`. |
+| optional | optional | Skip the missing interface. `ctx.try_start()` returns `None`. | Request an effect with `ctx.try_start()` when needed. |
+
+A present interface always has to pass schema, access and metadata checks. `ctx.available(name)` describes adapter support. `ctx.has_optional(name)` tells you whether the run currently holds an effect. The restrictions below apply to optional acquisition.
+
+For example, [music](../src/behavior_controllers/behaviors/play_music/behavior.py) declares `playback("sway", availability="optional", acquisition="optional")`. A speaker-only robot can play the song. A lamp can sway during playback, stop swaying for a nod, then request motion again. The speaker loan from voice is a separate profile rule.
 
 **Requesting an effect**
 
 1. Check whether the primary task has finished. If it has, return the result.
-2. Call `ctx.try_start(name, arguments)` when the effect is wanted. It returns the current handle if active. Otherwise it returns `None` and requests one attempt at the end of this controller pass. Arguments are copied. The last request for that name wins. An active handle keeps its original arguments.
+2. Call `ctx.try_start(name, arguments)` when the effect is wanted. It returns the current handle if active. If available but inactive, it returns `None` and requests one attempt at the end of this controller pass. Arguments are copied. The last request for that name wins. An active handle keeps its original arguments.
 3. Request again on a later poll if the effect is still wanted. Busy requests expire. An active operation runs until completion, preemption, explicit stop or exit even if the handler stops requesting it. Calling on every poll repeats the effect after completion.
 4. Use `ctx.has_optional(name)` to check current ownership. Use `ctx.stop_optional(name)` to withdraw pending demand, cancel a live operation or reset a failed effect. The runtime owns the handle and polls it before each work poll. Keep the primary handle separate. Direct `ctx.start()` is reserved for required operations.
 
@@ -194,7 +240,7 @@ An adapter start error or poll failure records `optional_failed:<name>` and an e
 
 A failed stop during transfer rejects the requester, fails the affected owner and faults the controller. The manager calls `lend(..., False)` in reverse order on the remaining live lenders so they can undo preparation. It skips the failed owner even when that owner also prepared a loan. Finalization retries the failed stop and drains the other groups. An unconfirmed stop during finalization requires assistance.
 
-`GET /api/v1/actions` exposes required `claims` and grouped `optional_claims`. Receipts report `optional_held` and `optional_errors`, with `acquired:<name>` and `relinquished:<name>` in the timeline. `GET /api/v1/resources` includes all current ownership. Explorer shows declarations under Acquiring. Studio shows active grants and effect errors. See [regression tests](../tests/test_optional_resources.py).
+`GET /api/v1/actions` exposes `resources.required` and `resources.optional` grouped by operation. The [resolved view](#reading-a-resolved-behavior) connects each operation to its claims. Receipts report `optional_held` and `optional_errors`, with `acquired:<name>` and `relinquished:<name>` in the timeline. `GET /api/v1/resources` includes all current ownership. Explorer shows declarations under Acquiring. Studio shows active grants and effect errors. See [regression tests](../tests/test_optional_resources.py).
 
 ### YAML anchors and aliases
 

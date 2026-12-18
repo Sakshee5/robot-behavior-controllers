@@ -1,12 +1,7 @@
 from ...scheduling.reminders import CREATE
 from ...schema.behavior import Behavior
-from ..helpers.reminder_command import REMINDERS, ReminderCommand
-
-
-class SetReminder(ReminderCommand):
-    def poll(self):
-        return self.reminders.create(self.arguments)
-
+from ..helpers.reminder_command import REMINDERS
+from .handler import SetReminder
 
 SPEC = Behavior(
     "set_reminder", "immediate", SetReminder,

@@ -1,4 +1,7 @@
 from dataclasses import dataclass, field
+from typing import Literal
+
+Requirement = Literal["required", "optional"]
 
 
 @dataclass(frozen=True)
@@ -9,12 +12,14 @@ class DependencyCheck:
     input: str = ""
     access: str = ""
     metadata: dict | None = field(default=None, hash=False)
-    optional: bool = False
+    availability: Requirement = "required"
+    acquisition: Requirement = "required"
 
 
-def operation(name, *, output, access, input="empty.v1", metadata=None, optional=False):
-    """Optional operations still require a compatible interface at resolution."""
-    return DependencyCheck("operations", name, output, input, access, metadata, optional)
+def operation(name, *, output, access, input="empty.v1", metadata=None,
+              availability: Requirement = "required", acquisition: Requirement = "required"):
+    """Availability checks the interface at resolution. Acquisition reserves its resources at runtime."""
+    return DependencyCheck("operations", name, output, input, access, metadata, availability, acquisition)
 
 
 def stream(name, output, *, metadata=None):

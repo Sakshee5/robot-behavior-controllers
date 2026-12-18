@@ -11,6 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import yaml
+
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.profiles import profile
 from scripts import render_behavior_diagram as exporter
@@ -34,12 +36,25 @@ class ExplorerExportTests(unittest.TestCase):
                 entries = render()
                 self.assertCountEqual(entries, CATALOG)
                 self.assertIn("dance_gangnam", entries["voice_session"]["resources"]["lends_to"])
-                self.assertEqual(entries["play_music"]["resources"]["borrows_from"], ["voice_session"])
+                self.assertEqual(entries["play_music"]["resources"]["borrows_from"],
+                                 {"voice_session": ["audio.output"]})
                 self.assertFalse(entries["search_music"]["resources"]["borrows_from"])
                 target = str(exporter.DEFAULT_PROFILE)
                 deployed = render(target)
                 self.assertCountEqual(deployed, profile(target).names)
                 self.assertEqual(deployed["voice_session"], entries["voice_session"])
+                directory = output.parent / "resolved" / "lamp_noodle" / "laptop"
+                matrix = yaml.safe_load((directory / "resources.yaml").read_text(encoding="utf8"))["behaviors"]
+                self.assertCountEqual(matrix, deployed)
+                for name, entry in deployed.items():
+                    spec = yaml.safe_load((directory / f"{name}.yaml").read_text(encoding="utf8"))
+                    self.assertEqual(spec["resources"], entry["resources"])
+                    self.assertEqual(spec["dependencies"], entry["dependencies"])
+                self.assertEqual(matrix["play_music"]["access"]["lamp.motion"], "optional write (sway)")
+                self.assertNotIn("follow_object", matrix["play_music"]["required_conflicts"])
+                self.assertEqual(matrix["play_music"]["required_conflicts"]["dance_gangnam"], ["audio.output"])
+                self.assertEqual(matrix["acknowledge"]["interrupts"]["idle_motion"],
+                                 {"resources": ["lamp.motion"], "automatic": True})
                 previous = output.read_bytes()
                 with self.assertRaises(FileNotFoundError):
                     render(str(Path(folder) / "robot" / "missing.yaml"))

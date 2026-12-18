@@ -324,7 +324,7 @@ class ContractTests(unittest.TestCase):
     def test_child_only_policies_and_removed_dependency(self):
         for options in (
             {"concurrency_policy": "reuse"}, {"concurrency_policy": "replace"},
-            {"resources": ResourcePolicy(wait=True)},
+            {"resource_policy": ResourcePolicy(wait=True)},
         ):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, "Child-only"):
                 self.runtime(Behavior("leaf", handler=Done, triggers=(CHILD,), **options))

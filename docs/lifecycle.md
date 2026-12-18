@@ -246,6 +246,7 @@ Open **Explorer** in Behavior Studio or visit [the lifecycle explorer](http://12
 - **Acquiring** separates required reservations from [optional operations](behavior-contract.md#optional-operations). A handler requests an effect with `ctx.try_start()` after checking its primary task. Studio shows held outputs and effect failures. Foreground work can take an optional output while the original run continues.
 - **Running** shows invariants and their failure reasons. **Follow object** keeps checking the original target while motion is on loan. Open **Suspended** to see those checks. Both camera detectors check for stalled scenes after the first frame.
 - Links below the flow show related behaviors. **Follow object** needs **Detect objects** to be ready and can lend motion control to **Acknowledge**. These behaviors run separately.
+- Open **Contract usage → Resource matrix** to compare required reads and writes, optional effects and conflicting roots. Select a behavior to inspect its acquisition rules. The matrix shows potential conflicts before loans and interruptions. Shared reads can coexist.
 - Under **Contract usage**, the loans row counts both lenders and borrowers. A child trigger grants permission, while **Called by** shows actual declarations. The counts exclude a handler’s Python checks and `close()` hook from declared postconditions and cleanup. Review notes flag events without subscribers. The resolver rejects invalid interruption rules.
 
 ### Offline Explorer
@@ -255,6 +256,8 @@ For the **full offline catalog**, run this from the controller checkout with the
 ```powershell
 uv run python scripts/render_behavior_diagram.py
 ```
+
+The export writes a [resolved YAML](behavior-contract.md#reading-a-resolved-behavior) file for each behavior and a `resources.yaml` index beside the HTML under `resolved/lamp_noodle/laptop-full-catalog/`. Pass `lamp_noodle/laptop` to export only that deployment under `resolved/lamp_noodle/laptop/`.
 
 Open `build/behavior-explorer.html`. After changing behaviors, schemas, profiles or the Explorer UI, rerun the command and refresh the browser. Each successful export replaces the same file. If validation fails, the previous export stays available.
 

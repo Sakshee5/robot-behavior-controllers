@@ -34,6 +34,21 @@ The actions and state responses share a `catalog_id` for each controller instanc
 
 The laptop profile exposes 24 explicit behaviors. Studio groups search and playback under **Play music**, giving 23 actions in the sidebar. Both `neutral` and `droop` also accept child calls. Dances use `neutral` during setup, and `rest` uses `droop` before sleep. See [Choose triggers](adding-a-behavior.md#choose-triggers) for the available start permissions.
 
+## Resource fields
+
+Inspect the resolved plan and the live receipt separately.
+
+```powershell
+$music = (Invoke-RestMethod "$base/actions").behaviors.play_music
+$music.dependencies | Select-Object name, availability, acquisition, available, claims
+$music.resources | ConvertTo-Json -Depth 8
+(Invoke-RestMethod "$base/runs/$($run.run_id)").resources
+```
+
+The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior) lists requirements and permissions. A receipt reports `resources.held` (root reservations or a child grant), `borrowed_from` and `lent_to` keyed by resource with the other run's name and ID, plus `optional_held` and `optional_errors`. Completed runs have released ownership. The two optional fields also remain at receipt level for existing readers.
+
+**Migration.** Update catalog clients from `claims` and `optional_claims` to `resources.required` and `resources.optional`. Read `wait` and `yield_to_optional` under `resources.policy`. Relationship lists are now maps keyed by peer. Read `resources.interrupts[owner].automatic` instead of `automatic_interrupts`. Operation dependencies now expose `availability` and `acquisition`. Adapter operation names changed from `audio.output` and `audio.stream` to `play_audio` and `stream_audio`. The speaker resource remains `audio.output`. Update the SDK and controller together.
+
 ## Follow an object
 
 ```powershell

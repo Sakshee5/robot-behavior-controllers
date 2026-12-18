@@ -33,7 +33,7 @@ def acquire(run):
             run.acquired = True
             return
         except BehaviorFailure as exc:
-            waiting = exc.reason == "resource_busy" and run.spec.resources.wait
+            waiting = exc.reason == "resource_busy" and run.spec.resource_policy.wait
             if exc.reason == "interrupt_pending" or waiting:
                 yield
             else:
