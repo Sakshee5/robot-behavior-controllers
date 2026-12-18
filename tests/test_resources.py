@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
-from behavior_controllers.schema.behavior import Activation, Behavior, Execution
+from behavior_controllers.schema.behavior import Activation, Behavior, Execution, settings
 from behavior_controllers.schema.composition import Call, parallel
 from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
 from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy, Resources
@@ -30,7 +30,7 @@ def writer(name, *keys, triggers=(EXPLICIT,), **policy):
         name=name,
         execution=Execution(type="ongoing", handler=Writer),
         activation=Activation(triggers=triggers),
-        configuration={"keys": keys},
+        configuration=settings(keys={"type": "array", "items": {"type": "string"}, "default": list(keys)}),
         dependencies=Dependencies(operations=(DependencyCheck("operations", name, "out", "in", "write"),)),
         resources=Resources(policy=ResourcePolicy(**policy)),
     )
@@ -44,7 +44,7 @@ class ResourceTests(unittest.TestCase):
             spec.name: {
                 "input": "in",
                 "output": "out",
-                "claims": dict.fromkeys(spec.configuration["keys"], "write"),
+                "claims": dict.fromkeys(spec.configuration.values["keys"], "write"),
             }
             for spec in specs
             if spec.execution.handler

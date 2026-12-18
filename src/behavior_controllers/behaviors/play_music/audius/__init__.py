@@ -11,6 +11,15 @@ BASE = "https://api.audius.co/v1"
 TRACK_ID = r"^[a-zA-Z0-9_-]{1,64}$"
 
 
+PROVIDER_FAILURES = {
+    "audius_rate_limited": "The music provider is rate limiting requests.",
+    "audius_unavailable": "The music provider could not be reached.",
+    "audius_timeout": "The music provider timed out.",
+    "music_worker_stopped": "The music worker exited without a response.",
+}
+SEARCH_FAILURES = {**PROVIDER_FAILURES, "invalid_audius_response": "Search returned malformed data."}
+
+
 class SecureRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         url = urlsplit(newurl)

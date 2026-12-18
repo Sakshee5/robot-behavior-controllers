@@ -179,7 +179,7 @@ class OptionalTests(unittest.TestCase):
                  execution=Execution(composition=Call("foreground")),
                  dependencies=Dependencies(operations=(op("lamp", True),)),
              ), "root handler"),
-            (replace(BACKGROUND, lifecycle=Lifecycle(cleanup=Call("foreground", optional=True))), "overlapping"),
+            (replace(BACKGROUND, lifecycle=Lifecycle(cleanup=Call("foreground", on_failure="continue"))), "overlapping"),
             (replace(BACKGROUND, lifecycle=Lifecycle(setup=Call("foreground"))), "overlapping"),
             (replace(
                  BACKGROUND,
@@ -479,7 +479,7 @@ class OptionalTests(unittest.TestCase):
             child,
             Behavior(
                 name="parent",
-                execution=Execution(composition=Call("foreground", optional=True)),
+                execution=Execution(composition=Call("foreground", on_failure="continue")),
             ),
         )
         bg = rt.start("background")
@@ -830,7 +830,7 @@ class OptionalTests(unittest.TestCase):
         leaf = actor("leaf", "main", activation=Activation(triggers=(CHILD,)))
         tree = Behavior(
             name="tree",
-            execution=Execution(composition=Call("leaf", optional=True)),
+            execution=Execution(composition=Call("leaf", on_failure="continue")),
             activation=Activation(triggers=(CHILD,)),
         )
         for optional in [(), ("move",)]:

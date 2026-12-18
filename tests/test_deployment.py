@@ -90,6 +90,69 @@ class ProfileFormatTests(unittest.TestCase):
                 with self.subTest(content=content), self.assertRaises(ValueError):
                     profile(path)
 
+    def test_configuration_override_is_local_to_the_plan_and_validated_before_open(self):
+        device = provider()
+        device.describe.return_value["operations"]["nod"] = {
+            "input": "empty.v1",
+            "output": "playback.v1",
+            "claims": {"wheels": "write"},
+        }
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+
+            def load(overrides):
+                path.write_text(f"behaviors: [acknowledge]\noverrides: {overrides}\n", encoding="utf8")
+                return plan_from_profile(profile(path), [device])[0]
+
+            plan = load("{acknowledge: {cycles: 5}}")
+            for invalid in (
+                "{missing: {cycles: 1}}",
+                "{acknowledge: null}",
+                "{acknowledge: {cyclse: 3}}",
+                "{acknowledge: {cycles: true}}",
+                "{acknowledge: {cycles: 1001}}",
+                "{acknowledge: {cycle_timeout_s: -.inf}}",
+            ):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    load(invalid)
+        device.open.assert_not_called()
+        config = plan.describe()["behaviors"]["acknowledge"]["configuration"]
+        self.assertEqual(config["schema"]["properties"]["cycles"]["default"], 3)
+        self.assertEqual(config["values"]["cycles"], 5)
+        self.assertEqual(CATALOG["acknowledge"].configuration.values["cycles"], 3)
+        self.assertEqual(catalog(plan)["entries"]["acknowledge"]["configuration"], config)
+        with Runtime(plan, None) as rt:
+            run = rt.start("acknowledge")
+            for _ in range(5):
+                rt.tick()
+            self.assertEqual(rt.get(run["run_id"])["result"], {"cycles": 5})
+
+    def test_repetition_deadline_is_per_cycle(self):
+        device = provider()
+        device.describe.return_value["operations"]["nod"] = {
+            "input": "empty.v1",
+            "output": "playback.v1",
+            "claims": {"wheels": "write"},
+        }
+        plan, _ = plan_for("cart", ["acknowledge"], [device])
+        now = 0
+        handle = device.start.return_value
+        handle.poll.return_value = {"status": "running"}
+        with Runtime(plan, None, clock=lambda: now) as rt:
+            run = rt.start("acknowledge", {"cycles": 1000})
+            now = 14
+            handle.poll.return_value = {"status": "completed"}
+            rt.tick()
+            now = 16
+            handle.poll.return_value = {"status": "running"}
+            rt.tick()
+            self.assertEqual(rt.get(run["run_id"])["phase"], "RUNNING")
+            now = 30
+            rt.tick()
+            self.assertEqual(rt.get(run["run_id"])["reason"], "cycle_timeout")
+            handle.cancel.assert_called_once()
+
     def test_profile_settings_reach_the_plan(self):
         device = provider()
         device.describe.return_value["rest_control"] = True

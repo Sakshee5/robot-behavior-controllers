@@ -665,6 +665,21 @@ class RunTests(LaptopTestCase):
         self.assertNotIn("returned", self.rt.get(follow)["events"])
         self.assertEqual(self.rt.get(follow)["reason"], "controller_fault")
 
+    def test_pointing_checks_pose_after_successful_cleanup(self):
+        key = self.rt.start("point_at_object", {"object": "bottle", "duration_s": 0.1})["run_id"]
+        session = self.rt.sessions["robot"]
+        with patch.object(session, "latest", return_value=(self.now, {"is_neutral": False})):
+            for _ in range(40):
+                self.now += 0.1
+                self.scene([self.bottle])
+                self.rt.tick()
+                if key not in self.rt.active:
+                    break
+        run = self.rt.get(key)
+        self.assertEqual(self.rt.get(run["child_run_ids"][0])["status"], "SUCCESS")
+        self.assertEqual((run["category"], run["reason"]), ("POSTCONDITION_FAILURE", "not_neutral"))
+        self.assertEqual(self.rt.health, "ASSISTANCE_REQUIRED")
+
     def test_unconfirmed_point_stop_blocks_neutral_cleanup(self):
         run = self.rt.start("point_at_object", {"object": "bottle"})["run_id"]
         handle = self.rt.active[run].handler.operation
@@ -739,6 +754,7 @@ class HttpTests(OfflineTestCase):
                         self.assertTrue(response.read())
                 with urlopen(base+"/api/v1/actions", timeout=3) as response:
                     catalog = json.load(response)
+                    self.assertEqual(catalog["schema_version"], 2)
                     self.assertEqual(catalog["visualizations"], [])
                     self.assertNotIn("viewer_url", catalog)
                     specs = catalog["behaviors"]

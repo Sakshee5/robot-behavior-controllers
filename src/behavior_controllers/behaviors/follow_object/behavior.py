@@ -7,13 +7,15 @@ from ...schema.behavior import (
     Interface,
     Lifecycle,
     Presentation,
+    seconds,
+    settings,
 )
 from ...schema.composition import Condition
 from ...schema.dependencies import Dependencies, ready
 from ...schema.objects import TRACKABLE
 from ...schema.triggers import EXPLICIT, on_event
 from ..detect_objects.tracks import TRACK_RETENTION_S
-from ..helpers.object_target import OBJECT_ARGS
+from ..helpers.object_target import OBJECT_ARGS, TARGET_FAILURES
 from ..helpers.playback import playback
 from .handler import Follow
 
@@ -24,6 +26,7 @@ SPEC = Behavior(
     execution=Execution(type="ongoing", handler=Follow),
     activation=Activation(triggers=(EXPLICIT, on_event("object_alert", source="detect_objects"))),
     interface=Interface(
+        failures={**TARGET_FAILURES, "target_lost": "The original track is no longer available."},
         arguments={
             "type": "object",
             "required": ["object"],
@@ -36,9 +39,13 @@ SPEC = Behavior(
                     "examples": ["bottle"],
                 },
             },
-        }
+        },
     ),
-    configuration={"fresh_s": 0.5, "lost_s": TRACK_RETENTION_S, "deadband": 0.015},
+    configuration=settings(
+        fresh_s=seconds(0.5),
+        lost_s={**seconds(TRACK_RETENTION_S), "maximum": TRACK_RETENTION_S},
+        deadband={"type": "number", "minimum": 0, "maximum": 1, "default": 0.015},
+    ),
     dependencies=Dependencies(
         services=(ready("detect_objects", "object-tracks.v1"),),
         operations=(playback("aim_light_at", input="image-point.v1"),),

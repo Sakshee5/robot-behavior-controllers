@@ -17,8 +17,8 @@ Pass all fields by keyword, including `name`. Every behavior declares `name` and
 | `name`, `description` | Unique identifier and human-readable purpose. |
 | `execution` | Choose one `handler` class or `composition` tree. The `type` defaults to `finite`. An `immediate` handler must return a result on its first poll. Use `ongoing` for work that usually continues until stopped. |
 | `activation.triggers` | Defaults to `(EXPLICIT,)`. Add child calls and events explicitly. Launch services use `(LAUNCH,)` alone. |
-| `interface` | JSON schemas for `arguments` and the final `result`. Arguments default to an empty object with no extra properties. Top-level defaults are copied into each run. |
-| `configuration` | Handler settings such as tracking thresholds. Treat these as read-only. |
+| `interface` | JSON schemas for `arguments` and the final `result`. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. `failures` explains behavior-specific reason codes. |
+| `configuration` | `schema` holds constraints and defaults. `values` holds validated settings for this deployment. See [profile overrides](adding-a-behavior.md#validate-settings-and-override-them). |
 | `dependencies` | Group SDK calls in `operations`, readable feeds in `streams`, live producers in `services`, and shared-session or deployment checks in `checks`. See [optional operations](#optional-operations). |
 | `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. `delegates` lists independent behaviors a launch service can request. |
 | `resources.policy` | Choose whether to wait for busy resources and whether to yield to optional effects. Resolution adds claims and permissions. |
@@ -31,14 +31,16 @@ The resolver checks operation and stream schema IDs and access, along with the o
 
 ## One run from request to receipt
 
-Each precondition runs once at its declared time, in declaration order within that phase. The first failure stops the run. By default the controller checks preconditions in `VALIDATING`, after `prepare()` and before reuse, replacement, interruption or resource acquisition. A rejected request leaves existing owners alone.
+Each precondition runs once per selected checkpoint, in declaration order within that phase. The first failure stops the run. By default the controller checks preconditions in `VALIDATING`, after `prepare()` and before reuse, replacement, interruption or resource acquisition. A rejected request leaves existing owners alone.
 
-Set `after_setup=True` on a precondition to check it in `PREPARING`, with resources held. In the [dance lifecycle](adding-a-behavior.md#set-up-a-dance-before-playback), moving to neutral is a cancellable setup action. The dance then verifies the resulting pose, even if the lamp was already neutral and skipped the move. A failed check here goes through finalization.
+For a volatile observation select `check_at=("validation", "before_execution")`. The handler refreshes the scene once before the second set of checks. Pointing and greeting both use this.
+
+Set `check_at=("before_execution",)` on a precondition to check it in `PREPARING`, with resources held. In the [dance lifecycle](adding-a-behavior.md#set-up-a-dance-before-playback), moving to neutral is a cancellable setup action. The dance then verifies the resulting pose, even if the lamp was already neutral and skipped the move. A failed check here goes through finalization.
 
 ```mermaid
 flowchart TD
     V[Validate arguments, prepare identity and check default preconditions] --> A[Admit run and acquire reservations]
-    A --> P[Run setup and check after_setup preconditions]
+    A --> P[Run setup and check late preconditions]
     P --> R[Execute handler or child tree]
     R <-->|Lend and return| S[Monitor while suspended]
     R --> F[Drain children, close handler, run cleanup]
@@ -64,10 +66,10 @@ A receipt has `run_id`, `parent_run_id`, `root_run_id`, `child_run_ids`, `robot_
 |---|---|
 | `VALIDATING` | Validate arguments, call side-effect-free `prepare(arguments)` for observations and a reuse key, then evaluate default preconditions. |
 | `ACQUIRING` | Enforce instance limits, wait or reject on conflicts, acquire claims or receive a child grant. Runs that never acquire have no cleanup. |
-| `PREPARING` | Perform setup actions under reservation, then evaluate only preconditions marked `after_setup=True`. |
+| `PREPARING` | Perform setup actions under reservation, then evaluate only preconditions marked `check_at=("before_execution",)`. |
 | `RUNNING` | Check invariants, call `start()` once and `poll()` each tick, or drive the child tree. Check invariants again before accepting a result. Dispatch requested optional effects after foreground work. |
 | `SUSPENDED` | A lender still gets ticks, can monitor its inputs and can fail. Its handler must stop using the transferred outputs. |
-| `FINALIZING` | Stop outstanding children and optional operations, close the handler, execute cleanup and verify postconditions on every acquired exit. |
+| `FINALIZING` | Stop outstanding children and optional operations, close the handler, execute cleanup and verify the postconditions selected for this exit. |
 | `RECOVERING` | Attempt the recovery step once when a postcondition fails, then test the same postconditions again. |
 | `TERMINATED` | Claims have been released or a release failure recorded. Read the terminal outcome. |
 
@@ -91,6 +93,18 @@ During a controller fault, `parallel` groups in cleanup and recovery let indepen
 
 Deadlines are cooperative. The work budget starts at creation and includes admission and setup. Parent deadlines apply to descendants through cancellation. Finalization and recovery have their own budgets so that cancellation can still restore state. At exit timeout the controller stops descendants, closes outstanding handlers and records the fault. A blocking driver or Python hook cannot be forcibly interrupted by this loop. Keep callbacks short and use asynchronous handles or bounded workers.
 
+### Checking the outcome
+
+`Condition(..., on=("success",))` checks only a successful run after cleanup. The other choices are `"failure"` and `"cancellation"`. Omit `on` to check all three acquired exits. Cleanup errors count as failures. A request rejected before acquisition has no exit checks.
+
+[Pointing](../src/behavior_controllers/behaviors/point_at_object/behavior.py) still asks `neutral` to run in cleanup if it moved. On success, it also reads `lamp.state` to verify the final pose. Cancellation skips that success check. An unverified successful return requires assistance. The controller never commands an extra move just to retry a pose by default. If a behavior declares recovery, it runs once after a failed selected check and rechecks the **same set**, even though the original run now reports failure.
+
+### Choosing deadlines
+
+`timeouts.execution_s` includes admission and setup. Short lamp playbacks and greetings allow 20 seconds, including the default five-second acquisition budget. Idle motion lasts at most ten seconds and also has a 20-second limit. Pointing allows 45 seconds to cover admission, aiming and a hold of up to 30 seconds. Dances keep their 60-second budget. Search has 15 seconds. Exit steps have separate budgets.
+
+A single timeout would cut off valid long requests for up to 1,000 repetitions. Acknowledge, blink and pulse use `configuration.values.cycle_timeout_s` (15 seconds by default) for each pending SDK operation. Music streaming checks for a stall of `configuration.values.stall_s` (15 seconds by default) because recording lengths vary. The local demo allows its calculated clip duration plus the same tolerance. Rest follows the requested nap duration or sleep window. Ongoing services use readiness and health checks.
+
 ## Profiles
 
 Use the same `<robot>/<config>` in the [SDK and controller commands](getting-started.md#start-noodle-and-the-controller). For `lamp_noodle/laptop`, each process reads its own file. The robot folder and configuration filename must match for discovery to succeed. Both commands also accept explicit YAML paths.
@@ -98,7 +112,7 @@ Use the same `<robot>/<config>` in the [SDK and controller commands](getting-sta
 | Profile | What it decides |
 | --- | --- |
 | Lamp SDK · [`adapter/profiles/lamp_noodle/laptop.yaml`](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/profiles/lamp_noodle/laptop.yaml) | Which devices to open and which streams and operations to offer. |
-| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `sleep` and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
+| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `sleep`, [configuration overrides](adding-a-behavior.md#validate-settings-and-override-them) and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
 
 The [laptop profile](../profiles/lamp_noodle/laptop.yaml) uses [YAML anchors and aliases](#yaml-anchors-and-aliases) to reuse lists. For example, `&gestures` names a list and `*gestures` refers to that same list in later rules.
 
@@ -124,6 +138,8 @@ Profiles load at startup. After editing YAML, restart the affected service and r
 | Who may take over? | The [profile](../profiles/lamp_noodle/laptop.yaml) selects behaviors and grants directional loans and interruptions. |
 | What does this deployment allow? | The [resolver](../src/behavior_controllers/runtime/dependency_resolver.py) combines the above into one `ResolvedBehavior` per entry, including child requirements. |
 | What is happening now? | A [run receipt](api.md#resource-fields) shows current ownership and active loans. |
+
+The resolved catalog, each behavior document, the resource index and the embedded Explorer data carry `schema_version: 2`. See [catalog client migration](api.md#migrating-catalog-clients).
 
 Generate [offline YAML](lifecycle.md#offline-explorer) or use `uv run behaviors export lamp_noodle/laptop` with the adapter service running. Both write to `build/resolved/lamp_noodle/laptop/`. Read `resources.yaml` to compare behaviors, then open e.g. `play_music.yaml` to inspect one declaration. Regenerate after changes. These files are generated views and the runtime reads the Python declarations and profile.
 
@@ -231,7 +247,7 @@ A request from `start()` or `poll()` is discarded if the run finishes, fails or 
 
 Each operation gets all its manifest claims together. A command that reads the camera and writes motion needs both. Resource names within one root must be disjoint across optional groups and all required claims, including descendants. Different runs can share reads.
 
-Only finite and ongoing root handlers can request optional operations. Resolution rejects launch services, immediate handlers, compositions, behaviors accepting `CHILD`, duplicates and optional checks other than write operations. Setup, cleanup and recovery children still reserve their full claims. `Call(..., optional=True)` only changes how a child failure is handled.
+Only finite and ongoing root handlers can request optional operations. Resolution rejects launch services, immediate handlers, compositions, behaviors accepting `CHILD`, duplicates and optional checks other than write operations. Setup, cleanup and recovery children still reserve their full claims. `Call(..., on_failure="continue")` only changes how a child failure is handled.
 
 `ResourcePolicy(yield_to_optional=True)` is for finite root handlers such as `idle_motion`. They cannot have children, loans or optional operations. The controller delivers observations as usual and considers yielding event starts after optional grants. If an effect wins motion, the idle event fails its freshness check before moving the lamp. If the effect cannot acquire its full group, idle motion can still start.
 

@@ -10,11 +10,24 @@ FACES = ready("detect_face", FACE_SCENE)
 
 class FaceTarget(BehaviorHandler):
     def prepare(self, arguments):
+        self.refresh()
+
+    def refresh(self):
         self.scene = self.ctx.output("detect_face")
 
 
 FACE_PRECONDITIONS = (
-    Condition("stale_face", lambda h: 0 <= h.ctx.clock() - h.scene.timestamp <= h.configuration["max_age_s"]),
-    Condition("face_unavailable", lambda h: bool(h.scene.targets)),
-    Condition("ambiguous_face", lambda h: len(h.scene.targets) == 1),
+    Condition(
+        "stale_face",
+        lambda h: 0 <= h.ctx.clock() - h.scene.timestamp <= h.configuration["max_age_s"],
+        check_at=("validation", "before_execution"),
+    ),
+    Condition(
+        "face_unavailable", lambda h: bool(h.scene.targets), check_at=("validation", "before_execution")
+    ),
+    Condition(
+        "ambiguous_face",
+        lambda h: len(h.scene.targets) == 1,
+        check_at=("validation", "before_execution"),
+    ),
 )

@@ -1,6 +1,6 @@
 """One live conversation retains microphone input during speaker loans."""
 
-from ...schema.behavior import Communication, Timeouts, launch_service
+from ...schema.behavior import Communication, Interface, Timeouts, launch_service, seconds, settings
 from ...schema.dependencies import Dependencies, operation, stream
 from ...schema.triggers import on_event
 from .handler import VoiceSession
@@ -11,7 +11,18 @@ SPEC = launch_service(
     name="voice_session",
     description="Converse over live audio, respond to notices and delegate actions to enabled behaviors.",
     handler=VoiceSession,
-    configuration={"max_face_age_s": 2, "max_object_age_s": 2, "reconnects": 2},
+    interface=Interface(
+        failures={
+            "ordered_audio_required": "The microphone does not provide ordered blocks.",
+            "voice_disconnected": "The live voice connection ended.",
+            "voice_playback_stopped": "Speaker playback ended unexpectedly.",
+        }
+    ),
+    configuration=settings(
+        max_face_age_s=seconds(2),
+        max_object_age_s=seconds(2),
+        reconnects={"type": "integer", "minimum": 0, "default": 2},
+    ),
     dependencies=Dependencies(
         streams=(
             stream(

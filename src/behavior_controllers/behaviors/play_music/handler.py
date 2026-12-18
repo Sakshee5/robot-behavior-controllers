@@ -42,25 +42,36 @@ class PlayMusic(MusicHandler):
             return
         # Only accept selections from this runtime's bounded history.
         receipt = self.ctx.runtime.history.get(arguments["search_id"])
-        if not (receipt and receipt["name"] == "search_music" and receipt["status"] == "SUCCESS"
-                and any(t["id"] == self.track_id for t in receipt["result"]["tracks"])):
+        if not (
+            receipt
+            and receipt["name"] == "search_music"
+            and receipt["status"] == "SUCCESS"
+            and any(t["id"] == self.track_id for t in receipt["result"]["tracks"])
+        ):
             raise BehaviorFailure("invalid_selection", "Search again and choose an available track")
 
     def start(self):
         if self.track_id is None:
             rate = self.ctx.interface("play_audio")["sample_rate"]
-            self.operation = self.ctx.start("play_audio", {"samples": demo_samples(rate)})
+            samples = demo_samples(rate)
+            # The clip handle has no progress counter. Allow its full duration plus stall tolerance.
+            self.demo_deadline = self.ctx.clock() + len(samples) / rate + self.configuration["stall_s"]
+            self.operation = self.ctx.start("play_audio", {"samples": samples})
         else:
             rate = self.ctx.interface("stream_audio")["sample_rate"]
             self.worker = Worker(audius.stream, self.track_id, rate)
             self.operation = self.ctx.start("stream_audio", {})
-            self.player = StreamPlayer(self.operation, self.worker, rate, self.ctx.clock)
+            self.player = StreamPlayer(
+                self.operation, self.worker, rate, self.ctx.clock, self.configuration["stall_s"]
+            )
 
     def poll(self):
         if self.player:
             state = self.player.poll()
         else:
             state = "finished" if self.ctx.finished(self.operation) else "playing"
+            if state == "playing" and self.ctx.clock() >= self.demo_deadline:
+                raise BehaviorFailure("music_stalled")
         if state == "finished":
             return {}
         if state == "playing" and self.sway:

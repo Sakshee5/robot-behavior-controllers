@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from .inspection import resource_matrix
+from .runtime.dependency_resolver import SCHEMA_VERSION
 from .schema.behavior import Activation, Concurrency, Execution
 from .schema.composition import Call
 
@@ -32,7 +33,7 @@ def features(spec):
     used.update(t.kind for t in spec.activation.triggers)
     for group in (spec.lifecycle, spec.communication):
         used.update(field for field, value in vars(group).items() if value)
-    if spec.configuration:
+    if spec.configuration.values:
         used.add("configuration")
     if spec.resources.policy.wait:
         used.add("wait")
@@ -50,8 +51,10 @@ def features(spec):
         for step in walk(root):
             if isinstance(step, Call):
                 used.add("call")
-                if step.optional:
-                    used.add("optional")
+                if step.on_failure == "continue":
+                    used.add("continue on failure")
+                if step.inputs or step.save_as:
+                    used.add("result passing")
                 if step.forward_arguments:
                     used.add("forward_arguments")
             else:
@@ -119,6 +122,7 @@ def catalog(plan, *, include_source=False):
                 )
             ]
     return {
+        "schema_version": SCHEMA_VERSION,
         "robot": plan.robot,
         "config": plan.config,
         "entries": entries,

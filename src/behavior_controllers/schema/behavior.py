@@ -1,5 +1,6 @@
 """The authored behavior contract. All fields are named to keep declarations order-independent."""
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from .composition import Condition, Step
@@ -26,8 +27,38 @@ class Activation:
 class Interface:
     """JSON schemas for one invocation. None imports the adapter's parameter schema."""
 
-    arguments: dict | None = field(default_factory=lambda: {"type": "object", "additionalProperties": False})
+    arguments: dict | None = field(
+        default_factory=lambda: {"type": "object", "additionalProperties": False}
+    )
     result: dict = field(default_factory=lambda: {"type": "object"})
+    failures: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Configuration:
+    """Declared constraints and the effective deployment values."""
+
+    schema: dict = field(default_factory=lambda: {"type": "object", "additionalProperties": False})
+    values: dict = field(default_factory=dict)
+
+
+def settings(**properties):
+    """Each setting carries its default next to its constraints."""
+    if any(not isinstance(prop, dict) or "default" not in prop for prop in properties.values()):
+        raise ValueError("Each setting needs a schema with a default")
+    return Configuration(
+        schema={
+            "type": "object",
+            "additionalProperties": False,
+            "properties": properties,
+            "required": list(properties),
+        },
+        values={key: deepcopy(prop["default"]) for key, prop in properties.items()},
+    )
+
+
+def seconds(default):
+    return {"type": "number", "exclusiveMinimum": 0, "default": default}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -77,7 +108,7 @@ class Behavior:
     execution: Execution
     activation: Activation = field(default_factory=Activation)
     interface: Interface = field(default_factory=Interface)
-    configuration: dict = field(default_factory=dict)
+    configuration: Configuration = field(default_factory=Configuration)
     dependencies: Dependencies = field(default_factory=Dependencies)
     communication: Communication = field(default_factory=Communication)
     resources: Resources = field(default_factory=Resources)

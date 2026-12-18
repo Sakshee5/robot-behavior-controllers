@@ -1,6 +1,6 @@
 """Play an explicit selection with optional motion."""
 
-from ...schema.behavior import Behavior, Execution, Interface, Presentation
+from ...schema.behavior import Behavior, Execution, Interface, Presentation, seconds, settings
 from ...schema.dependencies import Dependencies, operation
 from ..helpers.playback import playback
 from . import audius
@@ -15,6 +15,13 @@ SPEC = Behavior(
     "Set sway=false for stillness. Use demo=true only for a requested local demo.",
     execution=Execution(handler=PlayMusic),
     interface=Interface(
+        failures={
+            **audius.PROVIDER_FAILURES,
+            "music_decode_failed": "The recording could not be decoded.",
+            "invalid_selection": "The selection does not match a retained search result.",
+            "music_stalled": "Audio playback stopped making progress.",
+            "playback_stopped": "The speaker stopped before playback finished.",
+        },
         arguments={
             "type": "object",
             "additionalProperties": False,
@@ -31,8 +38,9 @@ SPEC = Behavior(
                 },
                 {"required": ["search_id", "track_id"], "not": {"required": ["demo"]}},
             ],
-        }
+        },
     ),
+    configuration=settings(stall_s=seconds(15)),
     dependencies=Dependencies(
         operations=(
             operation(

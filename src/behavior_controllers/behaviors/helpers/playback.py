@@ -4,8 +4,9 @@ from dataclasses import replace
 
 from ...runtime.handler import BehaviorHandler
 from ...runtime.sdk_capability_handler import SDKCapabilityHandler
-from ...schema.behavior import Behavior, Execution, Interface
+from ...schema.behavior import Behavior, Execution, Interface, Timeouts, seconds, settings
 from ...schema.dependencies import Dependencies, operation
+from ...schema.lifecycle import BehaviorFailure, FailureCategory
 
 
 def playback(name, *, input="empty.v1", availability="required", acquisition="required"):
@@ -19,11 +20,20 @@ def playback(name, *, input="empty.v1", availability="required", acquisition="re
     )
 
 
-def playback_behavior(name, *, dependencies=None, input="empty.v1", **options):
+def playback_behavior(name, *, dependencies=None, input="empty.v1", failures=None, **options):
     """Expose a same-named SDK playback with optional extra dependencies."""
+    interface = Interface(
+        failures=failures or {},
+        result={
+            "type": "object",
+            "required": ["action", "duration_s"],
+            "properties": {"action": {"const": name}, "duration_s": {"type": "number", "minimum": 0}},
+        },
+    )
     if input != "empty.v1":
-        # Resolve exact pass-through parameters from the manifest.
-        options.setdefault("interface", Interface(arguments=None))
+        interface = replace(interface, arguments=None)
+    options.setdefault("interface", interface)
+    options.setdefault("timeouts", Timeouts(execution_s=20))
     dependencies = dependencies or Dependencies()
     return Behavior(
         name=name,
@@ -45,6 +55,10 @@ class RepeatPlayback(BehaviorHandler):
 
     def start(self):
         self.completed = 0
+        self.start_cycle()
+
+    def start_cycle(self):
+        self.deadline = self.ctx.clock() + self.configuration["cycle_timeout_s"]
         self.operation = self.ctx.start(self.name, {})
 
     def poll(self):
@@ -52,23 +66,27 @@ class RepeatPlayback(BehaviorHandler):
             self.completed += 1
             if self.completed == self.cycles:
                 return {"cycles": self.completed}
-            self.operation = self.ctx.start(self.name, {})
+            self.start_cycle()
+        elif self.ctx.clock() >= self.deadline:
+            raise BehaviorFailure("cycle_timeout", category=FailureCategory.TIMEOUT)
 
 
 def repeated(name, operation_name, *, adjustable=False, **options):
+    cycles = {"type": "integer", "minimum": 1, "maximum": 1000}
     arguments = {"type": "object", "additionalProperties": False}
     if adjustable:
         arguments["properties"] = {
-            "cycles": {"type": "integer", "minimum": 1, "maximum": 1000, "examples": [3]},
+            "cycles": {**cycles, "examples": [3]},
         }
     return Behavior(
         name=name,
         execution=Execution(handler=RepeatPlayback),
         dependencies=Dependencies(operations=(playback(operation_name),)),
-        configuration={"cycles": 3},
+        configuration=settings(cycles={**cycles, "default": 3}, cycle_timeout_s=seconds(15)),
         interface=Interface(
             arguments=arguments,
-            result={"type": "object", "required": ["cycles"], "properties": {"cycles": {"type": "integer"}}},
+            failures={"cycle_timeout": "One repetition did not finish within its time limit."},
+            result={"type": "object", "required": ["cycles"], "properties": {"cycles": cycles}},
         ),
         **options,
     )

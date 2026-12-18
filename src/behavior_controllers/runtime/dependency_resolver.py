@@ -9,10 +9,35 @@ from jsonschema.exceptions import SchemaError
 from ..adapters.discovery import inventory, visualizations
 from ..adapters.protocols import Provider
 from ..scheduling.sleep import SleepWindow
-from ..schema.behavior import Behavior
+from ..schema.behavior import Behavior, Configuration
 from ..schema.resources import ResolvedInterrupt, ResolvedResources
 from ..schema.triggers import CHILD
-from .validation import child_names, describe, validate_payload, validate_spec
+from .validation import check_schema, child_names, describe, validate_payload, validate_spec
+
+
+SCHEMA_VERSION = 2
+
+
+def configure(spec, overrides):
+    config = spec.configuration
+    if not isinstance(config, Configuration) or not isinstance(overrides, dict):
+        raise ValueError("Expected a Configuration and a mapping of overrides")
+    schema = config.schema
+    if (
+        not isinstance(schema, dict)
+        or schema.get("type") != "object"
+        or schema.get("additionalProperties") is not False
+    ):
+        raise ValueError("Expected a closed configuration schema")
+    check_schema(schema)
+    validate_payload(schema, config.values)
+    if not overrides:
+        return spec
+    if any(not isinstance(key, str) for key in overrides):
+        raise ValueError("Expected named configuration settings")
+    values = deepcopy({**config.values, **overrides})
+    validate_payload(schema, values)
+    return replace(spec, configuration=replace(config, values=values))
 
 
 @dataclass(frozen=True)
@@ -34,7 +59,7 @@ class ResolvedBehavior:
 
     def describe(self):
         """Keep the authored groups and attach resolution to each interface."""
-        data = describe(self.spec)
+        data = {"schema_version": SCHEMA_VERSION, **describe(self.spec)}
         data["resources"] = asdict(self.resources)
         try:
             validate_payload(self.spec.interface.arguments, {}, defaults=True)
@@ -76,6 +101,7 @@ class ExecutionPlan:
 
     def describe(self):
         return {
+            "schema_version": SCHEMA_VERSION,
             "robot_id": self.robot,
             "config": self.config,
             "visualizations": self.visualizations,
@@ -138,8 +164,12 @@ def resolve_interrupts(entries, rules):
         owner.resources.interruptible_by[rule.requester] = permission
 
 
-def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=()):
+def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=(), overrides=None):
     names = set(names)
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, dict) or overrides.keys() - names:
+        raise ValueError("Configuration overrides require enabled behaviors")
     manifests, providers, ports = inventory(robot, adapters)
     views = visualizations(manifests)
     state_stream = None
@@ -170,7 +200,11 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
         if name not in catalog:
             errors.append(f"{name}: unknown behavior")
             continue
-        spec = available[name]
+        try:
+            spec = configure(available[name], overrides.get(name, {}))
+        except (TypeError, ValueError, SchemaError) as exc:
+            errors.append(f"{name}: invalid configuration: {exc}")
+            continue
         if spec.name != name:
             errors.append(f"{name}: invalid identity")
         entry = entries[name] = ResolvedBehavior(spec)

@@ -52,4 +52,9 @@ class CameraWorker(BehaviorHandler):
                 raise BehaviorFailure("worker_shutdown_timeout")
 
 
+CAMERA_FAILURES = {
+    "detector_failed": "The camera worker reported an error.",
+    "detector_stalled": "The latest scene exceeded the freshness limit.",
+    "worker_shutdown_timeout": "The camera worker did not stop in time.",
+}
 CAMERA_INVARIANTS = (Condition("detector_stalled", CameraWorker.not_stalled),)

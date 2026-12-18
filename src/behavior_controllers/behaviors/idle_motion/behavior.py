@@ -1,4 +1,4 @@
-from ...schema.behavior import Activation, Behavior, Execution, Interface, Lifecycle
+from ...schema.behavior import Activation, Behavior, Execution, Interface, Lifecycle, Timeouts
 from ...schema.composition import Condition
 from ...schema.dependencies import Dependencies
 from ...schema.resources import ResourcePolicy, Resources
@@ -12,8 +12,12 @@ SPEC = Behavior(
     description="Shift posture briefly during an idle period. Yield motion when another behavior needs the joints.",
     execution=Execution(handler=IdleMotion),
     activation=Activation(triggers=(on_event("idle_motion_due", source="scheduler"),)),
-    interface=Interface(arguments=IDLE_EVENT),
+    interface=Interface(
+        arguments=IDLE_EVENT,
+        failures={"stale_idle_period": "Motion was claimed since the idle request."},
+    ),
     dependencies=Dependencies(operations=(playback("idle_shift", input="idle-shift.v1"),)),
     resources=Resources(policy=ResourcePolicy(yield_to_optional=True)),
+    timeouts=Timeouts(execution_s=20),
     lifecycle=Lifecycle(preconditions=(Condition("stale_idle_period", IdleMotion.still_idle),)),
 )

@@ -21,6 +21,7 @@ from behavior_controllers.schema.behavior import (
 from behavior_controllers.schema.composition import (
     Call,
     Condition,
+    ResultRef,
     fallback,
     loop,
     parallel,
@@ -111,7 +112,7 @@ class ContractTests(unittest.TestCase):
     def test_conditional_optional_retry_loop_and_fallback(self):
         composition = sequence(
             when(Condition("skip", lambda h: False), Call("bad")),
-            Call("bad", optional=True),
+            Call("bad", on_failure="continue"),
             loop(Call("ok"), while_true=Condition("again", lambda h: True), limit=2),
             fallback(retry(Call("bad"), attempts=2), Call("ok")),
         )
@@ -171,7 +172,7 @@ class ContractTests(unittest.TestCase):
                 lifecycle=Lifecycle(
                     setup=Call("reset"),
                     preconditions=(
-                        Condition("late", observe, after_setup=True),
+                        Condition("late", observe, check_at=("before_execution",)),
                         Condition("early", observe),
                     ),
                 ),
@@ -212,20 +213,163 @@ class ContractTests(unittest.TestCase):
                 rt.tick()
                 self.assertEqual(rt.get(active["run_id"])["phase"], "RUNNING")
 
-    def test_after_setup_is_only_for_preconditions(self):
-        late = Condition("late", lambda h: True, after_setup=True)
+    def test_check_at_is_only_for_preconditions(self):
+        late = Condition("late", lambda h: True, check_at=("before_execution",))
         for options in (
-            {"preconditions": (replace(late, after_setup=1),)},
+            {"preconditions": (replace(late, check_at=1),)},
             {"invariants": (late,)},
             {"postconditions": (late,)},
             {"setup": when(late, Call("unused"))},
         ):
-            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "after_setup"):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "check_at"):
                 self.runtime(
                     Behavior(
                         name="invalid", execution=Execution(handler=Done), lifecycle=Lifecycle(**options)
                     )
                 )
+
+    def test_recheck_refreshes_once_and_blocks_execution(self):
+        seen = []
+
+        class Observe(Done):
+            fresh = True
+
+            def refresh(self):
+                seen.append("refresh")
+                self.fresh = False
+
+            def start(self):
+                seen.append("start")
+
+        def fresh(h):
+            seen.append(h.fresh)
+            return h.fresh
+
+        both = ("validation", "before_execution")
+        spec = Behavior(
+            name="observe",
+            execution=Execution(handler=Observe),
+            lifecycle=Lifecycle(
+                preconditions=(
+                    Condition("stale", fresh, check_at=both),
+                    Condition("missing", fresh, check_at=both),
+                ),
+            ),
+        )
+        rt = self.runtime(spec)
+        run = rt.start("observe")
+        self.assertEqual(seen, [True, True, "refresh", False])
+        self.assertEqual((run["failure_phase"], run["reason"]), ("PREPARING", "stale"))
+        self.assertTrue(rt.ready)
+
+    def test_outcomes_filter_verification_and_recovery_reuses_the_same_checks(self):
+        seen = []
+
+        def verify(h):
+            seen.append("verify")
+            return h.ctx.runtime.neutral
+
+        def record_exit(h):
+            seen.append(h.ctx.run.outcome.value)
+            return True
+
+        checks = (
+            Condition("not_neutral", verify, on=("success",)),
+            Condition("after_failure", record_exit, on=("failure",)),
+            Condition("after_cancel", record_exit, on=("cancellation",)),
+        )
+        lifecycle = Lifecycle(postconditions=checks, recovery=Call("reset"))
+        rt = self.runtime(
+            Behavior(
+                name="reset",
+                execution=Execution(handler=Restore),
+                activation=Activation(triggers=(CHILD,)),
+            ),
+            Behavior(name="task", execution=Execution(handler=Done), lifecycle=lifecycle),
+            Behavior(name="bad", execution=Execution(handler=Fail), lifecycle=lifecycle),
+            Behavior(name="long", execution=Execution(handler=BehaviorHandler), lifecycle=lifecycle),
+        )
+        rt.neutral = False
+        self.assertEqual(rt.cancel(rt.start("long")["run_id"])["status"], "CANCELLED")
+        self.assertEqual(rt.start("bad")["reason"], "jammed")
+        self.assertTrue(rt.start("task")["recovered"])
+        self.assertEqual(seen, ["CANCELLED", "FAILED", "verify", "verify"])
+
+    def test_invalid_exit_filters(self):
+        for on in ((), ("done",), ("failure", "failure"), "success"):
+            with self.subTest(on=on), self.assertRaisesRegex(ValueError, "outcomes"):
+                self.runtime(
+                    Behavior(
+                        name="invalid",
+                        execution=Execution(handler=Done),
+                        lifecycle=Lifecycle(postconditions=(Condition("bad", lambda h: True, on=on),)),
+                    )
+                )
+
+    def test_named_results_feed_arguments_and_are_validated_at_the_child_boundary(self):
+        activation = Activation(triggers=(CHILD,))
+        source = Behavior(
+            name="source",
+            execution=Execution(handler=Done),
+            activation=activation,
+            interface=Interface(arguments={"type": "object"}),
+        )
+        target = Behavior(
+            name="target",
+            execution=Execution(handler=Done),
+            activation=activation,
+            interface=Interface(
+                arguments={
+                    "type": "object",
+                    "required": ["id"],
+                    "properties": {"id": {"type": "integer"}},
+                    "additionalProperties": False,
+                }
+            ),
+        )
+
+        def parent(name, rows):
+            return Behavior(
+                name=name,
+                execution=Execution(
+                    composition=sequence(
+                        Call("source", {"rows": rows}, save_as="found"),
+                        Call("target", inputs={"id": ResultRef("found", ("rows", 0, "key"))}),
+                    )
+                ),
+            )
+
+        rt = self.runtime(
+            source,
+            target,
+            parent("normal", [{"key": 42}]),
+            parent("empty", []),
+            parent("invalid", [{"key": "text"}]),
+        )
+        self.assertEqual(rt.start("normal")["result"], {"id": 42})
+        self.assertEqual(rt.start("empty")["reason"], "missing_child_result")
+        self.assertEqual(rt.start("invalid")["cause"]["category"], "VALIDATION_FAILURE")
+        steps = rt.plan.describe()["behaviors"]["normal"]["execution"]["composition"]["steps"]
+        self.assertEqual(steps[1]["inputs"]["id"], {"source": "found", "path": ["rows", 0, "key"]})
+
+    def test_reject_ambiguous_result_sources_before_running(self):
+        leaf = Behavior(
+            name="leaf", execution=Execution(handler=Done), activation=Activation(triggers=(CHILD,))
+        )
+        save = Call("leaf", save_as="x")
+        use = Call("leaf", inputs={"id": ResultRef("x")})
+        for tree in (
+            save,
+            sequence(use, save),
+            sequence(save, save),
+            parallel(save, use),
+            sequence(replace(save, on_failure="continue"), use),
+            sequence(sequence(save), use),
+            sequence(save, replace(use, arguments={"id": 4})),
+            Call("leaf", on_failure="ignore"),
+        ):
+            with self.subTest(tree=tree), self.assertRaises(ValueError):
+                self.runtime(leaf, Behavior(name="parent", execution=Execution(composition=tree)))
 
     def test_conditions_and_recovery(self):
         condition = Condition("not_neutral", lambda h: h.ctx.runtime.neutral)
@@ -584,7 +728,7 @@ class ContractTests(unittest.TestCase):
                 lifecycle=Lifecycle(
                     setup=Call("reset"),
                     preconditions=(
-                        Condition("not_neutral", lambda h: h.ctx.runtime.neutral, after_setup=True),
+                        Condition("not_neutral", lambda h: h.ctx.runtime.neutral, check_at=("before_execution",)),
                     ),
                 ),
                 timeouts=Timeouts(execution_s=2),

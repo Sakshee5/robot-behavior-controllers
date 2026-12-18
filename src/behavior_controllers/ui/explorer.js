@@ -117,7 +117,13 @@ function library(selected) {
 function tree(step, path) {
   if (!step.kind) {
     const child = peer(step.name, href([...path, step.name, "validating"]));
-    return el("div", "child", child, step.optional ? " (optional)" : "");
+    const info = [];
+    if (step.forward_arguments) info.push("Forward parent arguments");
+    for (const [key, ref] of pairs(step.inputs))
+      info.push(key + " ← " + [ref.source, ...ref.path].join("."));
+    if (step.save_as) info.push("Save result as " + step.save_as);
+    if (step.on_failure === "continue") info.push("Continue on failure");
+    return el("div", "child", child, ...info.map(note));
   }
   const condition = step.condition?.reason || "";
   const when = {needs_neutral:"the lamp isn’t neutral", moved:"the lamp moved", waking:"waking up"};
@@ -130,8 +136,8 @@ function tree(step, path) {
 }
 
 function question(s, {reason}) {
-  const c = s.configuration;
-  const fresh = c.fresh_s ?? (s.name === "point_at_object" ? 0.5 : null);
+  const c = s.configuration.values;
+  const fresh = c.fresh_s;
   const questions = {
     not_neutral:"Is the lamp in its neutral pose?",
     stale_detections:fresh == null ? "Are detections fresh?" : "Are detections at most " + fresh + " s old?",
@@ -326,7 +332,12 @@ function flow(s, path, child) {
   }
   function check(id, label, checks, fail) {
     if (!checks.length) return;
-    const stage = add(id, "diamond", label, ...checks.map(c => note(question(s, c))));
+    const questions = checks.map(c => {
+      const scope = c.on && c.on.length < 3 ? "On " + c.on.join(" or ") + " · " : "";
+      return note(scope + question(s, c));
+    });
+    const stage = add(id, "diamond", label, ...questions);
+    if (id === "post" || id === "verify") stage.questions = questions;
     stage.row.classList.add("check");
     stage.row.append(el("small", "failure", "No → " + fail));
     return stage;
@@ -335,12 +346,21 @@ function flow(s, path, child) {
     return add(id, image, label, tree(step, [...path.slice(0, -1), phase]));
   }
   const request = add("request", "play", "Request", note(title(s)));
-  check("before", "Preconditions", s.lifecycle.preconditions.filter(c => !c.after_setup), "Don’t start");
+  check("before", "Preconditions", s.lifecycle.preconditions.filter(c => c.check_at.includes("validation")), "Don’t start");
   const acquire = add("acquire", "cube", child ? "Use parent’s resources" : "Acquire resources");
   if (s.lifecycle.setup) calls("setup", "branch", "Setup", s.lifecycle.setup, "preparing");
-  check("after", "After-setup checks", s.lifecycle.preconditions.filter(c => c.after_setup), "Cleanup");
+  check("after", "Before execution", s.lifecycle.preconditions.filter(c => c.check_at.includes("before_execution")), "Cleanup");
   const run = s.execution.composition ? calls("run", "play", "Execution", s.execution.composition, "running") :
     add("run", symbol(s), "Execution", note(action(s)));
+  const details = [];
+  if (s.timeouts.execution_s != null) details.push(note("Time limit from request · " + s.timeouts.execution_s + " s"));
+  for (const [key, value] of pairs(s.configuration.values))
+    details.push(note(capitalize(readable(key)) + " · " + JSON.stringify(value)));
+  const fields = keys(s.interface.result.properties || {});
+  if (fields.length) details.push(note("Returns · " + fields.join(", ")));
+  for (const [reason, description] of pairs(s.interface.failures))
+    details.push(note(reason + " · " + description));
+  if (details.length) run.card.lastChild.append(disclosure("busy", "step", "Run details", null, ...details));
   const routes = attachBranches(s, child, request, acquire, run);
   const automaticInterrupt = Object.values(r.interrupts).some(rule => rule.automatic);
   const restricted = el("small", "", "An event cannot borrow resources. It can interrupt only when allowed automatically.");
@@ -392,7 +412,7 @@ function flow(s, path, child) {
         break;
       case "after":
         choice("Yes");
-        choice("No", "cleanup", "Failed after setup", "negative");
+        choice("No", "cleanup", "Failed before execution", "negative");
         break;
       case "run":
         choice(s.lifecycle.invariants.length ? "Check conditions" : exit, next, s.lifecycle.invariants.length ? "" : stopped);
@@ -451,7 +471,14 @@ function flow(s, path, child) {
   const result = el("div", "outcome");
   result.tabIndex = -1;
   function advance(id, outcome = "", trigger = history.at(-1)?.trigger) {
-    history.push({id, outcome:outcome || history.at(-1)?.outcome || "", trigger});
+    const previous = history.at(-1);
+    let exitKind = previous?.exitKind;
+    if (id === "cleanup") {
+      exitKind = previous.id === "stop" || outcome === stopped && ongoing ? "cancellation" :
+        outcome ? "failure" : "success";
+    }
+    if (id === "post" && !s.lifecycle.postconditions.some(c => c.on.includes(exitKind))) id = "release";
+    history.push({id, outcome:outcome || previous?.outcome || "", trigger, exitKind});
     update();
   }
   function reset() {
@@ -475,6 +502,12 @@ function flow(s, path, child) {
     result.remove();
     choices.remove();
     for (const stage of stages) {
+      if (stage.questions) {
+        stage.questions.forEach((node, i) => {
+          node.hidden = !!current?.exitKind && !s.lifecycle.postconditions[i].on.includes(current.exitKind);
+        });
+        stage.row.hidden = stage.questions.every(node => node.hidden);
+      }
       stage.row.classList.toggle("passed", history.some(h => h.id === stage.id));
       stage.row.classList.remove("current");
       stage.card.removeAttribute("aria-current");

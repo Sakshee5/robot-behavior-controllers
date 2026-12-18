@@ -191,7 +191,7 @@ class Runtime:
             run.arguments = validate_payload(run.spec.interface.arguments, arguments, defaults=True)
             run.handler = (run.spec.execution.handler or BehaviorHandler)(BehaviorContext(self, run), run.spec)
             run.key = run.handler.prepare(run.arguments)
-            check_preconditions(run, after_setup=False)
+            check_preconditions(run, "validation")
         except Exception as exc:  # noqa: BLE001 - convert errors from user handlers into receipts
             invalid = isinstance(exc, (TypeError, ValueError))
             run.fail(exc, Category.VALIDATION if invalid else Category.PRECONDITION)

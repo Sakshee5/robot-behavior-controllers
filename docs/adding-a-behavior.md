@@ -154,22 +154,48 @@ For a continuous effect, first check whether the primary task has finished. Then
 
 See [optional operations](behavior-contract.md#optional-operations) for eligibility, arbitration and failure handling.
 
+### Validate settings and override them
+
+Use `settings` from `schema.behavior` to declare a closed set of internal parameters. Each property supplies a JSON Schema and a default. `seconds` is shorthand for a strictly positive number. For example, a tracker might declare the following group.
+
+```python
+from ...schema.behavior import seconds, settings
+
+configuration = settings(
+    fresh_s=seconds(0.5),
+    deadband={"type": "number", "minimum": 0, "maximum": 1, "default": 0.015},
+)
+```
+
+Pass this as `configuration=configuration` on `Behavior`. A handler reads `self.configuration["fresh_s"]`. Settings are copied for each run. Reserve `interface.arguments` for caller input and `interface.result` for the successful result object. Put specific reason codes that callers can act on in `interface.failures`, for example `{"target_lost": "The original track is no longer available."}`. The runtime still reports shared errors such as `resource_busy` and preserves unexpected driver failures.
+
+To tune the laptop profile for a different camera, keep its existing `behaviors` list and add an optional top-level mapping.
+
+```yaml
+overrides:
+  follow_object:
+    deadband: 0.025
+    fresh_s: 0.4
+```
+
+Only enabled behaviors can receive overrides. Each supplied value replaces one named setting, including a whole list if applicable. Unknown keys, invalid types, out-of-range values and invalid defaults fail resolution before sessions open. Inspect `configuration.schema` for defaults and `configuration.values` for the effective values. The declaration and other profiles keep their own settings. Re-export after changes.
+
 ### Choose when to check preconditions
 
-Use one `lifecycle.preconditions` tuple. By default a predicate sees the handler just after `prepare(arguments)`. Save a snapshot there if several checks and the reuse key must refer to the same observation. A false predicate fails the request before it can displace another run. Use `after_setup=True` for checks that need the reservation or the result of a setup step.
+Use one `lifecycle.preconditions` tuple. By default a predicate sees the handler just after `prepare(arguments)`. Save a snapshot there if several checks and the reuse key must refer to the same observation. A false predicate fails the request before it can displace another run. Use `check_at=("before_execution",)` for checks that need the reservation or the result of a setup step.
 
 ```python
 lifecycle=Lifecycle(
     preconditions=(
         Condition("target_unavailable", lambda h: bool(h.matches)),
-        Condition("not_neutral", is_neutral, after_setup=True),
+        Condition("not_neutral", is_neutral, check_at=("before_execution",)),
     ),
 )
 ```
 
-This example checks for a target before acquiring motion and verifies the pose after setup. The runtime evaluates each predicate once at its specified time. If a target can change during a wait, recheck it before acting, as [Greet person](../src/behavior_controllers/behaviors/greet_person/handler.py) does.
+A predicate runs once at each selected checkpoint. To reject a missing target early and check again just before moving, set `check_at=("validation", "before_execution")`. Implement the read-only `refresh()` hook to update the snapshot. The controller invokes it once before the late checks, after setup. It keeps the reuse key from `prepare()`. See [the face checks](../src/behavior_controllers/behaviors/helpers/face_target.py) and [the object checks](../src/behavior_controllers/behaviors/helpers/object_target.py).
 
-**Migrating an existing behavior** — Add `after_setup=True` to any precondition that relied on the old timing. The flag applies only to preconditions. Conditions on branches, invariants and postconditions retain their original timing.
+Use `on=("success",)` on a postcondition that describes the goal, such as a verified neutral pose after pointing. Omit `on` for guarantees that must hold even after cancellation or failure. A failed check can require assistance, so use a [result schema](behavior-contract.md#field-groups) for malformed return values and [postconditions](behavior-contract.md#checking-the-outcome) for physical state.
 
 ### Declare checks that must keep passing
 
@@ -184,7 +210,7 @@ When a worker publishes data asynchronously, make the checks and the action use 
 | Phase | Declaration | What happens |
 |---|---|---|
 | `PREPARING` | `lifecycle.setup` | Read `lamp.state`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
-| `PREPARING` | `Condition("not_neutral", is_neutral, after_setup=True)` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
+| `PREPARING` | `Condition("not_neutral", is_neutral, check_at=("before_execution",))` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
 | `RUNNING` | `execution.handler` | The SDK capability handler starts the operation with the song's name and polls its handle. |
 
 The dance reserves motion, lighting and audio before setup. Stopping the dance during setup cancels the neutral child. Stopping during playback cancels the song. Neither action starts another move.
@@ -203,7 +229,7 @@ SPEC = Behavior(
     name="greet_and_capture",
     execution=Execution(
         composition=sequence(
-            Call("acknowledge", optional=True),
+            Call("acknowledge", on_failure="continue"),
             retry(Call("capture_frame"), attempts=2),
         ),
     ),
@@ -211,7 +237,7 @@ SPEC = Behavior(
 )
 ```
 
-To use this example, import `CHILD` and `EXPLICIT` from `...schema.triggers` in both `acknowledge` and `capture_frame`. Import `Activation` from `...schema.behavior` and set `activation=Activation(triggers=(EXPLICIT, CHILD))` on each so they accept parent calls and remain available in Studio. Register `greet_and_capture` and include all three behaviors in the profile. `optional=True` allows a child execution failure to be skipped. The child must still exist in the plan.
+To use this example, import `CHILD` and `EXPLICIT` from `...schema.triggers` in both `acknowledge` and `capture_frame`. Import `Activation` from `...schema.behavior` and set `activation=Activation(triggers=(EXPLICIT, CHILD))` on each so they accept parent calls and remain available in Studio. Register `greet_and_capture` and include all three behaviors in the profile. `on_failure="continue"` allows a child execution failure to be skipped. The child must still exist in the plan.
 
 | Step | Completion and result |
 |---|---|
@@ -225,6 +251,27 @@ To use this example, import `CHILD` and `EXPLICIT` from `...schema.triggers` in 
 | `loop(step, while_true=condition, limit=n)` | Check the condition each time, execute at most n times, return the last result or an empty object. |
 
 Call `retry` only for operations where repeating a partial attempt is acceptable. Each attempt has a distinct child ID. Cancellation drains descendants before releasing parent resources. A failed child is recorded under `cause`. The [lifecycle tests](../tests/test_lifecycle.py) cover nested causes and cancellation.
+
+### Pass results between children
+
+Use a sequence when a later child needs an earlier result. The example assumes an application-defined `analyze_image` handler accepting `image` and a child-enabled `capture_frame`. Both must be declared and enabled for this example. The stock capture behavior accepts direct requests only.
+
+```python
+from ...schema.composition import Call, ResultRef, sequence
+
+steps = sequence(
+    Call("capture_frame", save_as="photo"),
+    Call("analyze_image", inputs={"image": ResultRef("photo", ("data_base64",))}),
+)
+```
+
+Pass `steps` to `Execution(composition=steps)`. Each child can be a Python handler or another composition. For custom work between calls, put it in a handler child so it gets the usual argument checks, resource grant, cancellation and receipt. Use `when` for a predicate, or lifecycle setup and cleanup around a main handler.
+
+- `save_as` names the result of a required call directly inside a sequence. Reusing a visible name, referencing a future call or capturing a call with `on_failure="continue"` is rejected at resolution.
+- A later sibling or its descendants can read the value. Nested sequences, parallel branches, repetitions and lifecycle stages keep their own bindings. A sequence returns its final step's result.
+- `ResultRef("photo")` passes the whole result. A path selects object fields by name and array elements by nonnegative index. A missing path fails with `missing_child_result` before the child starts.
+- Forwarded parent arguments can be overridden by literals or inputs. A literal and an input cannot set the same argument. The child validates the assembled object at invocation.
+- `on_failure="fail"` propagates the failed child receipt. `"continue"` records `child_failed_continued:<name>` and returns an empty object on an ordinary child failure. It never bypasses a controller fault or relaxes the child's resource requirements.
 
 ## Choose triggers
 

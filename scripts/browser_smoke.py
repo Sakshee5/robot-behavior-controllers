@@ -116,6 +116,17 @@ def check_explorer(page, plan):
         select(name)
         expect(explorer.locator(".guard")).to_contain_text("2 s")
 
+    select("Point at object")
+    expect(explorer.locator(".before")).to_contain_text("0.5 s")
+    expect(explorer.locator(".after")).to_contain_text("0.5 s")
+    expect(explorer.locator(".post")).to_contain_text("On success")
+    explorer.locator(".run .busy summary").click()
+    expect(explorer.locator(".run .busy")).to_contain_text("not_neutral")
+    choose("Step through", "Next", "Yes", "Available", "No", "Next", "Show outcome")
+    expect(explorer.locator(".outcome")).to_contain_text("Failed before execution")
+    choose("Reset", "Step through", "Next", "Yes", "Available", "Yes", "Finish", "Next")
+    expect(explorer.locator(".current strong")).to_have_text("Postconditions")
+
     select("Play music")
     explorer.locator(".run .resource summary").click()
     expect(explorer.locator(".run .resource")).to_contain_text("Optional sway")

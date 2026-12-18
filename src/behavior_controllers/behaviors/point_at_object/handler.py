@@ -1,5 +1,4 @@
-from ...runtime.lifecycle import check
-from ..helpers.object_target import OBJECT_PRECONDITIONS, ObjectTarget
+from ..helpers.object_target import ObjectTarget
 
 
 class PointAtObject(ObjectTarget):
@@ -9,8 +8,6 @@ class PointAtObject(ObjectTarget):
         super().prepare(arguments)
 
     def start(self):
-        self.refresh()
-        check(OBJECT_PRECONDITIONS, self)
         self.operation = self.ctx.start("aim_light_at", self.target())
         self.moved = True
         self.until = None

@@ -48,8 +48,9 @@ class ExplorerExportTests(unittest.TestCase):
                 self.assertCountEqual(matrix, deployed)
                 for name, entry in deployed.items():
                     spec = yaml.safe_load((directory / f"{name}.yaml").read_text(encoding="utf8"))
+                    self.assertEqual(spec["schema_version"], 2)
                     self.assertEqual(set(spec), {
-                        "name", "description", "execution", "activation", "interface", "configuration",
+                        "schema_version", "name", "description", "execution", "activation", "interface", "configuration",
                         "dependencies", "communication", "resources", "concurrency", "lifecycle", "timeouts",
                         "presentation",
                     })

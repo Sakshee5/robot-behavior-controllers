@@ -124,7 +124,7 @@ Image aiming checks the active frame dimensions and uses stored calibration. Eac
 
 Controller profiles select [registered behaviors](../src/behavior_controllers/behaviors/__init__.py). To expose one operation as a behavior, follow the [neutral declaration](../src/behavior_controllers/behaviors/neutral/behavior.py). The controller checks its dependency against the manifest and acquires the operation's resource claims. The shared handler forwards the behavior's validated arguments and polls the resulting handle.
 
-The laptop profile exposes `neutral` as a standalone behavior. The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls the same behavior as a child when needed. A precondition checks `lamp.state` before playback. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
+The laptop profile exposes `neutral` as a standalone behavior. The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls the same behavior as a child when needed. A precondition checks `lamp.state` before playback. Pointing also requires this `lamp-state.v1` stream to verify `is_neutral` after successful cleanup. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
 
 A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 

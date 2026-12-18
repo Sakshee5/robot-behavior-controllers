@@ -1,4 +1,12 @@
-from ...schema.behavior import Activation, Behavior, Execution, Interface, Lifecycle, Presentation, Timeouts
+from ...schema.behavior import (
+    Activation,
+    Behavior,
+    Execution,
+    Interface,
+    Lifecycle,
+    Presentation,
+    Timeouts,
+)
 from ...schema.composition import Call, Condition, when
 from ...schema.dependencies import Dependencies, shared_session
 from ...schema.triggers import EXPLICIT, on_event
@@ -11,6 +19,11 @@ SPEC = Behavior(
     execution=Execution(handler=Rest),
     activation=Activation(triggers=(EXPLICIT, on_event("sleep_due", source="scheduler"))),
     interface=Interface(
+        result={
+            "type": "object",
+            "required": ["reason"],
+            "properties": {"reason": {"enum": ["nap_completed", "morning"]}},
+        },
         arguments={
             "type": "object",
             "additionalProperties": False,
@@ -22,7 +35,7 @@ SPEC = Behavior(
                 {"required": ["duration_s"]},
                 {"properties": {"mode": {"const": "sleep"}}, "required": ["mode"]},
             ],
-        }
+        },
     ),
     dependencies=Dependencies(checks=(shared_session("rest_control"),)),
     lifecycle=Lifecycle(

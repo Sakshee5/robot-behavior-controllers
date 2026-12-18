@@ -1,8 +1,16 @@
 """Timestamped scene producer. A scene with no matches is healthy."""
 
-from ...schema.behavior import Communication, Lifecycle, Timeouts, launch_service
+from ...schema.behavior import (
+    Communication,
+    Interface,
+    Lifecycle,
+    Timeouts,
+    launch_service,
+    seconds,
+    settings,
+)
 from ...schema.dependencies import Dependencies, DependencyCheck, stream
-from ..helpers.camera_worker import CAMERA_INVARIANTS
+from ..helpers.camera_worker import CAMERA_FAILURES, CAMERA_INVARIANTS
 from ..helpers.object_target import OBJECT_ARGS
 from .handler import Detect
 
@@ -11,14 +19,20 @@ SPEC = launch_service(
     description="Track objects across camera frames for pointing and following. "
     "Signal sustained sightings of configured targets for automatic following.",
     handler=Detect,
-    configuration={
-        "interval_s": 0.12,
-        "max_scene_age_s": 2.0,
-        "alert_objects": ["book"],
-        "alert_dwell_s": 0.75,
-        "alert_absence_s": 3.0,
-        "alert_fresh_s": 0.5,
-    },
+    interface=Interface(failures=CAMERA_FAILURES),
+    configuration=settings(
+        interval_s=seconds(0.12),
+        max_scene_age_s=seconds(2.0),
+        alert_objects={
+            "type": "array",
+            "uniqueItems": True,
+            "items": OBJECT_ARGS["properties"]["object"],
+            "default": ["book"],
+        },
+        alert_dwell_s=seconds(0.75),
+        alert_absence_s=seconds(3.0),
+        alert_fresh_s=seconds(0.5),
+    ),
     dependencies=Dependencies(
         streams=(stream("camera.rgb", "bgr8.v1"),), checks=(DependencyCheck("model", "object_detector"),)
     ),

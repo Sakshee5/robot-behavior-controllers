@@ -12,8 +12,11 @@ def check(conditions, handler):
             raise BehaviorFailure(condition.reason)
 
 
-def check_preconditions(run, *, after_setup):
-    check((c for c in run.spec.lifecycle.preconditions if c.after_setup == after_setup), run.handler)
+def check_preconditions(run, checkpoint):
+    checks = [c for c in run.spec.lifecycle.preconditions if checkpoint in c.checkpoints]
+    if checks and checkpoint == "before_execution":
+        run.handler.refresh()
+    check(checks, run.handler)
 
 
 def acquire(run):
@@ -48,7 +51,7 @@ def work(run):
     if run is run.runtime.rest.run:
         yield from run.runtime.rest.suspend()
     yield from execute(run, spec.lifecycle.setup)
-    check_preconditions(run, after_setup=True)
+    check_preconditions(run, "before_execution")
     run.transition(Phase.RUNNING)
     run.category = Category.INVARIANT
     check(spec.lifecycle.invariants, run.handler)
@@ -87,7 +90,7 @@ def guard(run):
 
 
 def finish(run):
-    """Postconditions apply to all acquired exits, including cancellation."""
+    """Filter acquired exits after cleanup. Recovery must recheck the original obligations."""
     spec = run.spec
     run.transition(Phase.FINALIZING)
     run.exit_deadline = run.runtime.clock() + spec.timeouts.cleanup_s
@@ -117,8 +120,14 @@ def finish(run):
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run)
         yield from stop_children(run.children)
+    outcome = {
+        Outcome.SUCCESS: "success",
+        Outcome.FAILED: "failure",
+        Outcome.CANCELLED: "cancellation",
+    }[run.outcome]
+    checks = [c for c in spec.lifecycle.postconditions if outcome in c.outcomes]
     try:
-        check(spec.lifecycle.postconditions, run.handler)
+        check(checks, run.handler)
     except Exception as exc:  # noqa: BLE001 - an unreadable state also requires recovery
         run.fail(exc, Category.POSTCONDITION)
         if spec.lifecycle.recovery is None:
@@ -128,7 +137,7 @@ def finish(run):
         run.exit_deadline = run.runtime.clock() + spec.timeouts.recovery_s
         try:
             yield from execute(run, spec.lifecycle.recovery)
-            check(spec.lifecycle.postconditions, run.handler)
+            check(checks, run.handler)
             run.fields["recovered"] = True
             if not run.runtime.fault:
                 run.runtime.health = Health.DEGRADED

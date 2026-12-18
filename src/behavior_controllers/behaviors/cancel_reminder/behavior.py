@@ -8,7 +8,7 @@ SPEC = Behavior(
     name="cancel_reminder",
     description="Cancel by ID from list_reminders. Cancelling a repeat ends all future occurrences.",
     execution=Execution(type="immediate", handler=CancelReminder),
-    interface=Interface(arguments=fields({"id": ID}, ["id"])),
+    interface=Interface(arguments=fields({"id": ID}, ["id"]), result=fields({"id": ID}, ["id"])),
     dependencies=Dependencies(services=(REMINDERS,)),
     presentation=Presentation(group="Reminders"),
 )

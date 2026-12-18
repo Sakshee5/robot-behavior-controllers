@@ -14,10 +14,11 @@ def dance(name, description):
     return playback_behavior(
         name=name,
         description=description,
+        failures={"not_neutral": "Dance setup did not reach the neutral pose."},
         dependencies=Dependencies(streams=(stream("lamp.state", "lamp-state.v1"),)),
         lifecycle=Lifecycle(
             setup=when(Condition("needs_neutral", lambda h: not is_neutral(h)), Call("neutral")),
-            preconditions=(Condition("not_neutral", is_neutral, after_setup=True),),
+            preconditions=(Condition("not_neutral", is_neutral, check_at=("before_execution",)),),
         ),
         timeouts=Timeouts(execution_s=60),
         presentation=Presentation(group="Dances", icon="music"),

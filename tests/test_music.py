@@ -122,6 +122,14 @@ class MusicTests(LaptopTestCase):
         self.assertTrue(self.voice.handler.lent)
         return run["run_id"]
 
+    def test_stalled_demo_releases_the_speaker_after_its_duration_and_grace(self):
+        key = self.demo(sway=False)
+        self.sample(16)
+        self.assertEqual(self.rt.get(key)["status"], "RUNNING")
+        self.sample(15)
+        self.assertEqual(self.rt.get(key)["reason"], "music_stalled")
+        self.assertFalse(self.voice.handler.lent)
+
     def test_automatic_handoffs_preserve_audio_and_mic(self):
         key = self.demo()
         self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])

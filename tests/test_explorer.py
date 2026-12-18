@@ -35,12 +35,12 @@ def fixture():
     specs = [
         Behavior(
             name="parent",
-            execution=Execution(composition=sequence(Call("branch"), Call("branch", optional=True))),
+            execution=Execution(composition=sequence(Call("branch"), Call("branch", on_failure="continue"))),
             lifecycle=Lifecycle(
                 setup=when(check, Call("leaf")),
                 preconditions=(
                     Condition("early", lambda h: True),
-                    Condition("late", lambda h: True, after_setup=True),
+                    Condition("late", lambda h: True, check_at=("before_execution",)),
                 ),
                 cleanup=Call("leaf"),
                 postconditions=(check,),
@@ -77,7 +77,7 @@ class ExplorerTests(unittest.TestCase):
         original = plan.describe()
         entries = catalog(plan)["entries"]
         self.assertEqual(original, plan.describe())
-        self.assertTrue(entries["parent"]["execution"]["composition"]["steps"][1]["optional"])
+        self.assertEqual(entries["parent"]["execution"]["composition"]["steps"][1]["on_failure"], "continue")
         self.assertEqual(entries["branch"]["callers"], [["parent", "execution"]])
         self.assertCountEqual(
             entries["leaf"]["callers"],
@@ -90,7 +90,7 @@ class ExplorerTests(unittest.TestCase):
         )
         self.assertEqual(entries["branch"]["execution"]["composition"]["steps"][0]["limit"], 3)
         self.assertTrue({"parallel", "retry", "forward_arguments"} <= set(entries["branch"]["features"]))
-        self.assertTrue({"setup", "when", "optional", "recovery"} <= set(entries["parent"]["features"]))
+        self.assertTrue({"setup", "when", "continue on failure", "recovery"} <= set(entries["parent"]["features"]))
         self.assertEqual(entries["leaf"]["listeners"], {"done": ["listener"], "ignored": []})
 
     def test_precondition_timing_is_visible_but_counts_once(self):
@@ -99,8 +99,8 @@ class ExplorerTests(unittest.TestCase):
         self.assertEqual(
             entry["lifecycle"]["preconditions"],
             [
-                {"reason": "early", "after_setup": False},
-                {"reason": "late", "after_setup": True},
+                {"reason": "early", "check_at": ["validation"]},
+                {"reason": "late", "check_at": ["before_execution"]},
             ],
         )
         self.assertEqual(

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import yaml
 
+from .runtime.dependency_resolver import SCHEMA_VERSION
 from .schema.triggers import CHILD
 
 
@@ -45,7 +46,7 @@ def export_resolved(plan, root):
         for field in ("policy", "lends_to", "borrows_from", "interrupts", "interruptible_by"):
             row[field] = data["resources"][field]
         _write_yaml(directory / f"{name}.yaml", data)
-    _write_yaml(directory / index, {"robot": plan.robot, "profile": plan.config, "behaviors": matrix})
+    _write_yaml(directory / index, {"schema_version": SCHEMA_VERSION, "robot": plan.robot, "profile": plan.config, "behaviors": matrix})
     return directory
 
 

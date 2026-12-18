@@ -18,7 +18,8 @@ def demo_samples(rate):
 
 
 class StreamPlayer:
-    def __init__(self, operation, worker, rate, clock):
+    def __init__(self, operation, worker, rate, clock, stall_s):
+        self.stall_s = stall_s
         self.operation = operation
         self.worker = worker
         self.clock = clock
@@ -38,7 +39,7 @@ class StreamPlayer:
         if advanced:
             self.rendered = state["rendered_frames"]
             self.progress = self.clock()
-        elif self.clock() - self.progress >= 15:
+        elif self.clock() - self.progress >= self.stall_s:
             raise BehaviorFailure("music_stalled")
 
         # One bounded write per tick. The device only consumes data between polls.

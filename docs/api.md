@@ -50,6 +50,17 @@ The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior
 
 ### Migrating catalog clients
 
+Read `schema_version` on `GET /api/v1/actions` or on an individual resolved behavior. Version `2` is the first explicitly versioned catalog. Older catalogs omit this field. The HTTP route version and the adapter manifest version are independent. `catalog_id` still identifies a running controller instance.
+
+| Version 2 field | Meaning |
+|---|---|
+| `configuration.values` | Effective settings, previously directly under `configuration`. |
+| `configuration.schema` | Allowed settings, types, bounds and declared defaults. |
+| `interface.result`, `interface.failures` | Success payload schema and a dictionary of domain-specific reasons. Generic runtime failures remain possible. Read `reason` and `category` on a failed receipt. |
+| `lifecycle.preconditions[].check_at` | Array of checkpoints. Earlier `after_setup: true` maps to `["before_execution"]` and false maps to `["validation"]`. Both can now apply. |
+| `lifecycle.postconditions[].on` | Selected exits from `success`, `failure` and `cancellation`. |
+| Child calls | `on_failure` is `fail` or `continue`, replacing the `optional` flag. `save_as` stores a result and `inputs` maps arguments to a result `source` and `path`. |
+
 The fields under `behaviors.<name>` now match the [grouped declaration](behavior-contract.md#field-groups). The run request body still takes `name` and `arguments` at the top level.
 
 | Previous catalog field | Current path |

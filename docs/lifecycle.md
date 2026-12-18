@@ -40,19 +40,19 @@ Start and finish are separate choices. **Follow object** and **Detect objects** 
 
 ## Lifecycle
 
-Most preconditions run before the controller reserves resources. **Follow object** checks for one fresh match before it can interrupt idle motion. A dance needs to move first, so it marks its pose check with `after_setup=True`. Explorer shows these as **Preconditions** and **After-setup checks**.
+Most preconditions run before the controller reserves resources. **Follow object** checks for one fresh match before it can interrupt idle motion. A dance needs to move first, so it marks its pose check with `check_at=("before_execution",)`. Explorer shows these as **Preconditions** and **Before execution**. Pointing and greeting appear at both checkpoints because a target can change during acquisition.
 
 | When | Field | Question | Example |
 |---|---|---|---|
 | Before acquisition | `lifecycle.preconditions` | Can I request resources? | Check that exactly one matching object is visible in a fresh frame. |
 | With resources held | `lifecycle.setup` | What should I change? | Move to neutral if needed. |
-| After setup | `lifecycle.preconditions` with `after_setup=True` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
+| After setup | `lifecycle.preconditions` with `check_at=("before_execution",)` | Did I get there? | Read the pose again. If it isn't neutral, fail with `not_neutral` before music starts. |
 | During | `lifecycle.invariants` | What must stay true on every controller tick? | Follow object must retain the original track and see at most one matching object. |
 | After | `lifecycle.cleanup` | What should I do on the way out? | A dance could return to neutral, even after cancellation. |
 | After | `lifecycle.postconditions` | Did I leave the lamp as promised? | Check that it actually reached neutral. |
 | If that check fails | `lifecycle.recovery` | What corrective action can I try once? | If another move is appropriate, request neutral again and recheck the pose. |
 
-Seven behaviors in the laptop profile have preconditions. Follow object, Point at object, Greet person and Idle motion check before acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
+Seven behaviors in the laptop profile have preconditions. Follow object, Point at object, Greet person and Idle motion check before acquisition. Point at object and Greet person check again after acquisition. The three dances check after setup. Neutral makes a good **precondition** and a terrible **invariant** for a dance. The first dance move would break the rule.
 
 ### What must stay true while a behavior runs?
 
@@ -69,6 +69,8 @@ An invariant failure appears as `INVARIANT_FAILURE` in the receipt. For example,
 2. **During setup**, Stop cancels the active neutral move. **During playback**, Stop cancels the song. Neither path commands another move back to neutral.
 3. **On the way out**, the controller stops outstanding children and closes the handler. It then runs any declared cleanup and postconditions before releasing resources. This also happens on success or failure after acquisition. The two behaviors with declared `lifecycle.cleanup` steps are `point_at_object` and `rest`. The dances rely on their handlers to stop playback.
 
+Each final check can select success, failure or cancellation with `on`. The default covers every acquired exit. Pointing checks the neutral pose on success. Explorer skips that decision if the request fails before execution. Expand **Run details** in the execution card to see applicable limits, settings, result fields and failure reasons.
+
 Recovery is specifically for a failed final check. If recovery restores the promised state, the run still reads `FAILED` with `recovered: true` and controller health normally becomes `DEGRADED`. If the check remains unresolved or there is no recovery, the controller requires assistance and blocks new work.
 
 ## Child steps
@@ -81,7 +83,7 @@ lifecycle=Lifecycle(
         Condition("needs_neutral", lambda h: not is_neutral(h)),
         Call("neutral"),
     ),
-    preconditions=(Condition("not_neutral", is_neutral, after_setup=True),),
+    preconditions=(Condition("not_neutral", is_neutral, check_at=("before_execution",)),),
 )
 ```
 
@@ -107,11 +109,13 @@ The remaining examples illustrate possible designs. Only `call` and `when` appea
 | `retry` | **Try the same thing again on failure.** | `attempts=3` allows three attempts in total. Stop on the first success. |
 | `loop` | **Keep doing it while needed.** | Take another picture while the subject is visible, up to a limit. Check before each pass, even the first. |
 
-Two switches change how a `Call` works.
+Child calls can pass inputs, name results and handle failures. See [passing results](adding-a-behavior.md#pass-results-between-children).
 
-| Switch | What it changes | Example |
+| Option | What it changes | Example |
 |---|---|---|
-| `optional=True` | An ordinary child failure returns an empty result and the parent continues. Controller faults still stop the run. | A greeting can skip a failed chime and still wave. |
+| `on_failure="continue"` | An ordinary child failure returns an empty result and the parent continues. Controller faults still stop the run. | A greeting can skip a failed chime and still wave. |
+| `save_as="photo"` | Keep a successful result for later siblings in this sequence. | Save a captured frame. |
+| `inputs={"image": ResultRef("photo", ("data_base64",))}` | Bind a result field to a child argument. | Send the image to an analysis handler. |
 | `forward_arguments=True` | Copy the parent's input into the call. Values set directly on the call override matching keys. | A parent that receives `{"object": "bottle"}` can pass it to a child that accepts `object`. |
 
 **Quick test.** Want to take three photos even if the first one works? Use a `loop` with a limit of three and a condition that stays true. Want one good photo with up to three chances? Use `retry`. A failed required step stops a loop. A successful step stops a retry.
@@ -131,7 +135,7 @@ execution=Execution(
 
 If the first call works, you're done. If both main attempts fail normally, the backup gets one turn. Using `race` instead would let the backup compete from the start. Only retry work whose effects you can safely repeat.
 
-Children need `child` permission even when optional. Two parallel children cannot both write to the same motor. See [Compose existing behaviors](adding-a-behavior.md#compose-existing-behaviors) for the Python syntax.
+Children need `child` permission even when the parent can continue after a failure. Two parallel children cannot both write to the same motor. See [Compose existing behaviors](adding-a-behavior.md#compose-existing-behaviors) for the Python syntax.
 
 ## Inputs, outputs and dependencies
 
