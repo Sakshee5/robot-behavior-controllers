@@ -188,7 +188,6 @@ The adapter can use a synchronous SDK stop or wait briefly for an explicit ackno
 | `empty.v1` | Empty argument object |
 | `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. Only advertise this operation with a calibrated RGB camera. The simulator uses a fixed plane in the lamp base frame. |
 | `joint-targets.v1` | Joint names and target angles in degrees in a joints object, with optional duration_s |
-| `greeting-target.v1` | A target object with base-frame x, y and z in metres |
 | `light.v1` | At least one of brightness from 0 to 1 and color as #RRGGBB |
 | `playback.v1` | SDK action name, duration_s and optional phase information. Poll for actual completion. |
 | `posture.v1` | Object with boolean `is_neutral` indicating the robot's neutral posture. Publish as `body.posture` alongside the detailed state stream. |
