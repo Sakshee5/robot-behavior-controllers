@@ -5,7 +5,7 @@ from threading import Lock
 
 import numpy as np
 
-from .wire import MAX_REPLY, PROTOCOL, receive, send
+from .wire import MAX_REPLY, PROTOCOL, receive, send, supports_protocol
 
 
 class Connection:
@@ -37,7 +37,7 @@ class Connection:
 
     def discover(self):
         reply, _ = self.request("describe")
-        if reply.get("protocol") != PROTOCOL:
+        if not supports_protocol(reply.get("protocol")):
             raise RuntimeError("Unsupported adapter protocol")
         return reply
 

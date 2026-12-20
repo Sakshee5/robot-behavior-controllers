@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from .wire import PROTOCOL
+from .wire import PROTOCOL, supports_protocol
 
 
 def inventory(robot, adapters, *, allow_empty=False):
@@ -77,7 +77,7 @@ class OfflineProvider:
 
 def load_manifest(path, robot, config):
     data = json.loads(Path(path).read_text(encoding="utf8"))
-    if not isinstance(data, dict) or data.get("protocol") != PROTOCOL:
+    if not isinstance(data, dict) or not supports_protocol(data.get("protocol")):
         raise ValueError("Unsupported adapter protocol")
     if (data.get("robot_id"), data.get("config")) != (robot, config):
         raise ValueError(f"Manifest does not match {robot}/{config}")

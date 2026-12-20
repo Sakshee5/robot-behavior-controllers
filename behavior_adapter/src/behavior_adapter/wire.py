@@ -11,6 +11,11 @@ MAX_HEADER = 16384
 MAX_REPLY = 2 * 1024 * 1024
 
 
+def supports_protocol(version):
+    """Require an integer version even when JSON booleans compare equal to it."""
+    return type(version) is int and version == PROTOCOL
+
+
 def _buffer_size(dtype, shape):
     if (dtype not in ("|u1", "<f4") or not 1 <= len(shape) <= 3
             or not all(type(n) is int and n > 0 for n in shape)):

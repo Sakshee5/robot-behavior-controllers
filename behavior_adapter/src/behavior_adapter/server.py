@@ -7,7 +7,7 @@ from socketserver import StreamRequestHandler, ThreadingTCPServer
 from threading import Event
 
 from .manifest import inventory
-from .wire import MAX_REPLY, PROTOCOL, receive, send
+from .wire import MAX_REPLY, PROTOCOL, receive, send, supports_protocol
 
 
 class RobotServer(ThreadingTCPServer):
@@ -92,7 +92,7 @@ class Handler(StreamRequestHandler):
                     self.finished.popitem(last=False)
 
     def dispatch(self, request, arrays):
-        if request.get("protocol") != PROTOCOL:
+        if not supports_protocol(request.get("protocol")):
             raise ValueError("Unsupported adapter protocol")
         if request.get("robot_id") != self.server.robot:
             raise ValueError("Robot namespace mismatch")

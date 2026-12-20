@@ -51,8 +51,9 @@ class TransportTests(unittest.TestCase):
 
     def test_protocol_and_profile_checked_before_open(self):
         with socket.create_connection(("127.0.0.1", self.port), timeout=2) as sock, sock.makefile("rwb") as f:
-            send(f, {"protocol": 99, "robot_id": "cart", "action": "describe"})
-            self.assertIn("protocol", receive(f)[0]["error"])
+            for version in (True, 1.0, "1", 99):
+                send(f, {"protocol": version, "robot_id": "cart", "action": "describe"})
+                self.assertIn("protocol", receive(f)[0]["error"])
         with self.assertRaisesRegex(RuntimeError, "Profile mismatch"):
             connect("cart", self.port, config="other")
         self.assertFalse(self.a.closed.is_set())
@@ -141,6 +142,9 @@ class ManifestTests(unittest.TestCase):
             offline, = load_manifest(path, "cart", "demo")
             self.assertEqual(offline.describe(), provider.describe())
             data = json.loads(output.getvalue())
+            path.write_text(json.dumps({**data, "protocol": True}), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "protocol"):
+                load_manifest(path, "cart", "demo")
             data["providers"] = None
             path.write_text(json.dumps(data), encoding="utf8")
             with self.assertRaisesRegex(TypeError, "list of providers"):
