@@ -18,7 +18,7 @@ Scheduled sleep starts once the local sleep window is open and `sleep.inactivity
 
 Studio sends `POST /api/v1/actions/wake_up` with `{}`. Waking manually or cancelling the rest run restarts the inactivity timer. A nap ending during bedtime continues directly into scheduled sleep. Wake by timer or UI while the mic is off.
 
-A stopped or disconnected controller leaves a sleeping SDK closed. The next controller adopts the sleeping session. Outside bedtime use **Wake up**. Nap deadlines and temporary overrides are in memory. Restarting the SDK normally opens its configured devices immediately. Use `uv run robot serve lamp_noodle/laptop --start-asleep` for a private startup.
+A stopped or disconnected controller leaves a sleeping SDK closed. The next controller adopts the sleeping session. Outside bedtime use **Wake up**. Nap deadlines and temporary overrides are in memory. Noodle opens devices at service startup by default. Add `--start-asleep` to its [service command](getting-started.md#start-noodle-and-the-controller) for a private startup. SO-101 opens laptop devices on first use.
 
 ## Reminder delivery
 

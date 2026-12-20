@@ -1,27 +1,8 @@
-"""Load the selected adapter and validate its inventory."""
+"""Validate provider manifests and local viewer URLs."""
 
 import json
 import re
-from importlib.metadata import entry_points
 from urllib.parse import urlsplit
-
-
-def connector(name=None):
-    """Load only the selected deployment's adapter."""
-    adapters = entry_points(group="behavior_controllers.adapters")
-    installed = sorted({ep.name for ep in adapters})
-    if not installed:
-        raise ValueError("No robot adapter installed. Install the adapter for this deployment.")
-    if name is None:
-        if len(installed) > 1:
-            raise ValueError("Select an adapter with --adapter: " + ", ".join(installed))
-        name = installed[0]
-    matches = [ep for ep in adapters if ep.name == name]
-    if not matches:
-        raise ValueError(f"Unknown adapter {name!r}. Installed: {', '.join(installed)}")
-    if len(matches) > 1:
-        raise ValueError(f"Multiple installed adapters named {name!r}")
-    return matches[0].load()
 
 
 def visualizations(manifests):

@@ -5,16 +5,18 @@ New to the project? [Run the music and nod example](docs/getting-started.md) or 
 ## Where to extend it
 
 - [Add a behavior](docs/adding-a-behavior.md) and register it in the catalog.
-- [Register an adapter](docs/adapter-v1.md#registering-an-adapter) that implements the [provider protocols](src/behavior_controllers/adapters/protocols.py).
+- [Register an adapter](docs/adapter-v1.md#registering-an-adapter) that implements the [provider protocols](behavior_adapter/src/behavior_adapter/protocols.py).
 - [Read the contract](docs/behavior-contract.md) before changing arbitration or execution. Successful cancellation returns `CANCELLED`. A run in `FINALIZING` can still own resources.
 
 ## Verification
 
-Run these commands from the controller checkout. The deployment tests run without the lamp SDK. [Install the lamp adapter](docs/getting-started.md#install-the-lamp-adapter) to include the runtime integration tests and run the browser test.
+Run the controller and shared protocol tests independently. The last two commands add SDK fixtures for integration tests only.
 
 ```powershell
-uv run --inexact python -m unittest discover -s tests -v
-uv run --inexact --with playwright python scripts/browser_smoke.py
+uv run --isolated --locked python -m unittest discover -s tests -v
+uv run --no-project --with-editable ./behavior_adapter python -m unittest discover -s behavior_adapter/tests
+uv run --isolated --locked --with-editable ../robot_lamp_sdk --with-editable ../lerobot/so101_sdk python -m unittest discover -s tests
+uv run --isolated --with-editable ../robot_lamp_sdk --with playwright python scripts/browser_smoke.py
 ```
 
 The browser test uses installed Chrome, temporary loopback servers and mock devices. Stop any other `lamp_noodle` controller first. Neither suite needs physical hardware.

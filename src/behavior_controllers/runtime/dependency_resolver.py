@@ -6,8 +6,9 @@ from graphlib import CycleError, TopologicalSorter
 
 from jsonschema.exceptions import SchemaError
 
+from behavior_adapter.protocols import Provider
+
 from ..adapters.discovery import inventory, visualizations
-from ..adapters.protocols import Provider
 from ..scheduling.sleep import SleepWindow
 from ..schema.behavior import Behavior, Configuration
 from ..schema.resources import ResolvedInterrupt, ResolvedResources

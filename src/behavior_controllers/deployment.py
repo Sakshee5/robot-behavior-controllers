@@ -2,20 +2,24 @@
 
 from pathlib import Path
 
-from .adapters.discovery import connector
+from behavior_adapter import connect, load_manifest
+
 from .behaviors import CATALOG
 from .behaviors.detect_objects.model import Yolo26
-from .profiles import Profile, profile
+from .profiles import Profile, profile, profile_path
 from .runtime.dependency_resolver import resolve
 
 DEFAULT_MODEL = Path("assets/models/yolo26s.onnx")
 GPU_MODEL = Path("assets/models/yolo26x.onnx")
 
 
-def build(path, *, model=None, robot_port=8764, adapter=None):
+def build(path, *, model=None, robot_port=8764, manifest=None):
     deployment = profile(path)
-    connect = connector(adapter if adapter is not None else deployment.adapter)
-    providers = connect(deployment.robot, robot_port, config=deployment.config)
+    if robot_port is None or manifest is not None:
+        source = manifest or profile_path(path).with_suffix(".manifest.json")
+        providers = load_manifest(source, deployment.robot, deployment.config)
+    else:
+        providers = connect(deployment.robot, robot_port, config=deployment.config)
     return plan_from_profile(deployment, providers, model)
 
 

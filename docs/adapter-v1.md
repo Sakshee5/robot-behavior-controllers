@@ -10,29 +10,28 @@ For a walkthrough of a command, a camera read and alternative transports, see [H
 | Adapter inside each robot SDK | Describe available streams, operations, schemas and claims. Translate calls and handle lifetimes between the controller and that SDK. | Map `greet_image` to a native gesture and declare the outputs it needs. |
 | Robot SDK | Implement native capabilities, simulation, device selection, drivers and device lifetimes. Each SDK owns its laptop peripherals too. | Read the webcam once for all consumers and execute the robot's own greeting motion. |
 
-For a new robot with matching capabilities, ship the adapter in its SDK and add a [controller profile](behavior-contract.md#profiles) with the behaviors and coordination rules it needs. The controller generates the resolved rules from that profile and the adapter description. Neither SDK needs another robot's package. These boundaries apply both in-process and over a service connection.
+For a new robot with matching capabilities, ship the adapter in its SDK and add a [controller profile](behavior-contract.md#profiles) with the behaviors and coordination rules it needs. The controller generates the resolved rules from that profile and the adapter description. Neither SDK needs another robot's package. Each SDK service runs in its own environment. The controller discovers providers over loopback.
 
-See [Python protocols](../src/behavior_controllers/adapters/protocols.py), [validation and resolution](../src/behavior_controllers/runtime/dependency_resolver.py) and [compatibility tests](../tests/test_runtime.py).
+See [Python protocols](../behavior_adapter/src/behavior_adapter/protocols.py), [validation and resolution](../src/behavior_controllers/runtime/dependency_resolver.py) and [compatibility tests](../tests/test_runtime.py).
 
 ## Registering an adapter
 
-Install the SDK in the controller environment. Register a connector in its `pyproject.toml`. For example, an adapter for an existing cart SDK could use the following entry point.
+Install the [behavior_adapter package](../behavior_adapter/) alongside your SDK in its own environment. The controller installs the same transport package through its lockfile. It imports no SDK.
 
-```toml
-[project.entry-points."behavior_controllers.adapters"]
-cart = "cart_sdk.adapter:connect"
+```python
+from behavior_adapter import RobotServer, write_manifest
+
+# providers belong to the SDK and implement describe() and open().
+write_manifest("office.manifest.json", "cart", "office", providers)
+with RobotServer("cart", providers, port=8764, config="office") as service:
+    service.serve_forever()
 ```
 
-The launcher calls `connect(robot_id, port, config=profile_name)` and expects a list of providers. The robot ID comes from the profile directory and the config from the filename stem. The port defaults to 8764. An in-process adapter can ignore the port. Keep device initialization in `provider.open()` for in-process providers.
-
-Set `adapter: cart` in `profiles/cart/office.yaml` to choose that entry point even when several adapters are installed. An explicit `--adapter NAME` takes precedence. Without either setting, the launcher selects the sole installed adapter or reports an ambiguity. Only the selected entry point is loaded.
-
-For offline Explorer exports the connector receives `port=None`. Return local provider descriptions without connecting to hardware. If an adapter needs a running service for discovery, use `--discover` to pass its normal port instead.
+Name the controller profile `profiles/cart/office.yaml`. Put the exported manifest next to it for offline Explorer. Live commands query the service and validate the actual inventory. Choose another service port with `--robot-port`. For discovery without a service, use `behaviors check cart/office --manifest profiles/cart/office.manifest.json`.
 
 For example, suppose a cart can nod with its mast and return to neutral. Publish `nod` and `neutral` with `empty.v1` input, `playback.v1` output and a write claim on `mast.pan`. The controller can reuse two existing behaviors with this profile.
 
 ```yaml
-adapter: cart
 behaviors: [acknowledge, neutral]
 settings:
   acknowledge: {cycles: 1}

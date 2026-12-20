@@ -1,0 +1,27 @@
+# behavior_adapter
+
+This Python package contains the loopback client, server, [provider interfaces](src/behavior_adapter/protocols.py), binary framing and offline manifest helpers. It depends on NumPy. The controller and the SDK services install it independently.
+
+From the controller repository, `uv sync --locked` includes this package. In another virtual environment, install just this directory with `uv pip install -e ../behavior_controllers/behavior_adapter`. A standalone distribution can be built with `uv build --wheel behavior_adapter`.
+
+## Serve a deployment
+
+An SDK adapter creates providers with `describe()` and `open()`. The latter returns a context manager for a session. For example, given a list of providers in the SDK process, the following exports their inventory and serves it on loopback.
+
+```python
+from behavior_adapter import RobotServer, write_manifest
+
+write_manifest("office.manifest.json", "cart", "office", providers)
+with RobotServer("cart", providers, port=8764, config="office") as host:
+    host.serve_forever()
+```
+
+The controller calls `connect("cart", 8764, config="office")` to discover those providers. Each open connection owns one provider session and its operation handles. Closing the connection cancels outstanding handles, exits the SDK session and releases its devices according to that SDK's policy. An SDK with shared devices can pass an `open_session(provider)` context manager factory to the server.
+
+## Protocol v1
+
+Requests identify the protocol version, robot, configuration and action. The handshake uses `describe` then `open` with a provider name. Sessions support `latest`, `read_since`, `start`, `poll`, `cancel`, streaming audio controls, provider-scoped rest and `close`. The [wire codec](src/behavior_adapter/wire.py) sends JSON headers followed by bounded contiguous arrays. Both processes use the same machine's monotonic clock.
+
+Services listen only on 127.0.0.1. Local clients are trusted. A transport disconnect triggers cancellation, but a local driver remains responsible for physical stopping and any independent watchdog. For motions where polling issues commands, set `background_poll = False` on the SDK session so idle clients cannot advance them.
+
+For setup, see the [adapter contract](../docs/adapter-v1.md) and [offline Explorer](../docs/lifecycle.md#offline-explorer).

@@ -19,25 +19,26 @@ class Profile:
     sleep: SleepWindow = SleepWindow()
     config: str | None = None
     settings: dict[str, dict] = field(default_factory=dict)
-    adapter: str | None = None
 
 
-def profile(path):
+def profile_path(path):
     path = Path(path)
     if len(path.parts) == 2 and path.suffix in ("", ".yaml") and not path.is_file():
         path = Path("profiles") / path.with_suffix(".yaml")
+    return path
+
+
+def profile(path):
+    path = profile_path(path)
     robot = path.parent.name
     if not re.fullmatch("[a-z][a-z0-9_]*", robot) or path.suffix != ".yaml":
         raise ValueError("Expected <robot_id>/<name>.yaml")
     data = yaml.safe_load(path.read_text(encoding="utf8"))
     if not isinstance(data, dict):
         raise ValueError("Expected a profile mapping with a behaviors list")
-    unknown = data.keys() - {"adapter", "behaviors", "loans", "interrupts", "sleep", "settings"}
+    unknown = data.keys() - {"behaviors", "loans", "interrupts", "sleep", "settings"}
     if unknown:
         raise ValueError(f"Unknown profile fields: {', '.join(sorted(map(str, unknown)))}")
-    adapter = data.get("adapter")
-    if "adapter" in data and (not isinstance(adapter, str) or not re.fullmatch(r"[\w.-]+", adapter)):
-        raise ValueError("Expected an installed adapter name")
     sleep = SleepWindow.parse(data.get("sleep", {}))
     names = _names(data.get("behaviors"))
     loans = [
@@ -60,7 +61,7 @@ def profile(path):
         name not in names or not isinstance(values, dict) for name, values in settings.items()
     ):
         raise ValueError("Expected settings mapping enabled behaviors to configuration values")
-    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep, path.stem, settings, adapter)
+    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep, path.stem, settings)
 
 
 def _rules(data, field, required, optional=frozenset()):

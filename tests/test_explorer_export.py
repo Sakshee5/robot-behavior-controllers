@@ -5,7 +5,6 @@ import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
-from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import yaml
 
+from behavior_adapter import write_manifest
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.profiles import profile
 from scripts import render_behavior_diagram as exporter
@@ -26,11 +26,7 @@ class ExplorerExportTests(unittest.TestCase):
         self.assertEqual(exit.exception.code, 2)
         self.assertIn("profile", error.getvalue())
 
-    @patch("behavior_controllers.adapters.discovery.entry_points")
-    def test_offline_export_uses_only_the_profile_adapter(self, discover):
-        other, cart = Mock(), Mock()
-        other.name, cart.name = "another_driver", "cart_driver"
-        discover.return_value = [other, cart]
+    def test_offline_export_uses_only_the_profile_manifest(self):
         device = Mock()
         device.describe.return_value = {
             "version": 1, "robot_id": "cart", "provider": "mast",
@@ -38,22 +34,19 @@ class ExplorerExportTests(unittest.TestCase):
             "operations": {"nod": {"input": "empty.v1", "output": "playback.v1",
                                    "claims": {"mast.pan": "write"}}},
         }
-        cart.load.return_value.return_value = [device]
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
-            path.write_text("adapter: cart_driver\nbehaviors: [acknowledge]", encoding="utf8")
+            path.write_text("behaviors: [acknowledge]", encoding="utf8")
+            write_manifest(path.with_suffix(".manifest.json"), "cart", "office", [device])
             output = Path(folder) / "index.html"
             with patch.object(sys, "argv", ["export", str(path), "--output", str(output)]), redirect_stdout(StringIO()):
                 exporter.main()
-            other.load.assert_not_called()
-            cart.load.return_value.assert_called_once_with("cart", None, config="office")
             device.open.assert_not_called()
             rules = output.parent / "resolved/cart/office/acknowledge.yaml"
             self.assertEqual(yaml.safe_load(rules.read_text(encoding="utf8"))["resources"]["required"],
                              {"mast.pan": "write"})
 
-    @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the optional lamp adapter")
     def test_export_includes_only_profile_behaviors_and_declared_loans(self):
         with TemporaryDirectory() as folder:
             output = Path(folder) / "explorer.html"

@@ -1,5 +1,3 @@
-adapter: so101
-
 sleep:
   enabled: true
   start: "23:00"

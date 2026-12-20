@@ -198,7 +198,7 @@ class ProfileTests(OfflineTestCase):
                 worker = Thread(target=host.serve_forever, args=(.01,))
                 worker.start()
                 try:
-                    plan, _ = build(LAPTOP, adapter="lamp", model=Path(__file__), robot_port=host.server_address[1])
+                    plan, _ = build(LAPTOP, model=Path(__file__), robot_port=host.server_address[1])
                     plan.sleep = SleepWindow()
                     with Runtime(plan, detector) as rt:
                         for dance in ("dance_gangnam", "dance_stayin_alive", "dance_uptown_funk"):
@@ -246,8 +246,8 @@ class ProfileTests(OfflineTestCase):
                         patch("behavior_controllers.deployment.profile", return_value=Profile(robot, ("acknowledge",), config=Path(path).stem)),
                         self.assertRaisesRegex(RuntimeError, error),
                     ):
-                        build(path, robot_port=port, adapter="lamp")
-                plan, _ = build("lamp_noodle/laptop", robot_port=port, model=Path(__file__), adapter="lamp")
+                        build(path, robot_port=port)
+                plan, _ = build("lamp_noodle/laptop", robot_port=port, model=Path(__file__))
                 plan.sleep = SleepWindow()
                 self.assertEqual(plan.config, "laptop")
                 self.assertEqual([v["id"] for v in plan.describe()["visualizations"]], ["simulator", "camera"])

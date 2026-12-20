@@ -1,5 +1,3 @@
-adapter: lamp
-
 sleep:
   enabled: true
   start: "23:00"

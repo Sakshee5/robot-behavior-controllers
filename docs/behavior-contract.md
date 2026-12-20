@@ -107,7 +107,7 @@ A single timeout would cut off valid long requests for up to 1,000 repetitions. 
 
 ## Profiles
 
-Choose the installed adapter with `adapter: <entry-point-name>` in the profile. `--adapter` can override it. An in-process adapter can supply the entire deployment in one command. With a separate robot service, use the same `<robot>/<config>` in the [SDK and controller commands](getting-started.md#start-noodle-and-the-controller). For `lamp_noodle/laptop`, each process reads its own file. The robot folder and configuration filename must match for discovery to succeed. Both commands also accept explicit YAML paths.
+Start the matching SDK service, then use the same `<robot>/<config>` in the [controller command](getting-started.md#start-noodle-and-the-controller). The robot folder and configuration filename identify the deployment. The controller validates the live provider inventory before opening sessions. Use `--robot-port` to choose the loopback port.
 
 | Profile | What it decides |
 | --- | --- |

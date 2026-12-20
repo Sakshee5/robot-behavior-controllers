@@ -7,7 +7,6 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from behavior_controllers import __main__ as cli
-from behavior_controllers.adapters.discovery import connector
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.playback import playback_behavior
 from behavior_controllers.behaviors.voice_session.live import PERSONALITIES, session_start
@@ -31,12 +30,6 @@ PARK = Behavior(
         operations=(DependencyCheck("operations", "park", "parked.v1", "empty.v1", "write"),)
     ),
 )
-
-
-def adapter(name):
-    ep = Mock()
-    ep.name = name
-    return ep
 
 
 def provider():
@@ -275,30 +268,27 @@ class ProfileFormatTests(unittest.TestCase):
         device.open.assert_not_called()
 
 
-@patch("behavior_controllers.adapters.discovery.entry_points")
+@patch("behavior_controllers.deployment.connect")
 class DeploymentTests(unittest.TestCase):
-    def test_cart_profile_selects_driver_and_reuses_existing_rules_without_catalog_edits(self, discover):
-        other, driver = adapter("other"), adapter("cart_driver")
-        discover.return_value = [other, driver]
+    def test_cart_profile_discovers_service_and_reuses_existing_rules_without_catalog_edits(self, discover):
         device = provider()
         manifest = device.describe.return_value
         manifest["resources"].append("mast.pan")
         for name in ("nod", "neutral"):
             manifest["operations"][name] = dict(input="empty.v1", output="playback.v1",
                                                 claims={"mast.pan": "write"})
-        driver.load.return_value.return_value = [device]
+        discover.return_value = [device]
         device.start.return_value.poll.return_value = {"status": "running"}
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
             path.write_text(
-                "adapter: cart_driver\nbehaviors: [acknowledge, neutral]\n"
+                "behaviors: [acknowledge, neutral]\n"
                 "settings: {acknowledge: {cycles: 1}}\n"
                 "interrupts: [{requester: neutral, owner: acknowledge}]\n", encoding="utf8"
             )
             plan, factory = build(path)
-            other.load.assert_not_called()
-            driver.load.return_value.assert_called_once_with("cart", 8764, config="office")
+            discover.assert_called_once_with("cart", 8764, config="office")
             device.open.assert_not_called()
             rule = catalog(plan)["entries"]["neutral"]["resources"]["interrupts"]["acknowledge"]
             self.assertEqual(list(rule["resources"]), ["mast.pan"])
@@ -310,22 +300,16 @@ class DeploymentTests(unittest.TestCase):
                 rt.tick()  # The interrupt must release the old handle before neutral starts.
                 self.assertEqual(rt.get(run["run_id"])["status"], "CANCELLED")
                 device.start.assert_called_with("neutral", {})
-            other.load.return_value.return_value = [device]
-            build(path, adapter="other")
-            other.load.return_value.assert_called_once_with("cart", 8764, config="office")
 
     def test_unrelated_robot_can_run_a_declared_behavior(self, discover):
         device = provider()
-        ep = adapter("cart_driver")
-        discover.return_value = [ep]
-        ep.load.return_value.return_value = [device]
+        discover.return_value = [device]
         with TemporaryDirectory() as folder, patch.dict(CATALOG, {"park": PARK}):
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
             path.write_text("behaviors: [park]", encoding="utf8")
             plan, factory = build(path, robot_port=9000)
-        discover.assert_called_once_with(group="behavior_controllers.adapters")
-        ep.load.return_value.assert_called_once_with("cart", 9000, config="office")
+        discover.assert_called_once_with("cart", 9000, config="office")
         device.open.assert_not_called()
         self.assertEqual(plan.entries["park"].resources.required, {"wheels": "write"})
         self.assertEqual(plan.state_stream, ("drive", "position"))
@@ -333,24 +317,30 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(runtime.start("park")["result"], {"parked": True})
         device.start.assert_called_once_with("park", {})
 
-    def test_selection_loads_only_the_requested_adapter(self, discover):
-        one, two = adapter("one"), adapter("two")
-        discover.return_value = [one, two]
-        with self.assertRaisesRegex(ValueError, "--adapter"):
-            connector()
-        with self.assertRaisesRegex(ValueError, "Unknown adapter"):
-            connector("missing")
-        self.assertIs(connector("two"), two.load.return_value)
-        one.load.assert_not_called()
-        two.load.assert_called_once_with()
+    def test_offline_manifest_is_bound_to_profile(self, discover):
+        from behavior_adapter import write_manifest
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text("behaviors: [park]", encoding="utf8")
+            snapshot = path.with_suffix(".manifest.json")
+            write_manifest(snapshot, "cart", "elsewhere", [provider()])
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                build(path, robot_port=None)
+            discover.assert_not_called()
 
-    def test_missing_and_duplicate_registrations(self, discover):
-        discover.return_value = []
-        with self.assertRaisesRegex(ValueError, "No robot adapter installed"):
-            connector()
-        discover.return_value = [adapter("same"), adapter("same")]
-        with self.assertRaisesRegex(ValueError, "Multiple installed"):
-            connector("same")
+    def test_offline_plan_cannot_drive_robot(self, discover):
+        from behavior_adapter import write_manifest
+        with TemporaryDirectory() as folder, patch.dict(CATALOG, {"park": PARK}):
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text("behaviors: [park]", encoding="utf8")
+            snapshot = path.parent / "custom.json"
+            write_manifest(snapshot, "cart", "office", [provider()])
+            plan, factory = build(path, manifest=snapshot)
+            with self.assertRaisesRegex(RuntimeError, "Offline manifests"), Runtime(plan, factory):
+                self.fail()
+            discover.assert_not_called()
 
 
 class ManifestTests(unittest.TestCase):

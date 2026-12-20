@@ -11,7 +11,7 @@ from behavior_controllers.inspection import export_resolved
 
 def export(args):
     port = args.robot_port if args.discover else None
-    plan, _ = build(args.profile, adapter=args.adapter, robot_port=port, model=args.model)
+    plan, _ = build(args.profile, manifest=args.manifest, robot_port=port, model=args.model)
     page = render(plan)
     directory = export_resolved(plan, args.output.parent / "resolved")
     print(f"Resolved YAML in {directory}")
@@ -32,8 +32,9 @@ def main():
     parser.add_argument("profile", type=Path, help="Deployment name or YAML path")
     parser.add_argument("--output", type=Path, default=Path("build/behavior-explorer.html"))
     parser.add_argument("--model", type=Path)
-    parser.add_argument("--discover", action="store_true", help="Use the configured service port for discovery")
-    parser.add_argument("--adapter", help="Override the profile's installed adapter name")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--discover", action="store_true", help="Use the configured service port for discovery")
+    source.add_argument("--manifest", type=Path, help="Override the adjacent .manifest.json file")
     parser.add_argument("--robot-port", type=int, default=8764)
     export(parser.parse_args())
 
