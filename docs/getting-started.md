@@ -24,12 +24,12 @@ In `behavior_controllers`, install the controller. The lockfile includes the loc
 uv sync --locked
 ```
 
-The launch command below installs the shared package alongside the lamp SDK in its own environment. If discovery fails, check that the service printed `READY`, the robot and profile names match and both terminals use the same robot service port.
+Run the lamp service from `robot_lamp_sdk/adapter`. Its `uv` project installs the local SDK and shared package in `adapter/.venv` on first use. Leave the controller in its own `behavior_controllers/.venv`. No activation is needed. If discovery fails, check that the service printed `READY`, the robot and profile names match and both terminals use the same robot service port.
 
-To refresh the [offline lamp inventory](../profiles/lamp_noodle/laptop.manifest.json) after changing SDK capabilities, run this in the lamp repository.
+To refresh the [offline lamp inventory](../profiles/lamp_noodle/laptop.manifest.json) after changing SDK capabilities, run this from `robot_lamp_sdk/adapter`.
 
 ```powershell
-uv run --no-project --isolated --python 3.12 --with-editable . --with-editable ../behavior_controllers/behavior_adapter robot check lamp_noodle/laptop --output ../behavior_controllers/profiles/lamp_noodle/laptop.manifest.json
+uv run robot check lamp_noodle/laptop --output ../../behavior_controllers/profiles/lamp_noodle/laptop.manifest.json
 ```
 
 ## Set up object detection
@@ -95,10 +95,10 @@ Exit any interactive Noodle prompt to release the devices. Start the SDK in one 
 
 | Terminal | Command |
 |---|---|
-| robot_lamp_sdk | `uv run --no-project --isolated --python 3.12 --with-editable . --with-editable ../behavior_controllers/behavior_adapter robot serve lamp_noodle/laptop` |
-| behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
+| `robot_lamp_sdk/adapter` | `uv run robot serve lamp_noodle/laptop` |
+| `behavior_controllers` | `uv run behaviors serve lamp_noodle/laptop` |
 
-The SDK owns the devices and serves the simulator. The controller puts the simulator and controls together in [Behavior Studio](http://127.0.0.1:8765/). When you’re done, press Ctrl+C in each terminal.
+The SDK owns the devices and serves the simulator. The controller puts the simulator and controls together in [Behavior Studio](http://127.0.0.1:8765/). [Explorer](http://127.0.0.1:8765/explorer) shows the full profile. Press Ctrl+C in the controller terminal first, then in the lamp terminal.
 
 To check the profile without starting a conversation, run `uv run behaviors check lamp_noodle/laptop` in the controller terminal in place of `serve`. The SDK service must already be running. It opens its configured devices on startup. For a closed camera and microphone at startup, see [sleep mode](behavior-studio.md#naps-sleep-and-reminders).
 

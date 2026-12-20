@@ -63,20 +63,22 @@ For example, the SO-101 nods with its wrist and Noodle nods with its shade. Both
 
 ## Run coordinated behaviors
 
-**First time?** Follow [Getting started with Noodle](docs/getting-started.md) to install the lamp adapter, download the detection model and choose whether to use voice. The SDK and controller use [matching profiles](docs/behavior-contract.md#profiles).
+Follow the one-time setup for [Noodle](docs/getting-started.md) or [SO-101](docs/so101.md). Keep the controller and SDK checkouts side by side. Each adapter folder has its own `uv` project and `.venv`. The controller uses a separate environment in `behavior_controllers`.
 
-> The default laptop profile sends continuous microphone audio to OpenAI while Noodle is awake, including during music. Camera frames stay local. You can [run without voice](docs/getting-started.md#run-without-voice).
+> Both laptop profiles stream microphone audio to OpenAI while awake. Camera frames stay local. Noodle can also [run without voice](docs/getting-started.md#run-without-voice).
 
-After setup, start the SDK first. Wait for `READY`, then start the controller in a second terminal. If you chose the quiet profile, use `lamp_noodle/quiet` in both commands.
+Pick one robot at a time. In **terminal 1**, open the indicated folder and start the SDK. Wait for `READY`. In **terminal 2**, run the matching command from `behavior_controllers`.
 
-| Terminal | Command |
-|---|---|
-| robot_lamp_sdk | `uv run --no-project --isolated --python 3.12 --with-editable . --with-editable ../behavior_controllers/behavior_adapter robot serve lamp_noodle/laptop` |
-| behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
+| Robot | Terminal 1 folder | Terminal 1 command | Terminal 2 command |
+| --- | --- | --- | --- |
+| Noodle | `robot_lamp_sdk/adapter` | `uv run robot serve lamp_noodle/laptop` | `uv run behaviors serve lamp_noodle/laptop` |
+| SO-101 | `lerobot/so101_sdk/adapter` | `uv run robot serve so101/laptop` | `uv run behaviors serve so101/laptop` |
 
-Open [Behavior Studio](http://127.0.0.1:8765/). Choose **Play music**, leave **Sway when free** checked and select **Play offline demo**. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the tune continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.
+Open [Behavior Studio](http://127.0.0.1:8765/) or [Explorer](http://127.0.0.1:8765/explorer). If you chose Noodle's quiet profile, use `lamp_noodle/quiet` in both commands.
 
-Press Ctrl+C in each terminal to stop.
+For a Noodle demo, choose **Play music**, leave **Sway when free** checked and select **Play offline demo**. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the tune continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.
+
+Press Ctrl+C in the controller terminal first, then in the SDK terminal.
 
 ## Explore the docs
 
