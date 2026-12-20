@@ -84,10 +84,10 @@ Choose a voice style independently of the robot's identity in the controller pro
 settings:
   voice_session:
     identity: Atlas, a desktop robot arm
-    personality: calm
+    personality: playful
 ```
 
-The available styles are `playful` (the default), `professional` and `calm`. Add a folder to [personalities](../src/behavior_controllers/behaviors/voice_session/prompts/personalities) with an `interaction.md` for conversational style and an optional `delegation.md` for gesture preferences. The folder name becomes a supported setting. Unknown styles fail profile resolution. Both prompts keep the shared instructions, and the resolved plan controls which tools and actions are available.
+Both laptop profiles use `playful`, the only bundled personality and the default. To add another style, create a folder under [personalities](../src/behavior_controllers/behaviors/voice_session/prompts/personalities) with an `interaction.md` for conversational style and an optional `delegation.md` for gesture preferences. The folder name becomes a supported setting. Unknown styles fail profile resolution. Both prompts keep the shared instructions, and the resolved plan controls which tools and actions are available.
 
 ### How a spoken request reaches the lamp
 

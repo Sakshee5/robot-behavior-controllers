@@ -151,25 +151,23 @@ class ProfileFormatTests(unittest.TestCase):
                 rt.tick()
             self.assertEqual(rt.get(run["run_id"])["result"], {"cycles": 5})
 
-    def test_personalities_share_identity_and_permissions(self):
+    def test_playful_prompts_preserve_identity_and_permissions(self):
         ctx = Mock()
         ctx.commands.return_value = {"acknowledge": CATALOG["acknowledge"]}
         session = CATALOG["voice_session"]
         with self.assertRaises(ValueError):
             configure(session, {"personality": "../other"})
-        interaction, delegation = set(), set()
-        for style in ("playful", "professional", "calm"):
-            config = configure(session, {"identity": "Atlas", "personality": style}).configuration.values
-            tools = BehaviorTools(ctx, config["identity"], config["personality"])
-            wire = session_start(tools, 24000)["session"]
-            planner = wire["delegation"]["responses"]
-            self.assertIn("Atlas", wire["instructions"])
-            self.assertIn("Atlas", planner["instructions"])
-            self.assertIn("Never promote a volunteered action", planner["instructions"])
-            self.assertEqual(planner["tools"], list(tools.definitions.values()))
-            interaction.add(wire["instructions"])
-            delegation.add(planner["instructions"])
-        self.assertEqual((len(interaction), len(delegation)), (3, 3))
+        config = configure(session, {"identity": "Atlas"}).configuration.values
+        self.assertEqual(config["personality"], "playful")
+        tools = BehaviorTools(ctx, config["identity"], config["personality"])
+        wire = session_start(tools, 24000)["session"]
+        planner = wire["delegation"]["responses"]
+        self.assertIn("Atlas", wire["instructions"])
+        self.assertIn("Atlas", planner["instructions"])
+        for filename, prompt in (("interaction.md", wire["instructions"]), ("delegation.md", planner["instructions"])):
+            self.assertIn((PERSONALITIES["playful"] / filename).read_text(encoding="utf8").strip(), prompt)
+        self.assertIn("Never promote a volunteered action", planner["instructions"])
+        self.assertEqual(planner["tools"], list(tools.definitions.values()))
 
     def test_personality_can_use_only_the_shared_planner(self):
         with TemporaryDirectory() as folder, patch.dict(PERSONALITIES, quiet=Path(folder)):

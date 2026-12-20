@@ -108,7 +108,7 @@ class ArmTests(OfflineTestCase):
             rt.rest.wake()
             self.until(rt, "awake")
             self.assertIsNot(voice.tools, tools)
-            self.assertEqual(voice.tools.personality, "professional")
+            self.assertEqual(voice.tools.personality, "playful")
             self.assertEqual(self.laptop.camera.open.call_count, 2)
 
     def test_failed_arm_suspend_still_closes_laptop(self):
