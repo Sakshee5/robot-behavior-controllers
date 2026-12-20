@@ -1,6 +1,6 @@
 # behavior_adapter
 
-This Python package contains the loopback client, server, [provider interfaces](src/behavior_adapter/protocols.py), binary framing and offline manifest helpers. It depends on NumPy. The controller and the SDK services install it independently.
+This Python package contains the loopback client, server, [provider interfaces](src/behavior_adapter/protocols.py), binary framing and offline manifest helpers. It uses NumPy for binary samples and jsonschema for JSON payloads. The controller and the SDK services install it independently.
 
 From the controller repository, `uv sync --locked` includes this package. In another virtual environment, install just this directory with `uv pip install -e ../behavior_controllers/behavior_adapter`. A standalone distribution can be built with `uv build --wheel behavior_adapter`.
 
@@ -17,6 +17,26 @@ with RobotServer("cart", providers, port=8764, config="office") as host:
 ```
 
 The controller calls `connect("cart", 8764, config="office")` to discover those providers. Each open connection owns one provider session and its operation handles. Closing the connection cancels outstanding handles, exits the SDK session and releases its devices according to that SDK's policy. An SDK with shared devices can pass an `open_session(provider)` context manager factory to the server.
+
+## Shared payload schemas
+
+The controller and SDK adapters import [`behavior_adapter.schemas`](src/behavior_adapter/schemas/). Use its constants for built-in inputs and outputs. The manifest carries a versioned ID for each. The provider supplies the resource claims.
+
+```python
+from behavior_adapter import schemas
+
+look_at = {
+    "input": schemas.IMAGE_POINT,
+    "output": schemas.PLAYBACK,
+    "claims": {"mast.pan": "write"},
+}
+form = schemas.parameters(look_at)
+schemas.validate_arguments(look_at["input"], {"x": 0.5, "y": 0.25, "aspect": 1.5})
+```
+
+`schemas.parameters(operation)` returns a fresh JSON Schema for a built-in input or a copy of the provider's custom `parameters`. An operation cannot redefine a built-in input. Use a new ID for incompatible fields or units. SDKs own device-specific extensions and native conversions.
+
+The service checks built-in arguments before starting an operation, validates streamed camera and audio arrays, and checks playback and snapshot results. It also checks frame counts for drainable speaker streams. A provider remains responsible for validating its extension payloads.
 
 ## Offline manifests
 

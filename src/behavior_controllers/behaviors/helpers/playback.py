@@ -2,35 +2,40 @@
 
 from dataclasses import replace
 
+from behavior_adapter import schemas
+
 from ...runtime.handler import BehaviorHandler
 from ...runtime.sdk_capability_handler import SDKCapabilityHandler
-from ...schema.behavior import Behavior, Execution, Interface, Timeouts, seconds, settings
+from ...schema.behavior import (
+    Behavior,
+    Execution,
+    Interface,
+    Timeouts,
+    seconds,
+    settings,
+)
 from ...schema.dependencies import Dependencies, operation
 from ...schema.lifecycle import BehaviorFailure, FailureCategory
 
 
-def playback(name, *, input="empty.v1", availability="required", acquisition="required"):
+def playback(name, *, input=schemas.EMPTY, availability="required", acquisition="required"):
     return operation(
         name,
         input=input,
-        output="playback.v1",
+        output=schemas.PLAYBACK,
         access="write",
         availability=availability,
         acquisition=acquisition,
     )
 
 
-def playback_behavior(name, *, dependencies=None, input="empty.v1", failures=None, **options):
+def playback_behavior(name, *, dependencies=None, input=schemas.EMPTY, failures=None, **options):
     """Expose a same-named SDK playback with optional extra dependencies."""
     interface = Interface(
         failures=failures or {},
-        result={
-            "type": "object",
-            "required": ["action", "duration_s"],
-            "properties": {"action": {"const": name}, "duration_s": {"type": "number", "minimum": 0}},
-        },
+        result=schemas.playback_result(name),
     )
-    if input != "empty.v1":
+    if input != schemas.EMPTY:
         interface = replace(interface, arguments=None)
     options.setdefault("interface", interface)
     options.setdefault("timeouts", Timeouts(execution_s=20))

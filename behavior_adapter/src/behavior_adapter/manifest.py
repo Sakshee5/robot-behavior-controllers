@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from . import schemas
 from .wire import PROTOCOL, supports_protocol
 
 
@@ -43,6 +44,8 @@ def inventory(robot, adapters, *, allow_empty=False):
                 keys = ("input", "output") if kind == "operations" else ("output",)
                 if any(not isinstance(info.get(k), str) or not info[k] for k in keys):
                     raise ValueError(f"{port}: missing schema ID")
+                if kind == "operations" and "parameters" in info and info["input"] in schemas.INPUT_IDS:
+                    raise ValueError(f"{port}: shared input {info['input']} cannot redefine parameters")
                 for resource, mode in info["claims"].items():
                     if resource not in resources or mode not in ("read", "write"):
                         raise ValueError(f"{port}: invalid claim {resource}")

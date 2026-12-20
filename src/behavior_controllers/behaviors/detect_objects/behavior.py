@@ -1,5 +1,7 @@
 """Timestamped scene producer. A scene with no matches is healthy."""
 
+from behavior_adapter import schemas
+
 from ...schema.behavior import (
     Communication,
     Interface,
@@ -11,7 +13,7 @@ from ...schema.behavior import (
 )
 from ...schema.dependencies import Dependencies, DependencyCheck, stream
 from ..helpers.camera_worker import CAMERA_FAILURES, CAMERA_INVARIANTS
-from ..helpers.object_target import OBJECT_ARGS
+from ..helpers.object_target import OBJECT_ARGS, TRACKS
 from .handler import Detect
 
 SPEC = launch_service(
@@ -34,9 +36,9 @@ SPEC = launch_service(
         alert_fresh_s=seconds(0.5),
     ),
     dependencies=Dependencies(
-        streams=(stream("camera.rgb", "bgr8.v1"),), checks=(DependencyCheck("model", "object_detector"),)
+        streams=(stream("camera.rgb", schemas.BGR8),), checks=(DependencyCheck("model", "object_detector"),)
     ),
-    communication=Communication(provides="object-tracks.v1", emits={"object_alert": OBJECT_ARGS}),
+    communication=Communication(provides=TRACKS.output, emits={"object_alert": OBJECT_ARGS}),
     lifecycle=Lifecycle(invariants=CAMERA_INVARIANTS),
     timeouts=Timeouts(ready_s=30),
 )

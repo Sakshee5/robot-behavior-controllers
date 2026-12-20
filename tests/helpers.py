@@ -23,7 +23,9 @@ def laptop_devices(clock):
     source.latest_frame.side_effect = lambda: (source.clock(), np.zeros((24, 36, 3), np.uint8))
     speaker = MagicMock(sample_rate=48000, drainable=True)
     speaker.play.return_value.poll.return_value = {"status": "running"}
-    speaker.stream.return_value.poll.return_value = {"status": "running", "result": {}}
+    speaker.stream.return_value.poll.return_value = {
+        "status": "running", "result": {}, "queued_frames": 0, "rendered_frames": 0, "available_frames": 48000,
+    }
     microphone = MagicMock(sample_rate=48000)
     block = np.zeros(960, np.float32)
     microphone.latest_block.side_effect = lambda: (clock(), block)

@@ -1,9 +1,10 @@
 """Drive one invocation through admission, work, cleanup and bounded recovery."""
 
+from behavior_adapter.schemas.validation import validate_payload
+
 from ..schema.lifecycle import BehaviorFailure, Health, Outcome, Phase
 from ..schema.lifecycle import FailureCategory as Category
 from .composition import execute, stop_children
-from .validation import validate_payload
 
 
 def check(conditions, handler):

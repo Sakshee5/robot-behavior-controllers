@@ -119,33 +119,7 @@
             "camera.rgb": "read",
             "lamp.motion": "write"
           },
-          "description": "Orient the shade toward a normalized image point.",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "x": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              "y": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              "aspect": {
-                "type": "number",
-                "exclusiveMinimum": 0
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "aspect"
-            ],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Orient the shade toward a normalized image point."
         },
         "set_light": {
           "input": "light.v1",
@@ -185,14 +159,7 @@
             "lamp.led": "write",
             "audio.output": "write"
           },
-          "description": "Hold the current pose and brightness and stop speaker playback.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Hold the current pose and brightness and stop speaker playback."
         },
         "nod": {
           "input": "empty.v1",
@@ -200,14 +167,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Dip the shade and lift it back in acknowledgment.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Dip the shade and lift it back in acknowledgment."
         },
         "stand": {
           "input": "empty.v1",
@@ -215,14 +175,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Straighten up and hold the upright pose.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Straighten up and hold the upright pose."
         },
         "neutral": {
           "input": "empty.v1",
@@ -230,14 +183,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Return to the resting pose and hold it.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Return to the resting pose and hold it."
         },
         "droop": {
           "input": "empty.v1",
@@ -245,14 +191,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Lower the shade into a slouch and hold it.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Lower the shade into a slouch and hold it."
         },
         "spin": {
           "input": "empty.v1",
@@ -260,14 +199,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Move to neutral, sweep the base left and right, then return to neutral.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Move to neutral, sweep the base left and right, then return to neutral."
         },
         "dance_gangnam": {
           "input": "empty.v1",
@@ -277,14 +209,7 @@
             "lamp.led": "write",
             "audio.output": "write"
           },
-          "description": "Dance the Gangnam Style hook with bouncing side steps and flashes of light.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Dance the Gangnam Style hook with bouncing side steps and flashes of light."
         },
         "dance_uptown_funk": {
           "input": "empty.v1",
@@ -294,14 +219,7 @@
             "lamp.led": "write",
             "audio.output": "write"
           },
-          "description": "Dance to Uptown Funk with sharp turns and pink, gold and blue light.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Dance to Uptown Funk with sharp turns and pink, gold and blue light."
         },
         "dance_stayin_alive": {
           "input": "empty.v1",
@@ -311,14 +229,7 @@
             "lamp.led": "write",
             "audio.output": "write"
           },
-          "description": "Dance to Stayin' Alive with disco turns, pointing poses and colored light.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Dance to Stayin' Alive with disco turns, pointing poses and colored light."
         },
         "excited": {
           "input": "empty.v1",
@@ -326,14 +237,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Tuck down, spring up and perk the shade in delight.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Tuck down, spring up and perk the shade in delight."
         },
         "curious": {
           "input": "empty.v1",
@@ -341,14 +245,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Glance sideways, pause and lean in for a closer look.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Glance sideways, pause and lean in for a closer look."
         },
         "shy": {
           "input": "empty.v1",
@@ -357,14 +254,7 @@
             "lamp.motion": "write",
             "lamp.led": "write"
           },
-          "description": "Turn away and dim, then peek back as the light returns.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Turn away and dim, then peek back as the light returns."
         },
         "idle_shift": {
           "input": "idle-shift.v1",
@@ -372,20 +262,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Make a small spontaneous glance, sway, fidget or stretch and settle back.",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "duration_s": {
-                "type": "number",
-                "minimum": 1,
-                "maximum": 30
-              }
-            },
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Make a small spontaneous glance, sway, fidget or stretch and settle back."
         },
         "sway": {
           "input": "empty.v1",
@@ -393,14 +270,7 @@
           "claims": {
             "lamp.motion": "write"
           },
-          "description": "Sway gently from the current pose and settle back.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Sway gently from the current pose and settle back."
         },
         "blink": {
           "input": "empty.v1",
@@ -408,14 +278,7 @@
           "claims": {
             "lamp.led": "write"
           },
-          "description": "Flash off and on, then restore the starting brightness.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Flash off and on, then restore the starting brightness."
         },
         "pulse": {
           "input": "empty.v1",
@@ -423,14 +286,7 @@
           "claims": {
             "lamp.led": "write"
           },
-          "description": "Fade to dark, up to full, then back to the starting brightness.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Fade to dark, up to full, then back to the starting brightness."
         },
         "capture_frame": {
           "input": "empty.v1",
@@ -438,14 +294,7 @@
           "claims": {
             "camera.rgb": "read"
           },
-          "description": "Encode the latest camera frame as a timestamped PNG.",
-          "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Encode the latest camera frame as a timestamped PNG."
         },
         "greet_image": {
           "input": "image-point.v1",
@@ -455,33 +304,7 @@
             "lamp.motion": "write",
             "lamp.led": "write"
           },
-          "description": "Turn toward a normalized image point, blink, then return to rest.",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "x": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              "y": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              "aspect": {
-                "type": "number",
-                "exclusiveMinimum": 0
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "aspect"
-            ],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "description": "Turn toward a normalized image point, blink, then return to rest."
         },
         "stream_audio": {
           "input": "empty.v1",
@@ -500,26 +323,7 @@
             "audio.output": "write"
           },
           "description": "Play mono samples at the configured speaker rate.",
-          "sample_rate": 48000,
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "samples": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "minimum": -1,
-                  "maximum": 1
-                },
-                "minItems": 1
-              }
-            },
-            "required": [
-              "samples"
-            ],
-            "additionalProperties": false,
-            "minProperties": 0
-          }
+          "sample_rate": 48000
         }
       }
     }

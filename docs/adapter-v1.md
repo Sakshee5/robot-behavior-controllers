@@ -82,7 +82,7 @@ Here is one entry in `providers` for a camera-only deployment.
 
 `behaviors check` resolves enabled behaviors and their children against the published descriptions. It can check metadata without exercising hardware. Sessions and handles must still implement the advertised methods when opened or used.
 
-- **Argument forwarding.** When a behavior declares `interface=Interface(arguments=None)`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
+- **Argument forwarding.** For `Interface(arguments=None)`, the controller uses `schemas.parameters(operation)` to build the form and validate calls to the same-named operation. Shared inputs such as `image-point.v1` already define the fields. Omit `parameters` for these inputs. For SDK-defined inputs, publish the operation's argument schema under `parameters` (JSON Schema Draft 2020-12, type `object`). For example, the lamp supplies its brightness and color controls for `set_light`.
 - **Music.** [Playback](#music-playback) requires `play_audio` and `stream_audio` with `drainable: true` on the stream. The adapter may omit `sway`. When advertised, its schema and access must match even if a request disables motion. Both audio operations must advertise an integer `sample_rate` from 1 to 192000 Hz.
 - **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `stream_audio` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
 - **Rest.** With `rest` enabled, every provider used by the plan must advertise `"rest_control": true`. Unused providers do not count. Each provider owns the sleep state of its devices.
@@ -182,12 +182,16 @@ If `session.start()` raises before returning a handle, the adapter must unwind a
 
 The adapter can use a synchronous SDK stop or wait briefly for an explicit acknowledgement. If it cannot confirm release within a bounded time, raise an exception so the controller can report a cleanup failure. An SDK that only queues a stop and offers no way to confirm it needs additional support before the adapter can offer that cancellable operation.
 
-## Schema registry for the prototype
+## Payload schemas
+
+The [shared package](../behavior_adapter/README.md#shared-payload-schemas) defines the common IDs, JSON schemas and NumPy checks. Use these definitions in both adapter and behavior code. SDKs own hardware-specific extensions such as lamp joint limits and native diagnostic state. Controller-only outputs such as object tracks stay with their producing behaviors.
+
+The protocol version describes the wire format. Each provider's `version` describes the manifest format. A payload suffix such as `.v1` identifies its data contract. The resolver compares payload IDs exactly.
 
 | Schema ID | Meaning |
 |---|---|
 | `empty.v1` | Empty argument object |
-| `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. Only advertise this operation with a calibrated RGB camera. The simulator uses a fixed plane in the lamp base frame. |
+| `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. The adapter maps this target to native motion. The lamp uses its camera calibration and the arm uses its own motion model. |
 | `joint-targets.v1` | Joint names and target angles in degrees in a joints object, with optional duration_s |
 | `light.v1` | At least one of brightness from 0 to 1 and color as #RRGGBB |
 | `playback.v1` | SDK action name, duration_s and optional phase information. Poll for actual completion. |

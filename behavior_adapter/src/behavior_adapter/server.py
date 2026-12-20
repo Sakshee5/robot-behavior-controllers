@@ -6,6 +6,7 @@ from select import select
 from socketserver import StreamRequestHandler, ThreadingTCPServer
 from threading import Event
 
+from . import schemas
 from .manifest import inventory
 from .wire import MAX_REPLY, PROTOCOL, receive, send, supports_protocol
 
@@ -58,7 +59,7 @@ class Handler(StreamRequestHandler):
                 self.close_session()
 
     def close_session(self):
-        for handle in self.running.values():
+        for handle, _ in self.running.values():
             try:
                 handle.cancel()
             except Exception:
@@ -68,11 +69,13 @@ class Handler(StreamRequestHandler):
         self.stack.close()
 
     @staticmethod
-    def poll_handle(handle):
+    def poll_handle(handle, operation):
         # A device can fail between requests. Retain the error for its owner
         # without dropping the connection or cancelling unrelated operations.
         try:
-            return handle.poll()
+            state = handle.poll()
+            schemas.validate_state(operation, state)
+            return state
         except Exception as exc:  # noqa: BLE001 - isolate failures to the operation
             error = str(exc) or type(exc).__name__
             try:
@@ -83,8 +86,8 @@ class Handler(StreamRequestHandler):
 
     def reap(self):
         """Release native handles even if a client never polls them."""
-        for key, handle in tuple(self.running.items()):
-            state = self.poll_handle(handle)
+        for key, (handle, operation) in tuple(self.running.items()):
+            state = self.poll_handle(handle, operation)
             if state["status"] != "running":
                 del self.running[key]
                 self.finished[key] = state
@@ -126,21 +129,25 @@ class Handler(StreamRequestHandler):
             raise ValueError("Unknown stream for provider")
         if action == "read_since":
             cursor, blocks = self.session.read_since(name, request["cursor"])
+            for block in blocks:
+                schemas.validate_stream(self.manifest["streams"][name]["output"], block)
             return {"cursor": cursor}, blocks
         if action in ("append", "flush", "finish"):
-            handle = self.running.get(request["handle"])
+            handle, operation = self.running.get(request["handle"], (None, {}))
             command = getattr(handle, action, None)
-            if not callable(command):
+            if operation.get("output") != schemas.AUDIO_STREAM or not callable(command):
                 raise ValueError("Unknown or inactive audio stream")
             if action == "append":
-                if len(arrays) != 1 or arrays[0].dtype.str != "<f4":
+                if len(arrays) != 1:
                     raise ValueError("Expected one float32 audio buffer")
+                schemas.validate_samples(arrays[0])
             elif arrays:
                 raise ValueError("Unexpected audio buffer")
             command(*arrays)
             return {}, ()
         if action == "latest":
             stamp, payload = self.session.latest(name)
+            schemas.validate_stream(self.manifest["streams"][name]["output"], payload)
             if isinstance(payload, dict):
                 return {"timestamp": stamp, "state": payload}, ()
             return {"timestamp": stamp, "tuple": isinstance(payload, tuple)}, payload if isinstance(payload, tuple) else (payload,)
@@ -153,24 +160,26 @@ class Handler(StreamRequestHandler):
             arguments.update(zip(keys, arrays))
             if name not in self.manifest["operations"]:
                 raise ValueError("Unknown operation for provider")
+            operation = self.manifest["operations"][name]
+            schemas.validate_arguments(operation["input"], arguments)
             handle = self.session.start(name, arguments)
             if self.running and getattr(self.session, "background_poll", True):
                 self.reap()
             self.sequence += 1
             key = self.sequence
-            self.running[key] = handle
+            self.running[key] = handle, operation
         elif action in ("poll", "cancel"):
             key = request["handle"]
             if key in self.finished:
                 return {"handle": key, "state": self.finished.pop(key)}, ()
             if key not in self.running:
                 raise ValueError("Unknown or expired operation handle")
-            handle = self.running[key]
+            handle, operation = self.running[key]
             if action == "cancel":
                 handle.cancel()
         else:
             raise ValueError("Unknown robot command")
-        state = self.poll_handle(handle)
+        state = self.poll_handle(handle, operation)
         if state["status"] != "running":
             del self.running[key]
         return {"handle": key, "state": state}, ()

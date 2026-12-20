@@ -6,7 +6,10 @@ from graphlib import CycleError, TopologicalSorter
 
 from behavior_adapter.manifest import inventory
 from behavior_adapter.protocols import Provider
+from behavior_adapter.schemas.validation import check_schema, validate_payload
 from jsonschema.exceptions import SchemaError
+
+from behavior_adapter import schemas
 
 from ..adapters.discovery import visualizations
 from ..scheduling.sleep import SleepWindow
@@ -14,10 +17,8 @@ from ..schema.behavior import Behavior, Configuration
 from ..schema.resources import ResolvedInterrupt, ResolvedResources
 from ..schema.triggers import CHILD, EXPLICIT
 from .validation import (
-    check_schema,
     child_names,
     describe,
-    validate_payload,
     validate_spec,
 )
 
@@ -194,9 +195,10 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
     for name, spec in available.items():
         if spec.interface.arguments is None:
             port = ports.get(name)
-            if not port or port[1] != "operations" or not isinstance(port[2].get("parameters"), dict):
+            arguments = schemas.parameters(port[2]) if port and port[1] == "operations" else None
+            if not isinstance(arguments, dict):
                 raise ValueError(f"{name}: missing operation parameters")
-            interface = replace(spec.interface, arguments=deepcopy(port[2]["parameters"]))
+            interface = replace(spec.interface, arguments=arguments)
             available[name] = replace(spec, interface=interface)
     pending = sorted(names, reverse=True)
     while pending:

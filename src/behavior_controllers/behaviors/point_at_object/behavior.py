@@ -1,7 +1,22 @@
-from ...schema.behavior import Behavior, Execution, Interface, Lifecycle, Timeouts, seconds, settings
+from behavior_adapter import schemas
+
+from ...schema.behavior import (
+    Behavior,
+    Execution,
+    Interface,
+    Lifecycle,
+    Timeouts,
+    seconds,
+    settings,
+)
 from ...schema.composition import Call, Condition, when
 from ...schema.dependencies import Dependencies, stream
-from ..helpers.object_target import OBJECT_ARGS, OBJECT_PRECONDITIONS, TARGET_FAILURES, TRACKS
+from ..helpers.object_target import (
+    OBJECT_ARGS,
+    OBJECT_PRECONDITIONS,
+    TARGET_FAILURES,
+    TRACKS,
+)
 from ..helpers.playback import playback
 from .handler import PointAtObject
 
@@ -25,9 +40,9 @@ SPEC = Behavior(
     ),
     configuration=settings(fresh_s=seconds(0.5)),
     dependencies=Dependencies(
-        streams=(stream("body.posture", "posture.v1"),),
+        streams=(stream("body.posture", schemas.POSTURE),),
         services=(TRACKS,),
-        operations=(playback("look_at", input="image-point.v1"),),
+        operations=(playback("look_at", input=schemas.IMAGE_POINT),),
     ),
     timeouts=Timeouts(execution_s=45),
     lifecycle=Lifecycle(

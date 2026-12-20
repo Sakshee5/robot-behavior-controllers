@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import cv2
 
+from behavior_adapter import schemas
+
 from .explorer import render
 
 UI = Path(__file__).parent / "ui"
@@ -19,7 +21,7 @@ def studio_camera(runtime):
         return None
     for name, session in runtime.sessions.items():
         stream = runtime.plan.manifests[name]["streams"].get("camera.rgb")
-        if stream and stream["output"] == "bgr8.v1" and set(stream["claims"].values()) == {"read"}:
+        if stream and stream["output"] == schemas.BGR8 and set(stream["claims"].values()) == {"read"}:
             return session, stream["claims"]
     return None
 

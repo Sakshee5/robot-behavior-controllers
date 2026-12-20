@@ -56,13 +56,17 @@ name = "behavior-adapter"
 version = "0.1.0"
 source = { editable = "behavior_adapter" }
 dependencies = [
+    { name = "jsonschema" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "numpy", specifier = ">=1.26.4,<3" }]
+requires-dist = [
+    { name = "jsonschema", specifier = ">=4.20,<5" },
+    { name = "numpy", specifier = ">=1.26.4,<3" },
+]
 
 [[package]]
 name = "behavior-controllers"

@@ -1,3 +1,5 @@
+from behavior_adapter import schemas
+
 from ...schema.behavior import (
     Activation,
     Behavior,
@@ -11,11 +13,11 @@ from ...schema.behavior import (
     settings,
 )
 from ...schema.composition import Condition
-from ...schema.dependencies import Dependencies, ready
+from ...schema.dependencies import Dependencies
 from ...schema.objects import TRACKABLE
 from ...schema.triggers import EXPLICIT, on_event
 from ..detect_objects.tracks import TRACK_RETENTION_S
-from ..helpers.object_target import OBJECT_ARGS, TARGET_FAILURES
+from ..helpers.object_target import OBJECT_ARGS, TARGET_FAILURES, TRACKS
 from ..helpers.playback import playback
 from .handler import Follow
 
@@ -47,8 +49,8 @@ SPEC = Behavior(
         deadband={"type": "number", "minimum": 0, "maximum": 1, "default": 0.015},
     ),
     dependencies=Dependencies(
-        services=(ready("detect_objects", "object-tracks.v1"),),
-        operations=(playback("look_at", input="image-point.v1"),),
+        services=(TRACKS,),
+        operations=(playback("look_at", input=schemas.IMAGE_POINT),),
     ),
     communication=Communication(emits={"object_follow_started": OBJECT_ARGS}),
     concurrency=Concurrency(policy="reuse"),

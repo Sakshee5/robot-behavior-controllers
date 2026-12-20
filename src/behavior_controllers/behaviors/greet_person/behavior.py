@@ -1,3 +1,5 @@
+from behavior_adapter import schemas
+
 from ...schema.behavior import (
     Activation,
     Behavior,
@@ -28,7 +30,7 @@ SPEC = Behavior(
     ),
     configuration=settings(max_age_s=seconds(1.0)),
     dependencies=Dependencies(
-        services=(FACES,), operations=(playback("greet_image", input="image-point.v1"),)
+        services=(FACES,), operations=(playback("greet_image", input=schemas.IMAGE_POINT),)
     ),
     timeouts=Timeouts(execution_s=20),
     lifecycle=Lifecycle(preconditions=FACE_PRECONDITIONS),

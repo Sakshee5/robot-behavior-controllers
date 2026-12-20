@@ -6,10 +6,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from behavior_adapter import schemas
 from behavior_controllers import __main__ as cli
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.playback import playback_behavior
-from behavior_controllers.behaviors.voice_session.live import PERSONALITIES, session_start
+from behavior_controllers.behaviors.voice_session.live import (
+    PERSONALITIES,
+    session_start,
+)
 from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
 from behavior_controllers.deployment import build, plan_for, plan_from_profile
 from behavior_controllers.explorer import catalog
@@ -27,7 +31,7 @@ PARK = Behavior(
     name="park",
     execution=Execution(handler=SDKCapabilityHandler),
     dependencies=Dependencies(
-        operations=(DependencyCheck("operations", "park", "parked.v1", "empty.v1", "write"),)
+        operations=(DependencyCheck("operations", "park", "parked.v1", schemas.EMPTY, "write"),)
     ),
 )
 
@@ -39,8 +43,8 @@ def provider():
         "resources": ["wheels", "odometry"],
         "streams": {"position": {"output": "position.v1", "role": "state",
                                  "claims": {"odometry": "read"}}},
-        "operations": {"park": {"input": "empty.v1", "output": "parked.v1",
-                                "parameters": {"type": "object"}, "claims": {"wheels": "write"}}},
+        "operations": {"park": {"input": schemas.EMPTY, "output": "parked.v1",
+                                "claims": {"wheels": "write"}}},
     }
     device.open.return_value = nullcontext(device)
     device.start.return_value.poll.return_value = {"status": "completed", "result": {"parked": True}}
@@ -109,8 +113,8 @@ class ProfileFormatTests(unittest.TestCase):
     def test_settings_are_local_to_the_plan_and_validated_before_open(self):
         device = provider()
         device.describe.return_value["operations"]["nod"] = {
-            "input": "empty.v1",
-            "output": "playback.v1",
+            "input": schemas.EMPTY,
+            "output": schemas.PLAYBACK,
             "claims": {"wheels": "write"},
         }
         with TemporaryDirectory() as folder:
@@ -195,8 +199,8 @@ class ProfileFormatTests(unittest.TestCase):
     def test_repetition_deadline_is_per_cycle(self):
         device = provider()
         device.describe.return_value["operations"]["nod"] = {
-            "input": "empty.v1",
-            "output": "playback.v1",
+            "input": schemas.EMPTY,
+            "output": schemas.PLAYBACK,
             "claims": {"wheels": "write"},
         }
         plan, _ = plan_for("cart", ["acknowledge"], [device])
@@ -222,7 +226,7 @@ class ProfileFormatTests(unittest.TestCase):
         device.describe.return_value["rest_control"] = True
         for name in ("droop", "neutral"):
             device.describe.return_value["operations"][name] = {
-                "input": "empty.v1", "output": "playback.v1", "claims": {"wheels": "write"},
+                "input": schemas.EMPTY, "output": schemas.PLAYBACK, "claims": {"wheels": "write"},
             }
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"
@@ -257,7 +261,7 @@ class ProfileFormatTests(unittest.TestCase):
             name = f"gesture_{i}"
             specs[name] = playback_behavior(name)
             commands[name] = {
-                "input": "empty.v1", "output": "playback.v1", "claims": {"wheels": "write"},
+                "input": schemas.EMPTY, "output": schemas.PLAYBACK, "claims": {"wheels": "write"},
             }
         plan = resolve("cart", specs, specs, [device])
         self.assertEqual(len(catalog(plan)["entries"]), 60)
@@ -270,12 +274,24 @@ class ProfileFormatTests(unittest.TestCase):
 
 @patch("behavior_controllers.deployment.connect")
 class DeploymentTests(unittest.TestCase):
+    def test_shared_input_supplies_the_argument_form(self, discover):
+        device = provider()
+        device.describe.return_value["operations"]["look_at"] = {
+            "input": schemas.IMAGE_POINT, "output": schemas.PLAYBACK, "claims": {"wheels": "write"},
+        }
+        catalog = {"look_at": playback_behavior("look_at", input=schemas.IMAGE_POINT)}
+        plan = resolve("cart", catalog, catalog, [device])
+        arguments = plan.entries["look_at"].spec.interface.arguments
+        self.assertEqual(set(arguments["required"]), {"x", "y", "aspect"})
+        discover.assert_not_called()
+        device.open.assert_not_called()
+
     def test_cart_profile_discovers_service_and_reuses_existing_rules_without_catalog_edits(self, discover):
         device = provider()
         manifest = device.describe.return_value
         manifest["resources"].append("mast.pan")
         for name in ("nod", "neutral"):
-            manifest["operations"][name] = dict(input="empty.v1", output="playback.v1",
+            manifest["operations"][name] = dict(input=schemas.EMPTY, output=schemas.PLAYBACK,
                                                 claims={"mast.pan": "write"})
         discover.return_value = [device]
         device.start.return_value.poll.return_value = {"status": "running"}
@@ -356,13 +372,13 @@ class ManifestTests(unittest.TestCase):
     def test_declared_operations_preserve_read_claims(self):
         device = provider()
         operations = device.describe.return_value["operations"]
-        operations["locate"] = {"input": "empty.v1", "output": "position.v1",
-                                "parameters": {"type": "object"}, "claims": {"odometry": "read"}}
+        operations["locate"] = {"input": schemas.EMPTY, "output": "position.v1",
+                                "claims": {"odometry": "read"}}
         locate = Behavior(
             name="locate",
             execution=Execution(handler=SDKCapabilityHandler),
             dependencies=Dependencies(
-                operations=(DependencyCheck("operations", "locate", "position.v1", "empty.v1", "read"),)
+                operations=(DependencyCheck("operations", "locate", "position.v1", schemas.EMPTY, "read"),)
             ),
         )
         with patch.dict(CATALOG, {"locate": locate}):

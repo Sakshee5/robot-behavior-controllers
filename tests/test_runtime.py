@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import numpy as np
+from behavior_adapter import schemas
 
 if find_spec("robot_lamp_sdk") is None:
     raise unittest.SkipTest("Lamp integration tests require the optional lamp adapter")
@@ -91,12 +92,12 @@ class ProfileTests(OfflineTestCase):
         sdk = Robot(camera=RealSense(rgbd=True, pointcloud=True), microphone=Microphone(), speaker=Speaker())
         providers = [RobotAdapter("lamp_test", robot=sdk)]
         streams = (
-            DependencyCheck("streams", "camera.rgb", "bgr8.v1", access="read"),
-            DependencyCheck("streams", "camera.rgbd", "aligned-rgbd.v1", access="read"),
-            DependencyCheck("streams", "camera.pointcloud", "xyz-metres.v1", access="read"),
-            DependencyCheck("streams", "audio.input", "mono-f32.v1", access="read"),
+            DependencyCheck("streams", "camera.rgb", schemas.BGR8, access="read"),
+            DependencyCheck("streams", "camera.rgbd", schemas.ALIGNED_RGBD, access="read"),
+            DependencyCheck("streams", "camera.pointcloud", schemas.XYZ_METRES, access="read"),
+            DependencyCheck("streams", "audio.input", schemas.MONO_F32, access="read"),
         )
-        clip = DependencyCheck("operations", "play_audio", "empty.v1", "mono-f32.v1", "write")
+        clip = DependencyCheck("operations", "play_audio", schemas.EMPTY, schemas.MONO_F32, "write")
         spec = replace(
             CATALOG["acknowledge"],
             name="devices",

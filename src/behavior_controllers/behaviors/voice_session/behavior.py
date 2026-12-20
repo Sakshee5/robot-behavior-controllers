@@ -1,12 +1,19 @@
 """One live conversation retains microphone input during speaker loans."""
 
-from ...schema.behavior import Communication, Interface, Timeouts, launch_service, seconds, settings
+from behavior_adapter import schemas
+
+from ...schema.behavior import (
+    Communication,
+    Interface,
+    Timeouts,
+    launch_service,
+    seconds,
+    settings,
+)
 from ...schema.dependencies import Dependencies, operation, stream
 from ...schema.triggers import on_event
 from .handler import VoiceSession
 from .live import PERSONALITIES
-
-SAMPLE_RATE = {"type": "integer", "minimum": 1}
 
 SPEC = launch_service(
     name="voice_session",
@@ -30,22 +37,16 @@ SPEC = launch_service(
         streams=(
             stream(
                 "audio.input",
-                "mono-f32.v1",
-                metadata={
-                    "required": ["ordered", "sample_rate"],
-                    "properties": {"ordered": {"const": True}, "sample_rate": SAMPLE_RATE},
-                },
+                schemas.MONO_F32,
+                metadata=schemas.audio_metadata(ordered=True),
             ),
         ),
         operations=(
             operation(
                 "stream_audio",
-                output="audio-stream.v1",
+                output=schemas.AUDIO_STREAM,
                 access="write",
-                metadata={
-                    "required": ["sample_rate"],
-                    "properties": {"sample_rate": SAMPLE_RATE},
-                },
+                metadata=schemas.audio_metadata(),
             ),
         ),
     ),

@@ -5,7 +5,7 @@ from queue import Empty, Full, Queue
 from threading import Event
 from uuid import uuid4
 
-from ...runtime.validation import validate_payload
+from behavior_adapter.schemas.validation import validate_payload
 
 MUSIC = ("search_music", "play_music")
 

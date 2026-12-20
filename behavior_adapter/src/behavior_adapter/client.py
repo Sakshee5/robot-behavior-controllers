@@ -5,6 +5,7 @@ from threading import Lock
 
 import numpy as np
 
+from . import schemas
 from .wire import MAX_REPLY, PROTOCOL, receive, send, supports_protocol
 
 
@@ -119,9 +120,10 @@ class RemoteSession:
             raise ValueError("Inactive or unknown operation")
         arguments = dict(arguments)
         schema = self.manifest["operations"][name]["input"]
-        if schema == "empty.v1" and arguments:
-            raise ValueError(f"{name} takes no arguments")
-        if schema == "mono-f32.v1" and "samples" in arguments:
+        if schema in schemas.INPUT_IDS and schema != schemas.MONO_F32:
+            # Reject unexpected uploads before serializing or sending any buffers.
+            schemas.validate_arguments(schema, arguments)
+        if schema == schemas.MONO_F32 and "samples" in arguments:
             arguments["samples"] = np.asarray(arguments["samples"], dtype="<f4")
         keys = [k for k, v in arguments.items() if isinstance(v, np.ndarray)]
         arrays = [arguments.pop(k) for k in keys]

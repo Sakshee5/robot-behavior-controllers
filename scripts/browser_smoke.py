@@ -206,7 +206,9 @@ def main():
             patch.object(Camera, "latest_frame", side_effect=frame):
         live.return_value.connected.is_set.return_value = True
         live.return_value.active.return_value = True
-        speech.return_value.poll.return_value = {"status": "running", "result": {}}
+        speech.return_value.poll.return_value = {
+            "status": "running", "result": {}, "queued_frames": 0, "rendered_frames": 0, "available_frames": 48000,
+        }
         robot, providers = load_profile("lamp_noodle/laptop")
         sdk = providers[0].robot
         browser = pw.chromium.launch(channel="chrome", headless=True, args=["--enable-unsafe-swiftshader"])

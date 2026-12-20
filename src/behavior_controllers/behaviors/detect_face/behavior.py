@@ -1,5 +1,7 @@
 """Publish current face targets independently of encounter notifications."""
 
+from behavior_adapter import schemas
+
 from ...schema.behavior import (
     Communication,
     Interface,
@@ -20,7 +22,7 @@ SPEC = launch_service(
     handler=DetectFace,
     interface=Interface(failures=CAMERA_FAILURES),
     configuration=settings(interval_s=seconds(0.2), max_scene_age_s=seconds(2.0)),
-    dependencies=Dependencies(streams=(stream("camera.rgb", "bgr8.v1"),)),
+    dependencies=Dependencies(streams=(stream("camera.rgb", schemas.BGR8),)),
     communication=Communication(
         provides=FACE_SCENE, emits={"face_alert": {"type": "object", "additionalProperties": False}}
     ),

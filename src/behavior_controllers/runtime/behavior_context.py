@@ -3,8 +3,9 @@
 from copy import deepcopy
 from dataclasses import replace
 
+from behavior_adapter.schemas.validation import validate_payload
+
 from ..schema.lifecycle import BehaviorFailure, FailureCategory, Phase
-from .validation import validate_payload
 
 
 class BehaviorContext:

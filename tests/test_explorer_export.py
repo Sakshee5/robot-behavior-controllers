@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-from behavior_adapter import write_manifest
+from behavior_adapter import schemas, write_manifest
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.profiles import profile
 from scripts import render_behavior_diagram as exporter
@@ -31,7 +31,7 @@ class ExplorerExportTests(unittest.TestCase):
         device.describe.return_value = {
             "version": 1, "robot_id": "cart", "provider": "mast",
             "resources": ["mast.pan"], "streams": {},
-            "operations": {"nod": {"input": "empty.v1", "output": "playback.v1",
+            "operations": {"nod": {"input": schemas.EMPTY, "output": schemas.PLAYBACK,
                                    "claims": {"mast.pan": "write"}}},
         }
         with TemporaryDirectory() as folder:

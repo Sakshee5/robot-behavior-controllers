@@ -15,7 +15,13 @@ from behavior_adapter.client import _connection
 from behavior_adapter.server import Handler
 from behavior_adapter.wire import receive, send
 
-from behavior_adapter import RobotServer, connect, load_manifest, write_manifest
+from behavior_adapter import (
+    RobotServer,
+    connect,
+    load_manifest,
+    schemas,
+    write_manifest,
+)
 
 
 class Provider:
@@ -28,7 +34,7 @@ class Provider:
     def describe(self):
         return {"version": 1, "robot_id": "cart", "provider": self.name, "resources": [],
                 "rest_control": True, "streams": {self.name + ".sample": {"output": "array.v1", "claims": {}}},
-                "operations": {self.name + ".go": {"input": "empty.v1", "output": "done.v1", "claims": {}}}}
+                "operations": {self.name + ".go": {"input": schemas.EMPTY, "output": "done.v1", "claims": {}}}}
 
     @contextmanager
     def open(self):
@@ -110,6 +116,21 @@ class TransportTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "provider"):
                     channel.request(action, enabled=True)
 
+    def test_raw_client_cannot_bypass_input_validation(self):
+        with _connection("cart", self.port, "demo") as channel:
+            channel.request("open", "one")
+            with self.assertRaisesRegex(RuntimeError, "Additional properties"):
+                channel.request("start", "one.go", arguments={"unexpected": 1})
+            self.a.session.start.assert_not_called()
+
+    def test_invalid_result_cancels_handle(self):
+        handle = Mock()
+        handle.poll.return_value = {"status": "completed", "result": {"action": "nod"}}
+        state = Handler.poll_handle(handle, {"output": schemas.PLAYBACK})
+        self.assertEqual(state["status"], "failed")
+        self.assertIn("duration_s", state["error"])
+        handle.cancel.assert_called_once()
+
     def test_start_polls_the_new_handle_once(self):
         one, _ = connect("cart", self.port)
         with one.open() as session:
@@ -123,7 +144,7 @@ class TransportTests(unittest.TestCase):
         handle = Mock()
         handle.poll.return_value = {"status": "completed"}
         for key in range(handler.receipt_limit + 10):
-            handler.running[key] = handle
+            handler.running[key] = handle, {"output": "done.v1"}
             handler.reap()
         self.assertFalse(handler.running)
         self.assertEqual(len(handler.finished), handler.receipt_limit)
@@ -155,6 +176,8 @@ class ManifestTests(unittest.TestCase):
         description = Provider("one").describe()
         for change, message in [
             ({"version": True}, "version"),
+            ({"operations": {"move": {"input": schemas.IMAGE_POINT, "output": schemas.PLAYBACK,
+                                      "claims": {}, "parameters": {}}}}, "cannot redefine"),
             ({"streams": {"sample": {"claims": {}}}}, "schema ID"),
             ({"streams": {"sample": {"output": "array.v1", "claims": {"unknown": "read"}}}}, "claim"),
         ]:
