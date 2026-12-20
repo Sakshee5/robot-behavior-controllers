@@ -140,7 +140,7 @@ The laptop profile uses top-level `capabilities: all` to publish commands mapped
 
 | Operation | Reads | Writes |
 |---|---|---|
-| `look_at` (also exposed as `aim_light_at`) | `camera.rgb` | `lamp.motion` |
+| `look_at` | `camera.rgb` | `lamp.motion` |
 | `capture_frame` | `camera.rgb` | None |
 | `play_audio`, `stream_audio` | None | `audio.output` |
 | `greet_image` | `camera.rgb` | `lamp.motion`, `lamp.led` |

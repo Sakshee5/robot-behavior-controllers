@@ -131,7 +131,7 @@ class LampContractTests(ProviderContract, unittest.TestCase):
         from robot_lamp_sdk.adapter import RobotAdapter
 
         ops = RobotAdapter(self.robot_id, robot=Robot(camera="webcam")).describe()["operations"]
-        for name in ("look_at", "aim_light_at", "greet_image"):
+        for name in ("look_at", "greet_image"):
             schema = ops[name]["parameters"]
             validate_payload(schema, {"x": .5, "y": .5, "aspect": .75})
             for aspect in (0, -1):
