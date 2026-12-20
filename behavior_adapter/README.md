@@ -18,6 +18,12 @@ with RobotServer("cart", providers, port=8764, config="office") as host:
 
 The controller calls `connect("cart", 8764, config="office")` to discover those providers. Each open connection owns one provider session and its operation handles. Closing the connection cancels outstanding handles, exits the SDK session and releases its devices according to that SDK's policy. An SDK with shared devices can pass an `open_session(provider)` context manager factory to the server.
 
+## Offline manifests
+
+The [shared validator](src/behavior_adapter/manifest.py) checks the robot ID, manifest version, provider and route names, schema IDs and resource claims before the server starts or the SDK exports a file. `write_manifest(None, "cart", "office", providers)` prints the same JSON that a path would save. Both SDKs use it for `robot check`.
+
+The controller can use `load_manifest(path, "cart", "office")` for offline checks and exports. These providers support discovery only. Running a behavior requires a live session.
+
 ## Protocol v1
 
 Requests identify the protocol version, robot, configuration and action. The handshake uses `describe` then `open` with a provider name. Sessions support `latest`, `read_since`, `start`, `poll`, `cancel`, streaming audio controls, provider-scoped rest and `close`. The [wire codec](src/behavior_adapter/wire.py) sends JSON headers followed by bounded contiguous arrays. Both processes use the same machine's monotonic clock.

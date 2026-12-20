@@ -1,15 +1,21 @@
 """Loopback conformance checks without a robot SDK or controller."""
+import io
+import json
 import socket
 import unittest
-from contextlib import contextmanager
+from collections import OrderedDict
+from contextlib import contextmanager, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from unittest.mock import Mock
 
 import numpy as np
 from behavior_adapter.client import _connection
+from behavior_adapter.server import Handler
 from behavior_adapter.wire import receive, send
 
-from behavior_adapter import RobotServer, connect
+from behavior_adapter import RobotServer, connect, load_manifest, write_manifest
 
 
 class Provider:
@@ -21,8 +27,8 @@ class Provider:
 
     def describe(self):
         return {"version": 1, "robot_id": "cart", "provider": self.name, "resources": [],
-                "rest_control": True, "streams": {self.name + ".sample": {}},
-                "operations": {self.name + ".go": {"input": "empty.v1"}}}
+                "rest_control": True, "streams": {self.name + ".sample": {"output": "array.v1", "claims": {}}},
+                "operations": {self.name + ".go": {"input": "empty.v1", "output": "done.v1", "claims": {}}}}
 
     @contextmanager
     def open(self):
@@ -90,3 +96,67 @@ class TransportTests(unittest.TestCase):
                 np.testing.assert_array_equal(src, dest)
                 self.assertFalse(dest.flags.writeable)
             np.testing.assert_array_equal(session.latest("one.sample")[1], values[0])
+
+    def test_discovery_and_rest_require_an_explicit_session_for_control(self):
+        with _connection("cart", self.port, "demo") as channel:
+            reply = channel.discover()
+            self.assertEqual(set(reply), {"protocol", "config", "providers"})
+            self.assertEqual(reply["providers"], [self.a.describe(), self.b.describe()])
+            with self.assertRaisesRegex(RuntimeError, "Open a provider"):
+                channel.request("adopt_rest", "one")
+            channel.request("open", "one")
+            for action in ("adopt_rest", "set_rest"):
+                with self.assertRaisesRegex(RuntimeError, "provider"):
+                    channel.request(action, enabled=True)
+
+    def test_start_polls_the_new_handle_once(self):
+        one, _ = connect("cart", self.port)
+        with one.open() as session:
+            session.start("one.go", {})
+            self.a.session.start.return_value.poll.assert_called_once_with()
+
+    def test_unpolled_operations_are_reaped_and_receipts_bounded(self):
+        handler = Handler.__new__(Handler)
+        handler.running = {}
+        handler.finished = OrderedDict()
+        handle = Mock()
+        handle.poll.return_value = {"status": "completed"}
+        for key in range(handler.receipt_limit + 10):
+            handler.running[key] = handle
+            handler.reap()
+        self.assertFalse(handler.running)
+        self.assertEqual(len(handler.finished), handler.receipt_limit)
+        self.assertEqual(next(iter(handler.finished)), 10)
+        self.assertEqual(handler.finished[key]["status"], "completed")
+
+
+class ManifestTests(unittest.TestCase):
+    def test_printed_and_saved_manifests_round_trip(self):
+        provider = Provider("one")
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
+            path = Path(folder) / "check.json"
+            write_manifest(None, "cart", "demo", [provider])
+            write_manifest(path, "cart", "demo", [provider])
+            self.assertEqual(output.getvalue(), path.read_text(encoding="utf8"))
+            offline, = load_manifest(path, "cart", "demo")
+            self.assertEqual(offline.describe(), provider.describe())
+            data = json.loads(output.getvalue())
+            data["providers"] = None
+            path.write_text(json.dumps(data), encoding="utf8")
+            with self.assertRaisesRegex(TypeError, "list of providers"):
+                load_manifest(path, "cart", "demo")
+
+    def test_service_and_export_reject_invalid_providers(self):
+        bad = Mock()
+        description = Provider("one").describe()
+        for change, message in [
+            ({"version": True}, "version"),
+            ({"streams": {"sample": {"claims": {}}}}, "schema ID"),
+            ({"streams": {"sample": {"output": "array.v1", "claims": {"unknown": "read"}}}}, "claim"),
+        ]:
+            bad.describe.return_value = {**description, **change}
+            with self.subTest(change=change):
+                with self.assertRaisesRegex(ValueError, message):
+                    write_manifest(None, "cart", "demo", [bad])
+                with self.assertRaisesRegex(ValueError, message), RobotServer("cart", [bad], 0):
+                    self.fail("Service accepted an invalid manifest")

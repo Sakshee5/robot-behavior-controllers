@@ -4,17 +4,22 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 
+from behavior_adapter.manifest import inventory
+from behavior_adapter.protocols import Provider
 from jsonschema.exceptions import SchemaError
 
-from behavior_adapter.protocols import Provider
-
-from ..adapters.discovery import inventory, visualizations
+from ..adapters.discovery import visualizations
 from ..scheduling.sleep import SleepWindow
 from ..schema.behavior import Behavior, Configuration
 from ..schema.resources import ResolvedInterrupt, ResolvedResources
 from ..schema.triggers import CHILD, EXPLICIT
-from .validation import check_schema, child_names, describe, validate_payload, validate_spec
-
+from .validation import (
+    check_schema,
+    child_names,
+    describe,
+    validate_payload,
+    validate_spec,
+)
 
 SCHEMA_VERSION = 2
 
@@ -94,7 +99,7 @@ class ExecutionPlan:
     state_stream: tuple[str, str] | None = None
     visualizations: list[dict] = field(default_factory=list)
     config: str | None = None
-    sleep: SleepWindow = SleepWindow()
+    sleep: SleepWindow = field(default_factory=SleepWindow)
 
     @property
     def required_providers(self):
@@ -171,7 +176,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
         settings = {}
     if not isinstance(settings, dict) or settings.keys() - names:
         raise ValueError("Configuration settings require enabled behaviors")
-    manifests, providers, ports = inventory(robot, adapters)
+    manifests, providers, ports = inventory(robot, adapters, allow_empty=True)
     views = visualizations(manifests)
     state_stream = None
     for stream, (provider, kind, info) in ports.items():

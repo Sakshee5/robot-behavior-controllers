@@ -5,31 +5,63 @@ from pathlib import Path
 from .wire import PROTOCOL
 
 
-def inventory(robot, providers):
-    routes = {}
-    entries = {}
-    for provider in providers:
-        description = provider.describe()
-        name = description["provider"]
-        if description.get("version") != 1 or description["robot_id"] != robot:
-            raise ValueError("Robot namespace mismatch or unsupported manifest version")
-        if name in entries:
-            raise ValueError(f"Duplicate robot provider {name}")
+def inventory(robot, adapters, *, allow_empty=False):
+    """Validate provider descriptions and index their operation and stream routes."""
+    manifests, providers, ports = {}, {}, {}
+    for provider in adapters:
+        m = provider.describe()
+        json.dumps(m, allow_nan=False)
+        if not isinstance(m, dict) or not {"provider", "resources", "operations", "streams"} <= m.keys():
+            raise ValueError("Incomplete adapter manifest")
+        if type(m.get("version")) is not int or m.get("version") != 1 or m.get("robot_id") != robot:
+            raise ValueError(f"{robot}: incompatible adapter version or robot ID")
+        name = m["provider"]
+        if not isinstance(name, str) or not name or name in providers:
+            raise ValueError(f"Invalid or duplicate provider {name}")
+        manifests[name], providers[name] = m, provider
+        resources = m["resources"]
+        if (
+            not isinstance(resources, list)
+            or any(not isinstance(r, str) or not r or "/" in r for r in resources)
+            or len(set(resources)) != len(resources)
+        ):
+            raise ValueError(f"{name}: invalid resources")
         for kind in ("operations", "streams"):
-            for key in description[kind]:
-                if key in routes:
-                    raise ValueError(f"Duplicate route {key} on providers {routes[key]} and {name}")
-                routes[key] = name
-        entries[name] = provider, description
-    if not entries:
+            if not isinstance(m[kind], dict):
+                raise TypeError(f"{name}: invalid {kind}")
+            for port, info in m[kind].items():
+                if (
+                    not isinstance(port, str)
+                    or not port
+                    or "/" in port
+                    or not isinstance(info, dict)
+                    or not isinstance(info.get("claims"), dict)
+                ):
+                    raise ValueError(f"{name}: invalid {kind} descriptor")
+                if port in ports:
+                    raise ValueError(f"Duplicate route {port} on providers {ports[port][0]} and {name}")
+                keys = ("input", "output") if kind == "operations" else ("output",)
+                if any(not isinstance(info.get(k), str) or not info[k] for k in keys):
+                    raise ValueError(f"{port}: missing schema ID")
+                for resource, mode in info["claims"].items():
+                    if resource not in resources or mode not in ("read", "write"):
+                        raise ValueError(f"{port}: invalid claim {resource}")
+                ports[port] = (name, kind, info)
+    if not providers and not allow_empty:
         raise ValueError("Expected at least one provider")
-    return entries
+    return manifests, providers, ports
 
 
 def write_manifest(path, robot, config, providers):
+    """Emit the same portable document to a file or standard output."""
+    manifests, _, _ = inventory(robot, providers)
     data = {"protocol": PROTOCOL, "robot_id": robot, "config": config,
-            "providers": [m for _, m in inventory(robot, providers).values()]}
-    Path(path).write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf8")
+            "providers": list(manifests.values())}
+    document = json.dumps(data, indent=2, allow_nan=False)
+    if path is None:
+        print(document)
+    else:
+        Path(path).write_text(document + "\n", encoding="utf8")
 
 
 class OfflineProvider:
@@ -45,10 +77,12 @@ class OfflineProvider:
 
 def load_manifest(path, robot, config):
     data = json.loads(Path(path).read_text(encoding="utf8"))
-    if data.get("protocol") != PROTOCOL:
+    if not isinstance(data, dict) or data.get("protocol") != PROTOCOL:
         raise ValueError("Unsupported adapter protocol")
     if (data.get("robot_id"), data.get("config")) != (robot, config):
         raise ValueError(f"Manifest does not match {robot}/{config}")
+    if not isinstance(data.get("providers"), list):
+        raise TypeError("Expected a list of providers")
     providers = [OfflineProvider(m) for m in data["providers"]]
     inventory(robot, providers)
     return providers

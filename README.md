@@ -43,7 +43,7 @@ Multiple behaviors can read the same input. Noodle’s face and object detectors
 
 ## How another robot fits in
 
-To run existing behaviors on a third robot, start its adapter service and add a [controller profile](docs/adapter-v1.md#registering-an-adapter) with enabled behaviors and coordination rules. The controller derives resolved rules from that profile and the adapter’s claims.
+To run existing behaviors on a third robot, start its adapter service and add a [controller profile](docs/adapter-v1.md#serving-an-adapter) with enabled behaviors and coordination rules. The controller derives resolved rules from that profile and the adapter’s claims.
 
 The controller works with operations like `nod` and streams like `camera.rgb`. An **adapter** describes what a robot offers, including the resources each operation uses, and translates requests into calls to that robot’s SDK.
 

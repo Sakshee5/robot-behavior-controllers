@@ -9,7 +9,7 @@ from .wire import MAX_REPLY, PROTOCOL, receive, send
 
 
 class Connection:
-    def __init__(self, robot, file, config, sock=None):
+    def __init__(self, robot, file, config, sock):
         self.sock = sock
         self.config = config
         self.robot = robot
@@ -17,19 +17,19 @@ class Connection:
         self.lock = Lock()
 
     def request(self, action, name=None, arrays=(), **fields):
+        lifecycle = action in ("set_rest", "open", "close")
         with self.lock:
             try:
-                if action in ("set_rest", "open", "close") and self.sock:
+                if lifecycle:
                     self.sock.settimeout(20)
                 send(self.file, {"protocol": PROTOCOL, "robot_id": self.robot, "config": self.config, "action": action, "name": name, **fields}, arrays)
                 reply, buffers = receive(self.file, limit=MAX_REPLY)
             except (OSError, EOFError) as exc:
                 self.file.close()
-                if self.sock:
-                    self.sock.close()
+                self.sock.close()
                 raise RuntimeError(f"{self.robot}: robot connection lost") from exc
             finally:
-                if action in ("set_rest", "open", "close") and self.sock and not self.file.closed:
+                if lifecycle and not self.file.closed:
                     self.sock.settimeout(3)
         if "error" in reply:
             raise RuntimeError(f"{self.robot}: {reply['error']}")

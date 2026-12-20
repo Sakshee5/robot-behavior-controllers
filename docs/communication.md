@@ -136,7 +136,7 @@ For commands, publishing a message alone doesn't establish that motion finished.
 
 | Goal | What to do |
 | --- | --- |
-| Reuse a behavior on a new robot | [Register an adapter](adapter-v1.md#registering-an-adapter) and enable compatible behaviors in the robot's profile. The [resolver](../src/behavior_controllers/runtime/dependency_resolver.py) checks names, schema IDs and access before opening sessions. The adapter must also preserve units and meaning. |
+| Reuse a behavior on a new robot | [Serve an adapter](adapter-v1.md#serving-an-adapter) and enable compatible behaviors in the robot's profile. The [resolver](../src/behavior_controllers/runtime/dependency_resolver.py) checks names, schema IDs and access before opening sessions. The adapter must also preserve units and meaning. |
 | Add sensors or separate SDKs to one robot | One service can expose several providers. Give each a unique provider ID and keep stream and operation names unambiguous. Use the same resource name when two operations contend for the same hardware. |
 | Run more behaviors together | Share read access and reuse producer outputs such as object tracks. The [resource manager](../src/behavior_controllers/runtime/resource_manager.py) coordinates writes within one runtime. For example, `acknowledge` can borrow motion while detection continues. |
 | Run multiple independent robots | Use a separate controller runtime and robot ID per robot. For local lamp deployments, assign distinct service and dashboard ports and separate devices. Fleet-wide scheduling and shared resource ownership would need another coordination layer. |

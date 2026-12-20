@@ -14,11 +14,9 @@ class RobotServer(ThreadingTCPServer):
     def __init__(self, robot, providers, port=8764, *, config=None, open_session=None):
         self.robot = robot
         self.config = config
-        entries = inventory(robot, providers)
-        self.providers = {k: p for k, (p, _) in entries.items()}
-        self.manifests = [m for _, m in entries.values()]
-        self.streams = {s: p for p, m in entries.values() for s in m["streams"]}
-        self.operations = {op: p for p, m in entries.values() for op in m["operations"]}
+        manifests, self.providers, ports = inventory(robot, providers)
+        self.manifests = list(manifests.values())
+        self.streams = {name for name, (_, kind, _) in ports.items() if kind == "streams"}
         self.open_session = open_session or (lambda provider: provider.open())
         self.closing = Event()
         super().__init__(("127.0.0.1", port), Handler)
@@ -50,15 +48,14 @@ class Handler(StreamRequestHandler):
                     reply, buffers = self.dispatch(request, arrays)
                 except Exception as exc:  # noqa: BLE001 - report native SDK failures over RPC
                     reply, buffers = {"error": str(exc) or type(exc).__name__}, ()
-                if request.get("action") == "start" and self.running and getattr(self.session, "background_poll", True):
-                    self.reap()
                 send(self.wfile, reply, buffers, limit=MAX_REPLY)
                 if request.get("action") == "close":
                     return
         except (OSError, EOFError, ValueError, TypeError):
             return
         finally:
-            self.close_session()
+            if self.session is not None:
+                self.close_session()
 
     def close_session(self):
         for handle in self.running.values():
@@ -67,6 +64,7 @@ class Handler(StreamRequestHandler):
             except Exception:
                 logging.getLogger(__name__).exception("Operation cleanup failed on disconnect")
         self.running.clear()
+        self.session = None
         self.stack.close()
 
     @staticmethod
@@ -108,9 +106,9 @@ class Handler(StreamRequestHandler):
         if action == "open":
             if self.session is not None or name not in self.server.providers:
                 raise ValueError("Invalid or already open provider")
-            self.provider = self.server.providers[name]
-            self.manifest = self.provider.describe()
-            self.session = self.stack.enter_context(self.server.open_session(self.provider))
+            provider = self.server.providers[name]
+            self.manifest = next(m for m in self.server.manifests if m["provider"] == name)
+            self.session = self.stack.enter_context(self.server.open_session(provider))
             return {}, ()
         if self.session is None:
             raise ValueError("Open a provider session first")
@@ -156,6 +154,8 @@ class Handler(StreamRequestHandler):
             if name not in self.manifest["operations"]:
                 raise ValueError("Unknown operation for provider")
             handle = self.session.start(name, arguments)
+            if self.running and getattr(self.session, "background_poll", True):
+                self.reap()
             self.sequence += 1
             key = self.sequence
             self.running[key] = handle

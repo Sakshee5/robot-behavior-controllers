@@ -12,9 +12,9 @@ For a walkthrough of a command, a camera read and alternative transports, see [H
 
 For a new robot with matching capabilities, ship the adapter in its SDK and add a [controller profile](behavior-contract.md#profiles) with the behaviors and coordination rules it needs. The controller generates the resolved rules from that profile and the adapter description. Neither SDK needs another robot's package. Each SDK service runs in its own environment. The controller discovers providers over loopback.
 
-See [Python protocols](../behavior_adapter/src/behavior_adapter/protocols.py), [validation and resolution](../src/behavior_controllers/runtime/dependency_resolver.py) and [compatibility tests](../tests/test_runtime.py).
+See [Python protocols](../behavior_adapter/src/behavior_adapter/protocols.py), [manifest validation](../behavior_adapter/src/behavior_adapter/manifest.py), [behavior resolution](../src/behavior_controllers/runtime/dependency_resolver.py) and [compatibility tests](../tests/test_runtime.py).
 
-## Registering an adapter
+## Serving an adapter
 
 Install the [behavior_adapter package](../behavior_adapter/) alongside your SDK in its own environment. The controller installs the same transport package through its lockfile. It imports no SDK.
 
@@ -46,7 +46,9 @@ Applications that already have providers can use [`plan_from_profile`](../src/be
 
 ## Identity and discovery
 
-A deployment supplies one robot ID. A provider implements `describe()` without opening devices or starting operations. A camera-only deployment can publish a single stream and a snapshot operation.
+A deployment supplies one robot ID. A provider implements `describe()` without opening devices or starting operations. Both SDKs use `robot check <robot>/<config>` to print a portable inventory. Add `--output PATH` to save the same JSON. It includes `protocol`, `robot_id`, `config` and a `providers` list. Live discovery can also include viewer URLs that only apply to a running service.
+
+Here is one entry in `providers` for a camera-only deployment.
 
 ```json
 {
@@ -167,7 +169,7 @@ Each `sway` cycle takes empty arguments and returns a `playback.v1` handle. It s
 
 ## Session and operation lifecycle
 
-1. `provider.open()` is a context manager. Enter once per required provider after static validation. The lamp service opens selected devices at startup. Its in-process adapter opens each device on first use. Report failures with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
+1. `provider.open()` is a context manager. Enter once per required provider after static validation. The lamp service opens selected devices at startup. SO-101 opens its laptop devices on first use. Its arm session starts the simulation viewer or connects to the configured hardware. Report failures with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
 2. `session.latest(stream)` returns `(observed_at, payload)`. Use monotonic seconds in the controller clock domain. Callers treat samples as read-only. Never silently replace a missing sample with an empty success. Multiple readers use the same session.
 3. `session.start(name, arguments)` validates inputs and returns a handle. `handle.poll()` reports a dictionary with `status` and `result`. Status is `running`, `completed` or `cancelled`. Return the result with the first `completed` response. Immediate operations are complete on first poll. Report device errors by raising an exception.
 4. The controller arbitrates resource claims among its behaviors. A direct SDK command bypasses the controller and replaces the affected outputs, even across clients. A partially interrupted action remains running while its other outputs play, then reports `cancelled`. Background readers can call `latest` concurrently. No provider is allowed to move the body merely to validate an interface.
@@ -206,8 +208,8 @@ The detector's `object-tracks.v1` is a behavior output. Its immutable scene carr
 
 ## Adding another provider
 
-Implement the three protocols, declare only supported operations and expose explicit claims. Return the provider from the adapter's connector. Test missing calibration, incorrect IDs, simultaneous claims, cancellation on shutdown and wrong schema IDs. See the [deployment tests](../tests/test_deployment.py) for an example that uses no lamp SDK.
+Implement the three protocols, declare only supported operations and expose explicit claims. Pass the provider to `RobotServer` alongside any other providers in the SDK service. Give each provider a unique name. Each stream and operation name must also be unique across the deployment. Test missing calibration, incorrect IDs, simultaneous claims, cancellation on shutdown and wrong schema IDs. See the [deployment tests](../tests/test_deployment.py) for an example that uses no lamp SDK.
 
-Run the [adapter conformance tests](../tests/test_adapter_contract.py) from the controller repository with `python -m unittest discover -s tests -p test_adapter_contract.py -v`. The cart fixture runs independently. The lamp fixture runs when the SDK is installed.
+Run the [adapter conformance tests](../tests/test_adapter_contract.py) from the controller repository with `uv run --locked python -m unittest discover -s tests -p test_adapter_contract.py -v`. The cart fixture runs independently. The lamp fixture runs when the SDK is installed.
 
 For an adapter with a readable stream and a cancellable operation, subclass `ProviderContract` and `unittest.TestCase` as in `CartContractTests`. Supply `robot_id`, a `make_provider()` factory, the expected `sensor` and `command` dependencies and valid `arguments`. Use a simulator with a command that stays running until stopped. The tests check stable discovery, claims, stream reads, cancellation scope and session reopening. Add device-specific tests for actual output release and any optional features you advertise.

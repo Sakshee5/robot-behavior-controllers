@@ -8,11 +8,12 @@ from time import monotonic, sleep
 from unittest import skipUnless
 from unittest.mock import Mock, patch
 
+from helpers import PROFILES, OfflineTestCase, detector, laptop_devices
+
 from behavior_controllers.behaviors.voice_session.live import session_start
 from behavior_controllers.deployment import plan_for, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
-from helpers import OfflineTestCase, PROFILES, detector, laptop_devices
 
 
 @skipUnless(find_spec("so101_sdk"), "Requires the SO-101 SDK")
@@ -28,9 +29,9 @@ class ArmTests(OfflineTestCase):
         self.provider = ArmProvider(self.arm)
 
     def test_laptop_discovery_without_devices(self):
-        from so101_sdk.adapter import connect
+        from so101_sdk.adapter import load_profile
 
-        providers = connect("so101", 8764, config="laptop")
+        providers = load_profile("so101/laptop", viewer_port=8766)
         deployment = profile(PROFILES / "so101/laptop.yaml")
         plan, _ = plan_from_profile(deployment, providers, model=Path(__file__))
         self.assertEqual(set(plan.entries), set(deployment.names))

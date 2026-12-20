@@ -1,6 +1,5 @@
-"""Validate provider manifests and local viewer URLs."""
+"""Validate local viewer URLs."""
 
-import json
 import re
 from urllib.parse import urlsplit
 
@@ -44,47 +43,3 @@ def visualizations(manifests):
                 raise ValueError(f"{key}: duplicate viewport")
             slots.add(slot)
     return views
-
-
-def inventory(robot, adapters):
-    manifests, providers, ports = {}, {}, {}
-    for provider in adapters:
-        m = provider.describe()
-        json.dumps(m, allow_nan=False)
-        if not isinstance(m, dict) or not {"provider", "resources", "operations", "streams"} <= m.keys():
-            raise ValueError("Incomplete adapter manifest")
-        if type(m.get("version")) is not int or m.get("version") != 1 or m.get("robot_id") != robot:
-            raise ValueError(f"{robot}: incompatible adapter version or robot ID")
-        name = m["provider"]
-        if not isinstance(name, str) or not name or name in providers:
-            raise ValueError(f"Invalid or duplicate provider {name}")
-        manifests[name], providers[name] = m, provider
-        resources = m["resources"]
-        if (
-            not isinstance(resources, list)
-            or any(not isinstance(r, str) or not r or "/" in r for r in resources)
-            or len(set(resources)) != len(resources)
-        ):
-            raise ValueError(f"{name}: invalid resources")
-        for kind in ("operations", "streams"):
-            if not isinstance(m[kind], dict):
-                raise TypeError(f"{name}: invalid {kind}")
-            for port, info in m[kind].items():
-                if (
-                    not isinstance(port, str)
-                    or not port
-                    or "/" in port
-                    or not isinstance(info, dict)
-                    or not isinstance(info.get("claims"), dict)
-                ):
-                    raise ValueError(f"{name}: invalid {kind} descriptor")
-                if port in ports:
-                    raise ValueError(f"Ambiguous provider for {port}")
-                keys = ("input", "output") if kind == "operations" else ("output",)
-                if any(not isinstance(info.get(k), str) or not info[k] for k in keys):
-                    raise ValueError(f"{port}: missing schema ID")
-                for resource, mode in info["claims"].items():
-                    if resource not in resources or mode not in ("read", "write"):
-                        raise ValueError(f"{port}: invalid claim {resource}")
-                ports[port] = (name, kind, info)
-    return manifests, providers, ports
