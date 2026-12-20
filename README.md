@@ -63,7 +63,7 @@ For example, the SO-101 nods with its wrist and Noodle nods with its shade. Both
 
 ## Run coordinated behaviors
 
-Follow the one-time setup for [Noodle](docs/getting-started.md) or [SO-101](docs/so101.md). Keep the controller and SDK checkouts side by side. Each adapter folder has its own `uv` project and `.venv`. The controller uses a separate environment in `behavior_controllers`.
+Follow the one-time setup for [Noodle](docs/getting-started.md) or [SO-101](docs/so101.md). Keep the controller and SDK checkouts side by side. Each SDK and its adapter share one `.venv` at the SDK root. The controller runs separately in `behavior_controllers/.venv`. `uv run` sets up the selected environment automatically.
 
 > Both laptop profiles stream microphone audio to OpenAI while awake. Camera frames stay local. Noodle can also [run without voice](docs/getting-started.md#run-without-voice).
 
@@ -71,8 +71,8 @@ Pick one robot at a time. In **terminal 1**, open the indicated folder and start
 
 | Robot | Terminal 1 folder | Terminal 1 command | Terminal 2 command |
 | --- | --- | --- | --- |
-| Noodle | `robot_lamp_sdk/adapter` | `uv run robot serve lamp_noodle/laptop` | `uv run behaviors serve lamp_noodle/laptop` |
-| SO-101 | `lerobot/so101_sdk/adapter` | `uv run robot serve so101/laptop` | `uv run behaviors serve so101/laptop` |
+| Noodle | `robot_lamp_sdk` | `uv run robot serve lamp_noodle/laptop` | `uv run behaviors serve lamp_noodle/laptop` |
+| SO-101 | `lerobot/so101_sdk` | `uv run robot serve so101/laptop` | `uv run behaviors serve so101/laptop` |
 
 Open [Behavior Studio](http://127.0.0.1:8765/) or [Explorer](http://127.0.0.1:8765/explorer). If you chose Noodle's quiet profile, use `lamp_noodle/quiet` in both commands.
 

@@ -2,7 +2,7 @@
 
 This Python package contains the loopback client, server, [provider interfaces](src/behavior_adapter/protocols.py), binary framing and offline manifest helpers. It uses NumPy for binary samples and jsonschema for JSON payloads. The controller and the SDK services install it independently.
 
-From the controller repository, `uv sync --locked` includes this package. In another virtual environment, install just this directory with `uv pip install -e ../behavior_controllers/behavior_adapter`. A standalone distribution can be built with `uv build --wheel behavior_adapter`.
+From the controller repository, `uv sync --locked` includes this package. The lamp and SO-101 SDKs each use their own SDK-root environment and declare the local package in the `dev` group. Their adapters share those environments. In another virtual environment, install just this directory with `uv pip install -e ../behavior_controllers/behavior_adapter`. A standalone distribution can be built with `uv build --wheel behavior_adapter`.
 
 ## Serve a deployment
 

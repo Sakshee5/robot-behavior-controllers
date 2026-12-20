@@ -24,12 +24,12 @@ In `behavior_controllers`, install the controller. The lockfile includes the loc
 uv sync --locked
 ```
 
-Run the lamp service from `robot_lamp_sdk/adapter`. Its `uv` project installs the local SDK and shared package in `adapter/.venv` on first use. Leave the controller in its own `behavior_controllers/.venv`. No activation is needed. If discovery fails, check that the service printed `READY`, the robot and profile names match and both terminals use the same robot service port.
+Run the lamp service from `robot_lamp_sdk`. The native `noodle` prompt and the `robot` service share `robot_lamp_sdk/.venv`. On first use, `uv` installs `behavior_adapter` from the neighboring controller checkout as an editable development dependency. Leave the controller in its own `behavior_controllers/.venv`. No activation is needed. If discovery fails, check that the service printed `READY`, the robot and profile names match and both terminals use the same robot service port.
 
-To refresh the [offline lamp inventory](../profiles/lamp_noodle/laptop.manifest.json) after changing SDK capabilities, run this from `robot_lamp_sdk/adapter`.
+To refresh the [offline lamp inventory](../profiles/lamp_noodle/laptop.manifest.json) after changing SDK capabilities, run this from `robot_lamp_sdk`.
 
 ```powershell
-uv run robot check lamp_noodle/laptop --output ../../behavior_controllers/profiles/lamp_noodle/laptop.manifest.json
+uv run robot check lamp_noodle/laptop --output ../behavior_controllers/profiles/lamp_noodle/laptop.manifest.json
 ```
 
 ## Set up object detection
@@ -95,7 +95,7 @@ Exit any interactive Noodle prompt to release the devices. Start the SDK in one 
 
 | Terminal | Command |
 |---|---|
-| `robot_lamp_sdk/adapter` | `uv run robot serve lamp_noodle/laptop` |
+| `robot_lamp_sdk` | `uv run robot serve lamp_noodle/laptop` |
 | `behavior_controllers` | `uv run behaviors serve lamp_noodle/laptop` |
 
 The SDK owns the devices and serves the simulator. The controller puts the simulator and controls together in [Behavior Studio](http://127.0.0.1:8765/). [Explorer](http://127.0.0.1:8765/explorer) shows the full profile. Press Ctrl+C in the controller terminal first, then in the lamp terminal.
