@@ -1,5 +1,4 @@
 from ...runtime.handler import BehaviorHandler
-from ..scheduler.idle import idle_period
 
 
 class IdleMotion(BehaviorHandler):
@@ -8,7 +7,7 @@ class IdleMotion(BehaviorHandler):
         self.seconds = arguments["duration_s"]
 
     def still_idle(self):
-        period = idle_period(self.ctx)
+        period = self.ctx.free_period_for(self.ctx.run.name)
         return period is not None and period.generation == self.generation
 
     def start(self):

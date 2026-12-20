@@ -1,6 +1,7 @@
 """Access to declared streams, operations, producer outputs and events."""
 
 from copy import deepcopy
+from dataclasses import replace
 
 from ..schema.lifecycle import BehaviorFailure, FailureCategory, Phase
 from .validation import validate_payload
@@ -29,8 +30,24 @@ class BehaviorContext:
         while self.run.inbox:
             yield self.run.inbox.popleft()
 
-    def free_period(self, resource):
-        return self.runtime.resources.free_period(resource)
+    def _required_outputs(self, behavior):
+        entry = self.runtime.plan.entries.get(behavior)
+        if entry is None:
+            return ()
+        return tuple(key for key, access in entry.resources.required.items() if access == "write")
+
+    def free_period_for(self, behavior):
+        """Return the uninterrupted interval when all required outputs were free."""
+        periods = [self.runtime.resources.free_period(key) for key in self._required_outputs(behavior)]
+        if not periods or None in periods:
+            return None
+        # A release on any output invalidates pending events, even within the same tick.
+        latest = max(periods, key=lambda period: period.since)
+        return replace(latest, generation=sum(p.generation for p in periods))
+
+    def foreground_busy_for(self, behavior):
+        """Check required outputs without counting optional or yielding work."""
+        return any(self.runtime.resources.foreground_busy(key) for key in self._required_outputs(behavior))
 
     def commands(self):
         return self.runtime.requests.commands(self.run)

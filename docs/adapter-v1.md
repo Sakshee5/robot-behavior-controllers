@@ -34,7 +34,7 @@ For example, suppose a cart can nod with its mast and return to neutral. Publish
 ```yaml
 adapter: cart
 behaviors: [acknowledge, neutral]
-overrides:
+settings:
   acknowledge: {cycles: 1}
 interrupts:
   - requester: neutral
@@ -84,9 +84,9 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 - **Argument forwarding.** When a behavior declares `interface=Interface(arguments=None)`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
 - **Music.** [Playback](#music-playback) requires `play_audio` and `stream_audio` with `drainable: true` on the stream. The adapter may omit `sway`. When advertised, its schema and access must match even if a request disables motion. Both audio operations must advertise an integer `sample_rate` from 1 to 192000 Hz.
 - **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `stream_audio` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
-- **Rest.** With `rest` enabled, all streams and operations used by the plan must share one provider with top-level `"rest_control": true`. A single provider can manage several devices. Unused providers do not count. Without `rest`, a profile can use separate providers for the body, camera and audio.
+- **Rest.** With `rest` enabled, every provider used by the plan must advertise `"rest_control": true`. Unused providers do not count. Each provider owns the sleep state of its devices.
 
-On startup, `session.adopt_rest() -> bool` returns whether the session owns an existing sleep state. After pausing workers, the controller calls `session.set_rest(True)` to suspend the robot's peripherals. On wake, `session.set_rest(False)` must make them available again before workers resume. If the lamp service stays asleep across a disconnect, the next session can adopt that state. A provider that cannot coordinate these transitions should omit `rest_control`.
+The controller calls `session.adopt_rest() -> bool` on every active provider before reading streams. If any provider was asleep, the whole deployment enters rest. After pausing workers, the controller calls `session.set_rest(True)` on each provider, even if another fails. Keep posture reads and the sleep and wake poses available. Implement repeated calls safely. All sessions must complete `set_rest(False)` before workers restart. If a wake fails, the controller attempts to suspend all sessions again and reports a fault. If the lamp service stays asleep across a disconnect, the next session can adopt that state. A provider that cannot coordinate these transitions should omit `rest_control`.
 
 ## Dashboard discovery
 

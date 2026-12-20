@@ -1,7 +1,14 @@
 adapter: so101
 
-overrides:
+sleep:
+  enabled: true
+  start: "23:00"
+  end: "07:00"
+  inactivity_timeout_s: 600
+
+settings:
   voice_session:
+    personality: professional
     identity: SO-101, a simulated desktop robot arm with an expressive wrist and gripper
 
 behaviors:
@@ -18,6 +25,7 @@ behaviors:
   - play_music
   - search_music
   - point_at_object
+  - rest
   - set_reminder
   - list_reminders
   - cancel_reminder

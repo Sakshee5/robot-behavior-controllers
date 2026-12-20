@@ -26,7 +26,7 @@ class VoiceSession(BehaviorHandler):
     def connect(self):
         self.cursor = None
         self.audio = VoiceAudio(self.microphone["sample_rate"], self.speaker["sample_rate"], enabled=not self.lent)
-        self.tools = BehaviorTools(self.ctx, self.configuration["identity"])
+        self.tools = BehaviorTools(self.ctx, self.configuration["identity"], self.configuration["personality"])
         self.worker = LiveWorker(self.audio, self.tools)
         self.worker.start()
 

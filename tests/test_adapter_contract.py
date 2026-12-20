@@ -230,8 +230,10 @@ class OptionalFeaturesTests(unittest.TestCase):
                 plan_for("fixture", names, [body])
         body.describe.return_value["rest_control"] = True
         plan_for("fixture", names, [body, camera])
-        with self.assertRaisesRegex(ValueError, "one shared provider"):
+        with self.assertRaisesRegex(ValueError, "rest_control.*camera"):
             plan_for("fixture", names + ["capture_frame"], [body, camera])
+        camera.describe.return_value["rest_control"] = True
+        plan_for("fixture", names + ["capture_frame"], [body, camera])
         body.open.assert_not_called()
         camera.open.assert_not_called()
 

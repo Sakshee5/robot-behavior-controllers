@@ -59,7 +59,7 @@ class ObservationTests(unittest.TestCase):
 
     def test_live_handshake_and_duplex_audio(self):
         audio = VoiceAudio(48000, 48000)
-        tools = BehaviorTools(MagicMock(commands=lambda: {}), "a robot")
+        tools = BehaviorTools(MagicMock(commands=lambda: {}), "a robot", "playful")
         connected = Event()
         sent = []
         pcm = np.ones(480, dtype="<i2").tobytes()

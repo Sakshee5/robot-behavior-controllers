@@ -18,7 +18,7 @@ Pass all fields by keyword, including `name`. Every behavior declares `name` and
 | `execution` | Choose one `handler` class or `composition` tree. The `type` defaults to `finite`. An `immediate` handler must return a result on its first poll. Use `ongoing` for work that usually continues until stopped. |
 | `activation.triggers` | Defaults to `(EXPLICIT,)`. Add child calls and events explicitly. Launch services use `(LAUNCH,)` alone. |
 | `interface` | JSON schemas for `arguments` and the final `result`. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. `failures` explains behavior-specific reason codes. |
-| `configuration` | `schema` holds constraints and defaults. `values` holds validated settings for this deployment. See [profile overrides](adding-a-behavior.md#validate-settings-and-override-them). |
+| `configuration` | `schema` holds constraints and defaults. `values` holds validated settings for this deployment. See [profile settings](adding-a-behavior.md#validate-settings-and-override-them). |
 | `dependencies` | Group SDK calls in `operations`, readable feeds in `streams`, live producers in `services`, and shared-session or deployment checks in `checks`. See [optional operations](#optional-operations). |
 | `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. `delegates` lists independent behaviors a launch service can request. The resolved list contains only enabled behaviors that accept explicit requests. |
 | `resources.policy` | Choose whether to wait for busy resources and whether to yield to optional effects. Resolution adds claims and permissions. |
@@ -112,7 +112,7 @@ Choose the installed adapter with `adapter: <entry-point-name>` in the profile. 
 | Profile | What it decides |
 | --- | --- |
 | Lamp SDK · [`adapter/profiles/lamp_noodle/laptop.yaml`](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/profiles/lamp_noodle/laptop.yaml) | Which devices to open and which streams and operations to offer. |
-| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `sleep`, [configuration overrides](adding-a-behavior.md#validate-settings-and-override-them) and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
+| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `sleep`, [behavior settings](adding-a-behavior.md#validate-settings-and-override-them) and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
 
 The [laptop profile](../profiles/lamp_noodle/laptop.yaml) uses [YAML anchors and aliases](#yaml-anchors-and-aliases) to reuse lists. For example, `&gestures` names a list and `*gestures` refers to that same list in later rules.
 

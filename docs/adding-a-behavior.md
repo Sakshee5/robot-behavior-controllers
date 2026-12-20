@@ -40,7 +40,7 @@ Use `playback_behavior("set_light", input="light.v1")` for pass-through argument
 
 For a custom handler, use `playback("nod")` as a dependency or `playback("look_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 
-Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(shared_session("rest_control"),))` only when the feature needs [one provider for the whole plan](adapter-v1.md#requirements-checked-before-opening-a-session).
+Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(all_sessions("rest_control"),))` for a capability required on [every active provider](adapter-v1.md#requirements-checked-before-opening-a-session).
 
 ## Add a handler using the existing lifecycle
 
@@ -172,13 +172,13 @@ Pass this as `configuration=configuration` on `Behavior`. A handler reads `self.
 To tune the laptop profile for a different camera, keep its existing `behaviors` list and add an optional top-level mapping.
 
 ```yaml
-overrides:
+settings:
   follow_object:
     deadband: 0.025
     fresh_s: 0.4
 ```
 
-Only enabled behaviors can receive overrides. Each supplied value replaces one named setting, including a whole list if applicable. Unknown keys, invalid types, out-of-range values and invalid defaults fail resolution before sessions open. Inspect `configuration.schema` for defaults and `configuration.values` for the effective values. The declaration and other profiles keep their own settings. Re-export after changes.
+Only enabled behaviors can receive profile settings. Each supplied value replaces one named setting, including a whole list if applicable. Unknown keys, invalid types, out-of-range values and invalid defaults fail resolution before sessions open. Inspect `configuration.schema` for defaults and `configuration.values` for the effective values. The declaration and other profiles keep their own settings. Re-export after changes.
 
 ### Choose when to check preconditions
 
@@ -295,7 +295,9 @@ A launch service declares `communication.delegates` as an allowlist. `self.ctx.c
 
 ### Start a behavior after an idle period
 
-The [idle scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) starts at launch. It tracks how long motion has been free and emits `idle_motion_due` when the wait ends. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) declares `on_event("idle_motion_due", source="scheduler")` and checks that the same idle period is still active before moving.
+The [idle scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) starts at launch. It calls `ctx.free_period_for("idle_motion")` to track how long all required outputs have been free and emits `idle_motion_due` when the wait ends. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) declares `on_event("idle_motion_due", source="scheduler")` and checks that the same idle period is still active before moving.
+
+`ctx.free_period_for(name)` returns `None` if the behavior is absent, has no required outputs or any of those outputs is occupied. A release on any output changes the generation. `ctx.foreground_busy_for(name)` checks the same required write claims for foreground ownership, ignoring optional effects and yielding idle work. Both queries use the resolved behavior, so callers need no operation names or device keys.
 
 ## Extending the behavior contract itself
 

@@ -26,9 +26,9 @@ def stream(name, output, *, metadata=None):
     return DependencyCheck("streams", name, output, access="read", metadata=metadata)
 
 
-def shared_session(capability):
-    """Require a single active provider advertising this session capability."""
-    return DependencyCheck("shared_session", capability)
+def all_sessions(capability):
+    """Require this session capability on every provider used by the plan."""
+    return DependencyCheck("all_sessions", capability)
 
 
 def ready(name, output):

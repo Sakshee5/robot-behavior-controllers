@@ -9,7 +9,6 @@ class RestControl:
         self.runtime = runtime
         self.mode = "awake"
         self.run = None
-        self.session = None
         self.transition = None
         self.booting_asleep = False
 
@@ -17,14 +16,13 @@ class RestControl:
         rt = self.runtime
         if "rest" not in rt.plan.entries:
             return
-        if len(rt.sessions) != 1:
-            raise RuntimeError("Rest requires one shared device session")
-        key, self.session = next(iter(rt.sessions.items()))
-        if (not rt.plan.manifests[key].get("rest_control")
-                or not all(callable(getattr(self.session, name, None)) for name in ("set_rest", "adopt_rest"))):
-            raise RuntimeError(f"Rest requires provider {key} to implement set_rest() and adopt_rest()")
+        for key, session in rt.sessions.items():
+            if not all(callable(getattr(session, name, None)) for name in ("set_rest", "adopt_rest")):
+                raise RuntimeError(f"Rest requires provider {key} to implement set_rest() and adopt_rest()")
         self.pool = rt.stack.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="rest"))
-        self.booting_asleep = self.session.adopt_rest() or rt.sleep.due()
+        # Adopt every session before polling streams, even if the first is asleep.
+        adopted = [session.adopt_rest() for session in rt.sessions.values()]
+        self.booting_asleep = any(adopted) or rt.sleep.due()
 
     def workers(self):
         return [r for r in self.runtime.active.values() if r.spec.launch and r.name != "scheduler"]
@@ -60,9 +58,20 @@ class RestControl:
                 handler.close()
             except Exception as exc:
                 errors.append(str(exc))
-        self.session.set_rest(True)
+        for key, session in self.runtime.sessions.items():
+            try:
+                session.set_rest(True)
+            except Exception as exc:
+                errors.append(f"{key}: {exc}")
         if errors:
-            raise BehaviorFailure("worker_pause_failed", ", ".join(errors))
+            raise BehaviorFailure("suspend_failed", ", ".join(errors))
+
+    def wake_sessions(self):
+        for key, session in self.runtime.sessions.items():
+            try:
+                session.set_rest(False)
+            except Exception as exc:
+                raise BehaviorFailure("wake_failed", f"{key}: {exc}") from exc
 
     def wait_device(self):
         while not self.transition.done():
@@ -71,12 +80,23 @@ class RestControl:
 
     def resume(self):
         self.mode = "waking"
-        if self.transition is not None:
-            if self.runtime.closing:
-                return
-            self.transition = self.pool.submit(self.session.set_rest, False)
-            yield from self.wait_device()
-            self.transition = None
+        if self.runtime.closing:
+            return
+        try:
+            if self.transition is not None:
+                self.transition = self.pool.submit(self.wake_sessions)
+                yield from self.wait_device()
+                self.transition = None
+            yield from self.restart_workers()
+        except Exception as exc:
+            # A provider or worker may already have reopened sensors.
+            try:
+                yield from self.suspend()
+            except Exception as rollback:
+                raise BehaviorFailure("wake_failed", f"{exc}, restoring sleep: {rollback}") from exc
+            raise
+
+    def restart_workers(self):
         workers = self.workers()
         for worker in workers:
             if worker.paused:
@@ -94,7 +114,9 @@ class RestControl:
 
     def release(self, run):
         if run is self.run:
-            if not self.runtime.fault and not self.runtime.closing:
+            if self.runtime.fault:
+                self.mode = "faulted"
+            elif not self.runtime.closing:
                 self.mode = "awake"
                 if run.cancel_reason:
                     self.runtime.sleep.activity()

@@ -39,8 +39,9 @@ def definitions(commands):
 
 
 class BehaviorTools:
-    def __init__(self, ctx, identity):
+    def __init__(self, ctx, identity, personality):
         self.identity = identity
+        self.personality = personality
         self.ctx = ctx
         self.definitions = definitions(ctx.commands())
         self.batch = []

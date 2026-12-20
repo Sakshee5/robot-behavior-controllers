@@ -18,10 +18,10 @@ from .validation import check_schema, child_names, describe, validate_payload, v
 SCHEMA_VERSION = 2
 
 
-def configure(spec, overrides):
+def configure(spec, settings):
     config = spec.configuration
-    if not isinstance(config, Configuration) or not isinstance(overrides, dict):
-        raise ValueError("Expected a Configuration and a mapping of overrides")
+    if not isinstance(config, Configuration) or not isinstance(settings, dict):
+        raise ValueError("Expected a Configuration and a mapping of settings")
     schema = config.schema
     if (
         not isinstance(schema, dict)
@@ -31,11 +31,11 @@ def configure(spec, overrides):
         raise ValueError("Expected a closed configuration schema")
     check_schema(schema)
     validate_payload(schema, config.values)
-    if not overrides:
+    if not settings:
         return spec
-    if any(not isinstance(key, str) for key in overrides):
+    if any(not isinstance(key, str) for key in settings):
         raise ValueError("Expected named configuration settings")
-    values = deepcopy({**config.values, **overrides})
+    values = deepcopy({**config.values, **settings})
     validate_payload(schema, values)
     return replace(spec, configuration=replace(config, values=values))
 
@@ -164,12 +164,12 @@ def resolve_interrupts(entries, rules):
         owner.resources.interruptible_by[rule.requester] = permission
 
 
-def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=(), overrides=None):
+def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=(), settings=None):
     names = set(names)
-    if overrides is None:
-        overrides = {}
-    if not isinstance(overrides, dict) or overrides.keys() - names:
-        raise ValueError("Configuration overrides require enabled behaviors")
+    if settings is None:
+        settings = {}
+    if not isinstance(settings, dict) or settings.keys() - names:
+        raise ValueError("Configuration settings require enabled behaviors")
     manifests, providers, ports = inventory(robot, adapters)
     views = visualizations(manifests)
     state_stream = None
@@ -201,7 +201,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
             errors.append(f"{name}: unknown behavior")
             continue
         try:
-            spec = configure(available[name], overrides.get(name, {}))
+            spec = configure(available[name], settings.get(name, {}))
         except (TypeError, ValueError, SchemaError) as exc:
             errors.append(f"{name}: invalid configuration: {exc}")
             continue
@@ -225,7 +225,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     if not peer.launch or not peer.communication.provides or peer.communication.provides != check.output:
                         errors.append(f"{prefix}: incompatible launch producer")
                     entry.services.add(target)
-            elif check.kind == "shared_session":
+            elif check.kind == "all_sessions":
                 session_checks.append((name, target))
             elif check.kind in ("operations", "streams"):
                 if target not in ports:
@@ -295,9 +295,9 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
     plan = ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)
     for name, capability in session_checks:
         required = plan.required_providers
-        if len(required) != 1:
-            raise ValueError(f"{name} requires one shared provider for {capability}, found {sorted(required)}")
-        provider, = required
-        if manifests[provider].get(capability) is not True:
-            raise ValueError(f"{name} requires {capability}: true on provider {provider}")
+        if not required:
+            raise ValueError(f"{name} requires a provider for {capability}")
+        for provider in sorted(required):
+            if manifests[provider].get(capability) is not True:
+                raise ValueError(f"{name} requires {capability}: true on provider {provider}")
     return plan

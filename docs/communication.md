@@ -76,6 +76,19 @@ The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts on
 
 The standard install includes the WebSocket client. `voice_session` needs access to its configured models and an ordered microphone stream. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
 
+### Voice personality
+
+Choose a voice style independently of the robot's identity in the controller profile. This is an example for a deployment that enables `voice_session`.
+
+```yaml
+settings:
+  voice_session:
+    identity: Atlas, a desktop robot arm
+    personality: calm
+```
+
+The available styles are `playful` (the default), `professional` and `calm`. Add a folder to [personalities](../src/behavior_controllers/behaviors/voice_session/prompts/personalities) with an `interaction.md` for conversational style and an optional `delegation.md` for gesture preferences. The folder name becomes a supported setting. Unknown styles fail profile resolution. Both prompts keep the shared instructions, and the resolved plan controls which tools and actions are available.
+
 ### How a spoken request reaches the lamp
 
 1. The controller offers only behaviors that appear in the voice allowlist, are enabled in the profile and accept explicit starts.
