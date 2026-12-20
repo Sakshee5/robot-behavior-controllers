@@ -7,13 +7,13 @@ from .handler import PointAtObject
 
 SPEC = Behavior(
     name="point_at_object",
-    description="Draw attention to one object by aiming the shade briefly, then return to neutral. "
+    description="Draw attention to one object by looking toward it briefly, then return to neutral. "
     "Requires one fresh match of the chosen type. Holds the aim for duration_s (default 3) without tracking.",
     execution=Execution(handler=PointAtObject),
     interface=Interface(
         failures={
             **TARGET_FAILURES,
-            "not_neutral": "The lamp did not return to neutral after pointing.",
+            "not_neutral": "The robot did not return to neutral after pointing.",
         },
         arguments={
             **OBJECT_ARGS,
@@ -25,16 +25,16 @@ SPEC = Behavior(
     ),
     configuration=settings(fresh_s=seconds(0.5)),
     dependencies=Dependencies(
-        streams=(stream("lamp.state", "lamp-state.v1"),),
+        streams=(stream("body.posture", "posture.v1"),),
         services=(TRACKS,),
-        operations=(playback("aim_light_at", input="image-point.v1"),),
+        operations=(playback("look_at", input="image-point.v1"),),
     ),
     timeouts=Timeouts(execution_s=45),
     lifecycle=Lifecycle(
         preconditions=OBJECT_PRECONDITIONS,
         postconditions=(
             Condition(
-                "not_neutral", lambda h: h.ctx.latest("lamp.state")[1]["is_neutral"], on=("success",)
+                "not_neutral", lambda h: h.ctx.latest("body.posture")[1]["is_neutral"], on=("success",)
             ),
         ),
         cleanup=when(Condition("moved", lambda h: h.moved), Call("neutral")),

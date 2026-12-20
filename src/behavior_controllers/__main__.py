@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+from functools import cache
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -17,7 +18,7 @@ def main():
     parser.add_argument("command", choices=("check", "export", "ready", "serve"))
     parser.add_argument("profile", type=Path, help="Same robot/config as robot serve, or a YAML path")
     parser.add_argument("--robot-port", type=int, default=8764, help="Local robot service port")
-    parser.add_argument("--adapter", help="Installed adapter name (optional when only one is installed)")
+    parser.add_argument("--adapter", help="Override the profile's installed adapter name")
     parser.add_argument("--model", type=Path, help="Override local YOLO26 ONNX weights (auto: x on CUDA, s on CPU)")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
@@ -33,6 +34,10 @@ def main():
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))
             return
+        if "detect_objects" in plan.entries:
+            # CUDA initialization can block camera workers past their freshness deadline.
+            factory = cache(factory)
+            factory()
         reminders = Path.home() / ".behavior_controllers" / plan.robot / f"{plan.config}.reminders.json"
         with Runtime(plan, factory, reminder_path=reminders) as runtime:
             print(f"READY {plan.robot} | {', '.join(plan.entries)}", flush=True)

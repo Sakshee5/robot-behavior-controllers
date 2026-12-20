@@ -102,6 +102,6 @@ class RestControl:
 
     def wake(self):
         if self.run is None or not self.runtime.ready:
-            raise ValueError("Lamp is not resting or controller is unavailable")
+            raise ValueError("Robot is not resting or controller is unavailable")
         self.run.cancel()
         return self.run.receipt()

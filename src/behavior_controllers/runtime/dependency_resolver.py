@@ -11,7 +11,7 @@ from ..adapters.protocols import Provider
 from ..scheduling.sleep import SleepWindow
 from ..schema.behavior import Behavior, Configuration
 from ..schema.resources import ResolvedInterrupt, ResolvedResources
-from ..schema.triggers import CHILD
+from ..schema.triggers import CHILD, EXPLICIT
 from .validation import check_schema, child_names, describe, validate_payload, validate_spec
 
 
@@ -259,6 +259,14 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     errors.append(f"{prefix}: failed {check.kind} check")
     if errors:
         raise ValueError("\n".join(errors))
+    # Keep the catalog allowlist intact. The resolved plan, tools and exports
+    # should all describe the same callable subset for this deployment.
+    explicit = {name for name, entry in entries.items() if EXPLICIT in entry.spec.activation.triggers}
+    for entry in entries.values():
+        communication = entry.spec.communication
+        if communication.delegates:
+            enabled = tuple(name for name in communication.delegates if name in explicit)
+            entry.spec = replace(entry.spec, communication=replace(communication, delegates=enabled))
     try:
         order = tuple(
             TopologicalSorter(

@@ -19,6 +19,7 @@ SPEC = launch_service(
         }
     ),
     configuration=settings(
+        identity={"type": "string", "minLength": 1, "maxLength": 300, "default": "a robot"},
         max_face_age_s=seconds(2),
         max_object_age_s=seconds(2),
         reconnects={"type": "integer", "minimum": 0, "default": 2},

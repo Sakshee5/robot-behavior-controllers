@@ -126,7 +126,7 @@ function tree(step, path) {
     return el("div", "child", child, ...info.map(note));
   }
   const condition = step.condition?.reason || "";
-  const when = {needs_neutral:"the lamp isn’t neutral", moved:"the lamp moved", waking:"waking up"};
+  const when = {needs_neutral:"the robot isn’t neutral", moved:"the robot moved", waking:"waking up"};
   const labels = {
     sequence:"In order", parallel:"Together, all must succeed", race:"First success wins",
     fallback:"Try in order until one succeeds", when:"If " + (when[condition] || readable(condition)),
@@ -139,7 +139,7 @@ function question(s, {reason}) {
   const c = s.configuration.values;
   const fresh = c.fresh_s;
   const questions = {
-    not_neutral:"Is the lamp in its neutral pose?",
+    not_neutral:"Is the robot in its neutral pose?",
     stale_detections:fresh == null ? "Are detections fresh?" : "Are detections at most " + fresh + " s old?",
     target_unavailable:"Is the selected object in view?", ambiguous_target:"Is there at most one match?",
     target_lost:c.lost_s == null ? "Is the original track still available?" :
@@ -155,17 +155,15 @@ function question(s, {reason}) {
 }
 
 const resource = key => ({
-  "camera.rgb":"Camera", "lamp.motion":"Lamp motion", "lamp.led":"Light",
+  "camera.rgb":"Camera",
   "audio.output":"Speaker", "audio.input":"Microphone",
 })[key] || capitalize(readable(key));
 const resources = names => names.map(resource).join(", ");
 const ready = s => s.dependencies.services.map(d => d.name);
 
 function action(s) {
-  if (s.name.startsWith("dance_")) return "Move and flash the light in time with the music";
   const actions = {
-    acknowledge:"Nod the shade and return to the starting angle", blink:"Flash the light, then restore brightness",
-    follow_object:"Keep the beam aimed at the moving object", point_at_object:"Aim at the selected object and hold briefly",
+    follow_object:"Keep looking at the moving object", point_at_object:"Aim at the selected object and hold briefly",
     detect_objects:"Update object tracks as camera frames arrive", detect_face:"Look for faces and signal new encounters",
     voice_session:"Listen, respond and request actions", play_music:"Play the selected recording",
     capture_frame:"Take a fresh snapshot", rest:"Pause camera and voice during sleep",
@@ -601,7 +599,7 @@ function selectBehavior() {
   intro.append(el("h1", "", icon(symbol(s)), title(s), el("small", "", duration[s.execution.type])));
   if (s.description) {
     const summary = {
-      rest:"Pause camera and voice while the lamp sleeps.", play_music:"Play a chosen recording through the speaker, with optional swaying.",
+      rest:"Pause camera and voice while the robot sleeps.", play_music:"Play a chosen recording through the speaker, with optional swaying.",
       capture_frame:"Take a snapshot while the camera frame is fresh.", cancel_reminder:"Cancel a reminder and any future repeats.",
       set_light:"Change the light level, color or both.", set_reminder:"Save a one-time or repeating reminder.",
     };

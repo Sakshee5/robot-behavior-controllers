@@ -26,7 +26,7 @@ uv pip install -e ../robot_lamp_sdk
 <details>
 <summary>What if the controller can’t find the lamp adapter?</summary>
 
-The launcher automatically loads the sole installed adapter. If several are installed, add `--adapter lamp` to the controller command. After an exact `uv sync`, reinstall the adapter or use `uv run --with-editable ../robot_lamp_sdk behaviors serve lamp_noodle/laptop` for a single run.
+The laptop profile selects the `lamp` adapter. An explicit `--adapter` overrides the profile. After an exact `uv sync`, reinstall the adapter or use `uv run --with-editable ../robot_lamp_sdk behaviors serve lamp_noodle/laptop` for a single run.
 
 </details>
 

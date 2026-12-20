@@ -1,4 +1,4 @@
-"""Shared declarations for the lamp adapter's playback operations."""
+"""Shared declarations for a robot adapter's playback operations."""
 
 from dataclasses import replace
 

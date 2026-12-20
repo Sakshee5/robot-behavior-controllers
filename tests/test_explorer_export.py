@@ -9,7 +9,7 @@ from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import yaml
 
@@ -19,6 +19,33 @@ from scripts import render_behavior_diagram as exporter
 
 
 class ExplorerExportTests(unittest.TestCase):
+    @patch("behavior_controllers.adapters.discovery.entry_points")
+    def test_offline_export_uses_only_the_profile_adapter(self, discover):
+        other, cart = Mock(), Mock()
+        other.name, cart.name = "another_driver", "cart_driver"
+        discover.return_value = [other, cart]
+        device = Mock()
+        device.describe.return_value = {
+            "version": 1, "robot_id": "cart", "provider": "mast",
+            "resources": ["mast.pan"], "streams": {},
+            "operations": {"nod": {"input": "empty.v1", "output": "playback.v1",
+                                   "claims": {"mast.pan": "write"}}},
+        }
+        cart.load.return_value.return_value = [device]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text("adapter: cart_driver\nbehaviors: [acknowledge]", encoding="utf8")
+            output = Path(folder) / "index.html"
+            with patch.object(sys, "argv", ["export", str(path), "--output", str(output)]), redirect_stdout(StringIO()):
+                exporter.main()
+            other.load.assert_not_called()
+            cart.load.return_value.assert_called_once_with("cart", None, config="office")
+            device.open.assert_not_called()
+            rules = output.parent / "resolved/cart/office/acknowledge.yaml"
+            self.assertEqual(yaml.safe_load(rules.read_text(encoding="utf8"))["resources"]["required"],
+                             {"mast.pan": "write"})
+
     @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the optional lamp adapter")
     def test_full_catalog_and_named_deployment_include_declared_loans(self):
         with TemporaryDirectory() as folder:
@@ -39,7 +66,7 @@ class ExplorerExportTests(unittest.TestCase):
                 self.assertEqual(entries["play_music"]["resources"]["borrows_from"],
                                  {"voice_session": ["audio.output"]})
                 self.assertFalse(entries["search_music"]["resources"]["borrows_from"])
-                target = str(exporter.DEFAULT_PROFILE)
+                target = exporter.CATALOG_PROFILE.read_text(encoding="utf8").strip()
                 deployed = render(target)
                 self.assertCountEqual(deployed, profile(target).names)
                 self.assertEqual(deployed["voice_session"], entries["voice_session"])

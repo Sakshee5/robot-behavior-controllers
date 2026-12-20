@@ -431,7 +431,7 @@ async function refresh() {
       catalog = nextCatalog;
       $('robot').textContent = [catalog.robot_id,catalog.config].filter(Boolean).join('/');
       buildLibrary();
-      views.setup(catalog.visualizations);
+      views.setup(catalog.visualizations, catalog.camera_preview ? catalog.catalog_id : null);
     }
     const next = JSON.stringify(state);
     if (signature !== next) {

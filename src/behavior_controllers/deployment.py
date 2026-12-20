@@ -13,8 +13,8 @@ GPU_MODEL = Path("assets/models/yolo26x.onnx")
 
 
 def build(path, *, model=None, robot_port=8764, adapter=None):
-    deployment = profile(path)
-    connect = connector(adapter)
+    deployment = path if isinstance(path, Profile) else profile(path)
+    connect = connector(adapter if adapter is not None else deployment.adapter)
     providers = connect(deployment.robot, robot_port, config=deployment.config)
     return plan_from_profile(deployment, providers, model)
 

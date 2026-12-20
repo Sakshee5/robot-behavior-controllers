@@ -4,7 +4,7 @@ from ...runtime.handler import BehaviorHandler
 from ...schema.lifecycle import BehaviorFailure
 from .audio import VoiceAudio
 from .live import LiveWorker
-from .tools import LampTools
+from .tools import BehaviorTools
 
 
 class VoiceSession(BehaviorHandler):
@@ -26,7 +26,7 @@ class VoiceSession(BehaviorHandler):
     def connect(self):
         self.cursor = None
         self.audio = VoiceAudio(self.microphone["sample_rate"], self.speaker["sample_rate"], enabled=not self.lent)
-        self.tools = LampTools(self.ctx)
+        self.tools = BehaviorTools(self.ctx, self.configuration["identity"])
         self.worker = LiveWorker(self.audio, self.tools)
         self.worker.start()
 

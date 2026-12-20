@@ -21,7 +21,7 @@ from .handler import Follow
 
 SPEC = Behavior(
     name="follow_object",
-    description="Keep the beam aimed at one visible object as it moves, without changing brightness. "
+    description="Keep looking toward one visible object as it moves. "
     "Requires a single fresh match. Continues until stopped, the target is lost or the choice becomes ambiguous.",
     execution=Execution(type="ongoing", handler=Follow),
     activation=Activation(triggers=(EXPLICIT, on_event("object_alert", source="detect_objects"))),
@@ -48,7 +48,7 @@ SPEC = Behavior(
     ),
     dependencies=Dependencies(
         services=(ready("detect_objects", "object-tracks.v1"),),
-        operations=(playback("aim_light_at", input="image-point.v1"),),
+        operations=(playback("look_at", input="image-point.v1"),),
     ),
     communication=Communication(emits={"object_follow_started": OBJECT_ARGS}),
     concurrency=Concurrency(policy="reuse"),

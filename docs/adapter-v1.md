@@ -2,22 +2,48 @@
 
 For a walkthrough of a command, a camera read and alternative transports, see [How the controller communicates with robots](communication.md).
 
-An adapter tells the controller which streams it can read and which operations it can start. Version 1 defines the Python methods and JSON description for that exchange. The adapter owns the public names, schemas, resource claims and translation to native calls. A third-party SDK can keep its existing API and packaging.
+## Who owns what
+
+| Layer | Responsibility | Example |
+| --- | --- | --- |
+| Behavior controller | Choose when behaviors run, resolve requirements against the profile and enforce resource rules. Studio displays the streams and views the adapter advertises. | A fresh face can trigger `greet_person` when motion is available. |
+| Adapter inside each robot SDK | Describe available streams, operations, schemas and claims. Translate calls and handle lifetimes between the controller and that SDK. | Map `greet_image` to a native gesture and declare the outputs it needs. |
+| Robot SDK | Implement native capabilities, simulation, device selection, drivers and device lifetimes. Each SDK owns its laptop peripherals too. | Read the webcam once for all consumers and execute the robot's own greeting motion. |
+
+For a new robot with matching capabilities, ship the adapter in its SDK and add a [controller profile](behavior-contract.md#profiles) with the behaviors and coordination rules it needs. The controller generates the resolved rules from that profile and the adapter description. Neither SDK needs another robot's package. These boundaries apply both in-process and over a service connection.
 
 See [Python protocols](../src/behavior_controllers/adapters/protocols.py), [validation and resolution](../src/behavior_controllers/runtime/dependency_resolver.py) and [compatibility tests](../tests/test_runtime.py).
 
 ## Registering an adapter
 
-Install an adapter package in the controller environment. Register a connector in the adapter package's `pyproject.toml`. For example, an adapter for an existing cart SDK could use the following entry point.
+Install the SDK in the controller environment. Register a connector in its `pyproject.toml`. For example, an adapter for an existing cart SDK could use the following entry point.
 
 ```toml
 [project.entry-points."behavior_controllers.adapters"]
-cart = "cart_adapter:connect"
+cart = "cart_sdk.adapter:connect"
 ```
 
 The launcher calls `connect(robot_id, port, config=profile_name)` and expects a list of providers. The robot ID comes from the profile directory and the config from the filename stem. The port defaults to 8764. An in-process adapter can ignore the port. Keep device initialization in `provider.open()` for in-process providers.
 
-With one installed adapter, `uv run behaviors check cart/office` selects it automatically. With several, use `uv run behaviors check cart/office --adapter cart`. The launcher loads only the selected entry point. A missing or ambiguous selection fails before discovery. Applications that already have providers can use [`plan_from_profile`](../src/behavior_controllers/deployment.py) with a loaded profile or `plan_for` with a list of behavior names.
+Set `adapter: cart` in `profiles/cart/office.yaml` to choose that entry point even when several adapters are installed. An explicit `--adapter NAME` takes precedence. Without either setting, the launcher selects the sole installed adapter or reports an ambiguity. Only the selected entry point is loaded.
+
+For offline Explorer exports the connector receives `port=None`. Return local provider descriptions without connecting to hardware. If an adapter needs a running service for discovery, use `--discover` to pass its normal port instead.
+
+For example, suppose a cart can nod with its mast and return to neutral. Publish `nod` and `neutral` with `empty.v1` input, `playback.v1` output and a write claim on `mast.pan`. The controller can reuse two existing behaviors with this profile.
+
+```yaml
+adapter: cart
+behaviors: [acknowledge, neutral]
+overrides:
+  acknowledge: {cycles: 1}
+interrupts:
+  - requester: neutral
+    owner: acknowledge
+```
+
+Run `uv run behaviors check cart/office`, then `uv run behaviors export cart/office`. The resolver derives the interruption on `mast.pan` from the two claims. Edit the profile or adapter to change the rules and regenerate the files under `build/resolved/cart/office/`.
+
+Applications that already have providers can use [`plan_from_profile`](../src/behavior_controllers/deployment.py) with a loaded profile or `plan_for` with a list of behavior names.
 
 ## Identity and discovery
 
@@ -64,6 +90,8 @@ On startup, `session.adopt_rest() -> bool` returns whether the session owns an e
 
 ## Dashboard discovery
 
+Studio automatically shows a camera panel when an open provider publishes a shared-read `camera.rgb` stream with `bgr8.v1` output. A resource name alone only describes contention. The stream supplies the frames. No detector or extra viewer is required. To render custom overlays, publish a visualization with ID `camera`. Studio uses that view in place of the default feed.
+
 Each provider can include a top-level `visualizations` list in its `describe()` result. An SDK can serve an interactive CAD model, simulator, camera page or map as HTML. For a static diagram, use an image. For example, a provider could include these fields alongside its resources, streams and operations.
 
 ```json
@@ -82,9 +110,9 @@ Each provider can include a top-level `visualizations` list in its `describe()` 
 ```
 
 - Give each view a unique ID across providers using letters, digits, dots, hyphens or underscores. All five fields shown above are required. Optional `icon` and `hint` strings customize the panel header.
-- The browser loads each URL directly. Serve it over HTTP or HTTPS on `127.0.0.1`, `localhost` or `[::1]` without embedded credentials. Ensure the page or image permits embedding from the dashboard origin. Keep camera access and rendering inside the SDK. Ordinary pages and images need no integration code.
+- The browser loads each URL directly. Serve it over HTTP or HTTPS on `127.0.0.1`, `localhost` or `[::1]` without embedded credentials. Ensure the page or image permits embedding from the dashboard origin. Ordinary pages and images need no integration code.
 - The first primary view gets the large panel. The first secondary view appears above the trace, or takes the large panel if there is no primary. Additional views in the same position appear in a selector.
-- The controller combines each provider's `visualizations` list in discovery order. Omitting the list has the same effect as publishing `[]`. When no provider offers views, Studio shows controls, resources and traces.
+- The controller combines each provider's `visualizations` list in discovery order. Omitting the list has the same effect as publishing `[]`. With no views or RGB stream, Studio shows controls, resources and traces.
 
 ### Optional messages for HTML viewers
 
@@ -112,7 +140,7 @@ The laptop profile uses top-level `capabilities: all` to publish commands mapped
 
 | Operation | Reads | Writes |
 |---|---|---|
-| `aim_light_at` | `camera.rgb` | `lamp.motion` |
+| `look_at` (also exposed as `aim_light_at`) | `camera.rgb` | `lamp.motion` |
 | `capture_frame` | `camera.rgb` | None |
 | `play_audio`, `stream_audio` | None | `audio.output` |
 | `greet_image` | `camera.rgb` | `lamp.motion`, `lamp.led` |
@@ -124,7 +152,7 @@ Image aiming checks the active frame dimensions and uses stored calibration. Eac
 
 Controller profiles select [registered behaviors](../src/behavior_controllers/behaviors/__init__.py). To expose one operation as a behavior, follow the [neutral declaration](../src/behavior_controllers/behaviors/neutral/behavior.py). The controller checks its dependency against the manifest and acquires the operation's resource claims. The shared handler forwards the behavior's validated arguments and polls the resulting handle.
 
-The laptop profile exposes `neutral` as a standalone behavior. The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls the same behavior as a child when needed. A precondition checks `lamp.state` before playback. Pointing also requires this `lamp-state.v1` stream to verify `is_neutral` after successful cleanup. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
+The laptop profile exposes `neutral` as a standalone behavior. The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls the same behavior as a child when needed. A precondition checks `body.posture` before playback. Pointing also requires this `posture.v1` stream to verify `is_neutral` after successful cleanup. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
 
 A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 
@@ -163,6 +191,7 @@ The adapter can use a synchronous SDK stop or wait briefly for an explicit ackno
 | `greeting-target.v1` | A target object with base-frame x, y and z in metres |
 | `light.v1` | At least one of brightness from 0 to 1 and color as #RRGGBB |
 | `playback.v1` | SDK action name, duration_s and optional phase information. Poll for actual completion. |
+| `posture.v1` | Object with boolean `is_neutral` indicating the robot's neutral posture. Publish as `body.posture` alongside the detailed state stream. |
 | `lamp-state.v1` | Joint angles in degrees, motion, LED color and brightness, light effect, neutral flag and optional aim target |
 | `bgr8.v1` | Read-only H × W × 3 uint8 NumPy image in OpenCV BGR order |
 | `aligned-rgbd.v1` | `camera.rgbd` returns a BGR image and aligned H × W float32 depth in metres from one synchronized frameset |

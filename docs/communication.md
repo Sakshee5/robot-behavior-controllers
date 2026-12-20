@@ -66,7 +66,7 @@ The lamp client requests each sample. The SDK doesn't continuously push video ov
 
 1. The [detector](../src/behavior_controllers/behaviors/detect_objects/handler.py) calls `self.ctx.latest("camera.rgb")`. The adapter sends a `latest` request and reconstructs a BGR image from the binary reply.
 2. The detector uses the capture timestamp to skip duplicate frames. It runs detection inside the controller process and shares object tracks with other behaviors.
-3. [Object following](../src/behavior_controllers/behaviors/follow_object/handler.py) reads those tracks, selects a target and calls `aim_light_at` with normalized image coordinates and the image aspect ratio. Only the target parameters travel back to the lamp.
+3. [Object following](../src/behavior_controllers/behaviors/follow_object/handler.py) reads those tracks, selects a target and calls `look_at` with normalized image coordinates and the image aspect ratio. Only the target parameters travel back to the lamp.
 
 Raw frames and audio use binary buffers. [Capture frame](../src/behavior_controllers/behaviors/capture_frame/handler.py) takes a different path because it needs a portable snapshot. It starts `capture_frame` and receives a timestamped, base64-encoded PNG in JSON.
 
@@ -132,4 +132,4 @@ For commands, publishing a message alone doesn't establish that motion finished.
 | Increase sensor throughput | The lamp client serializes requests on one connection. A large frame can delay a motion command. Measure frame age and command latency before splitting data and control traffic or moving detection closer to the camera. |
 | Connect across machines | The lamp service binds to loopback and assumes a shared monotonic clock. Robot and profile checks provide no authentication. A distributed adapter needs a plan for access control, clock conversion, timeouts and commands left running after a disconnect. |
 
-For a concrete portability check, a robot that exposes `camera.rgb` as `bgr8.v1` can supply images to the existing detector with its model installed. Running `follow_object` also requires `aim_light_at` with `image-point.v1` input and `playback.v1` output. A camera alone can't provide steering. See the [adapter contract](adapter-v1.md) for the exact schemas and lifecycle rules.
+For a concrete portability check, a robot that exposes `camera.rgb` as `bgr8.v1` can supply images to the existing detector with its model installed. Running `follow_object` also requires `look_at` with `image-point.v1` input and `playback.v1` output. A camera alone can't provide steering. See the [adapter contract](adapter-v1.md) for the exact schemas and lifecycle rules.

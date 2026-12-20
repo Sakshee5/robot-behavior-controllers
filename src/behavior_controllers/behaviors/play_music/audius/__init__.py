@@ -29,7 +29,7 @@ class SecureRedirect(HTTPRedirectHandler):
 
 
 def request(path):
-    req = Request(BASE + path, headers={"User-Agent": "NoodleMusic/1.0"})
+    req = Request(BASE + path, headers={"User-Agent": "BehaviorControllers/0.1"})
     # urllib omits these headers from every redirect, including CDN requests.
     key = os.environ.get("AUDIUS_API_KEY")
     if key:

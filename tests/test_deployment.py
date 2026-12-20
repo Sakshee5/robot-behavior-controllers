@@ -51,6 +51,21 @@ def provider():
 
 
 class EnvironmentTests(unittest.TestCase):
+    def test_cli_warms_detector_once_before_runtime_opens(self):
+        plan = Mock(robot="cart", config="office", entries={"detect_objects": None})
+        factory = Mock()
+
+        def runtime(plan, load, **kwargs):
+            factory.assert_called_once_with()
+            self.assertIs(load(), factory.return_value)
+            return nullcontext()
+
+        with patch("sys.argv", ["behaviors", "ready", "cart/office"]), patch("builtins.print"), \
+                patch.object(cli, "build", return_value=(plan, factory)), patch.object(cli, "load_dotenv"), \
+                patch.object(cli, "Runtime", runtime), patch.object(cli, "logging"):
+            cli.main()
+        factory.assert_called_once_with()
+
     def test_cli_loads_local_dotenv_without_overwriting_shell_variables(self):
         with TemporaryDirectory() as folder, patch.object(Path, "cwd", return_value=Path(folder)), \
                 patch.dict(os.environ, {"OPENAI_API_KEY": "shell"}, clear=True), \
@@ -80,6 +95,9 @@ class ProfileFormatTests(unittest.TestCase):
             self.assertEqual(deployment.loans, ())
             for content in (
                 "- park",
+                "behaviors: [park]\nadapter: null",
+                "behaviors: [park]\nadapter: [cart]",
+                "behaviors: [park]\nadapter: '  '",
                 "behaviors: [park]\noptions: {voice: {behaviors: [voice_session]}}",
                 "behaviors: [park]\nloans: true",
                 "behaviors: [park]\nloans: [park]",
@@ -206,6 +224,43 @@ class ProfileFormatTests(unittest.TestCase):
 
 @patch("behavior_controllers.adapters.discovery.entry_points")
 class DeploymentTests(unittest.TestCase):
+    def test_cart_profile_selects_driver_and_reuses_existing_rules_without_catalog_edits(self, discover):
+        other, driver = adapter("other"), adapter("cart_driver")
+        discover.return_value = [other, driver]
+        device = provider()
+        manifest = device.describe.return_value
+        manifest["resources"].append("mast.pan")
+        for name in ("nod", "neutral"):
+            manifest["operations"][name] = dict(input="empty.v1", output="playback.v1",
+                                                claims={"mast.pan": "write"})
+        driver.load.return_value.return_value = [device]
+        device.start.return_value.poll.return_value = {"status": "running"}
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text(
+                "adapter: cart_driver\nbehaviors: [acknowledge, neutral]\n"
+                "overrides: {acknowledge: {cycles: 1}}\n"
+                "interrupts: [{requester: neutral, owner: acknowledge}]\n", encoding="utf8"
+            )
+            plan, factory = build(path)
+            other.load.assert_not_called()
+            driver.load.return_value.assert_called_once_with("cart", 8764, config="office")
+            device.open.assert_not_called()
+            rule = catalog(plan)["entries"]["neutral"]["resources"]["interrupts"]["acknowledge"]
+            self.assertEqual(list(rule["resources"]), ["mast.pan"])
+            with Runtime(plan, factory) as rt:
+                run = rt.start("acknowledge")
+                device.start.assert_called_once_with("nod", {})
+                rt.start("neutral")
+                device.start.assert_called_once_with("nod", {})
+                rt.tick()  # The interrupt must release the old handle before neutral starts.
+                self.assertEqual(rt.get(run["run_id"])["status"], "CANCELLED")
+                device.start.assert_called_with("neutral", {})
+            other.load.return_value.return_value = [device]
+            build(path, adapter="other")
+            other.load.return_value.assert_called_once_with("cart", 8764, config="office")
+
     def test_unrelated_robot_can_run_a_declared_behavior(self, discover):
         device = provider()
         ep = adapter("cart_driver")

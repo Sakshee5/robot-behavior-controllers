@@ -8,7 +8,7 @@ Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a 
 |---|---|---|
 | Would someone request this task on its own, or does it need its own lifecycle? | Declare a **behavior**. | A person can request `acknowledge`. The scheduler starts `idle_motion` so the controller can interrupt movement while scheduling continues. |
 | Can several behaviors reuse this logic within their own runs? | Put it in a **helper**. | [Object targeting](../src/behavior_controllers/behaviors/helpers/object_target.py) selects visible matches. [Repeated playback](../src/behavior_controllers/behaviors/helpers/playback.py) counts completed cycles. |
-| Does this operation control the hardware directly? | Keep it in the **SDK** and declare the dependency where needed. | `acknowledge` calls the SDK's `nod` operation. Both `point_at_object` and `follow_object` call `aim_light_at` with coordinates they compute from detections. |
+| Does this operation control the hardware directly? | Keep it in the **SDK** and declare the dependency where needed. | `acknowledge` calls the SDK's `nod` operation. Both `point_at_object` and `follow_object` call `look_at` with coordinates they compute from detections. |
 
 One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.
 
@@ -38,7 +38,7 @@ Use `playback_behavior("set_light", input="light.v1")` for pass-through argument
 
 [Acknowledge](../src/behavior_controllers/behaviors/acknowledge/behavior.py), [Blink](../src/behavior_controllers/behaviors/blink/behavior.py) and [Pulse](../src/behavior_controllers/behaviors/pulse/behavior.py) use the `repeated` helper with `adjustable=True`. All three default to three cycles and accept an explicit `cycles` argument from 1 to 1,000.
 
-For a custom handler, use `playback("nod")` as a dependency or `playback("aim_light_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
+For a custom handler, use `playback("nod")` as a dependency or `playback("look_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 
 Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(shared_session("rest_control"),))` only when the feature needs [one provider for the whole plan](adapter-v1.md#requirements-checked-before-opening-a-session).
 
@@ -209,7 +209,7 @@ When a worker publishes data asynchronously, make the checks and the action use 
 
 | Phase | Declaration | What happens |
 |---|---|---|
-| `PREPARING` | `lifecycle.setup` | Read `lamp.state`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
+| `PREPARING` | `lifecycle.setup` | Read `body.posture`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
 | `PREPARING` | `Condition("not_neutral", is_neutral, check_at=("before_execution",))` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
 | `RUNNING` | `execution.handler` | The SDK capability handler starts the operation with the song's name and polls its handle. |
 

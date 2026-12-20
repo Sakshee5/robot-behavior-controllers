@@ -97,6 +97,10 @@ iframe,.surface img { border:0; width:100%; height:100%; position:absolute; inse
 .visualization select { margin-right:auto; max-width:75% }
 .visualization h2 { min-width:0; overflow-wrap:anywhere }
 .surface { position:relative; display:grid; place-items:center; flex:1; min-height:0; color:var(--muted) }
+.surface img:not([src]) { display:none }
+.camera-status { position:absolute; top:10px; left:10px; padding:5px 8px; border-radius:5px; background:#101419df; color:var(--text); font-size:11px; font-weight:600 }
+.camera-status::before { content:""; display:inline-block; width:6px; height:6px; margin-right:7px; border-radius:50%; background:var(--gold) }
+.camera-status.live::before { background:var(--mint) }
 #primary { grid-area:1/1/3/2 }
 .bar { gap:5px; padding:0 18px; min-height:58px }
 .bar h2 { margin-right:auto }

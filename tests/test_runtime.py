@@ -21,7 +21,7 @@ from robot_lamp_sdk.audio import Microphone, Speaker
 from robot_lamp_sdk.camera import Camera, RealSense
 
 from behavior_controllers.adapters.discovery import visualizations
-from behavior_controllers.api import Server
+from behavior_controllers.api import Server, studio_camera
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.detect_objects.model import COCO_LABELS, Yolo26
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
@@ -252,6 +252,7 @@ class ProfileTests(OfflineTestCase):
                 self.assertEqual(plan.config, "laptop")
                 self.assertEqual([v["id"] for v in plan.describe()["visualizations"]], ["simulator", "camera"])
                 with Runtime(plan, detector) as rt:
+                    self.assertIsNone(studio_camera(rt))  # The SDK supplies its own view with beam projection.
                     self.assertTrue(rt.ready)
                     self.assertEqual(rt.start("capture_frame")["result"]["mime_type"], "image/png")
                     self.assertIn("camera.rgb", rt.resources.snapshot())
@@ -278,7 +279,7 @@ class ProfileTests(OfflineTestCase):
             self.plan(["follow_object"])
         with self.assertRaisesRegex(ValueError, "camera.rgb"):
             self.plan(["detect_objects"], [RobotAdapter("lamp_test")])
-        with self.assertRaisesRegex(ValueError, "aim_light_at"):
+        with self.assertRaisesRegex(ValueError, "look_at"):
             self.plan(["follow_object", "detect_objects"], [
                 robot_adapter("lamp_test", calibration=None)])
 
@@ -739,6 +740,36 @@ class RunTests(LaptopTestCase):
 
 
 class HttpTests(OfflineTestCase):
+    def test_studio_camera_requires_a_readable_rgb_stream(self):
+        sdk = RobotAdapter("desk", robot=Robot())
+        with Runtime(*plan_for("desk", ["acknowledge"], [sdk])) as rt:
+            self.assertIsNone(studio_camera(rt))
+
+    def test_studio_camera_works_without_detectors_and_clears_on_sleep(self):
+        sdk = robot_adapter("desk", body=None)
+        plan, factory = plan_for("desk", ["capture_frame"], [sdk])
+        with Runtime(plan, factory) as rt, Server(rt, 0) as server:
+            thread = Thread(target=server.serve_forever, args=(.02,))
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/api/v1/camera.jpg"
+                request = Request(url, headers={"X-Catalog-Id": server.catalog_id})
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(url, timeout=3)
+                self.assertEqual(error.exception.code, 403)
+                with urlopen(request, timeout=3) as response:
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    self.assertEqual(response.headers["Content-Type"], "image/jpeg")
+                    self.assertTrue(response.read().startswith(b"\xff\xd8"))
+                sdk.robot.camera.latest_frame.reset_mock()
+                with patch.object(rt.rest, "mode", "asleep"), self.assertRaises(HTTPError) as error:
+                    urlopen(request, timeout=3)
+                self.assertEqual(error.exception.code, 503)
+                sdk.robot.camera.latest_frame.assert_not_called()
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_browser_routes(self):
         plan, factory = local_plan()
         with Runtime(plan, factory) as rt, Server(rt, 0) as server:
@@ -757,6 +788,7 @@ class HttpTests(OfflineTestCase):
                     catalog = json.load(response)
                     self.assertEqual(catalog["schema_version"], 2)
                     self.assertEqual(catalog["visualizations"], [])
+                    self.assertTrue(catalog["camera_preview"])
                     self.assertNotIn("viewer_url", catalog)
                     specs = catalog["behaviors"]
                     self.assertEqual(specs, json.loads(json.dumps(plan.describe()["behaviors"])))

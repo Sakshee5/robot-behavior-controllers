@@ -19,6 +19,7 @@ class Profile:
     sleep: SleepWindow = SleepWindow()
     config: str | None = None
     overrides: dict[str, dict] = field(default_factory=dict)
+    adapter: str | None = None
 
 
 def profile(path):
@@ -31,9 +32,12 @@ def profile(path):
     data = yaml.safe_load(path.read_text(encoding="utf8"))
     if not isinstance(data, dict):
         raise ValueError("Expected a profile mapping with a behaviors list")
-    unknown = data.keys() - {"behaviors", "loans", "interrupts", "sleep", "overrides"}
+    unknown = data.keys() - {"adapter", "behaviors", "loans", "interrupts", "sleep", "overrides"}
     if unknown:
         raise ValueError(f"Unknown profile fields: {', '.join(sorted(map(str, unknown)))}")
+    adapter = data.get("adapter")
+    if "adapter" in data and (not isinstance(adapter, str) or not re.fullmatch(r"[\w.-]+", adapter)):
+        raise ValueError("Expected an installed adapter name")
     sleep = SleepWindow.parse(data.get("sleep", {}))
     names = _names(data.get("behaviors"))
     loans = [
@@ -56,7 +60,7 @@ def profile(path):
         name not in names or not isinstance(values, dict) for name, values in overrides.items()
     ):
         raise ValueError("Expected overrides mapping enabled behaviors to configuration values")
-    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep, path.stem, overrides)
+    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep, path.stem, overrides, adapter)
 
 
 def _rules(data, field, required, optional=frozenset()):

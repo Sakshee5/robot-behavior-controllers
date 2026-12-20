@@ -1,4 +1,4 @@
-"""Shared offline fixtures for lamp controller tests."""
+"""Shared offline fixtures for controller tests."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -18,10 +18,7 @@ PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
 
 
-def robot_adapter(name, *, clock=monotonic, **options):
-    from robot_lamp_sdk import Robot
-    from robot_lamp_sdk.adapter import RobotAdapter
-
+def laptop_devices(clock):
     source = MagicMock(spec=["open", "latest_frame", "clock"], clock=clock)
     source.latest_frame.side_effect = lambda: (source.clock(), np.zeros((24, 36, 3), np.uint8))
     speaker = MagicMock(sample_rate=48000, drainable=True)
@@ -31,7 +28,14 @@ def robot_adapter(name, *, clock=monotonic, **options):
     block = np.zeros(960, np.float32)
     microphone.latest_block.side_effect = lambda: (clock(), block)
     microphone.read_since.side_effect = lambda cursor: (1, ()) if cursor is None else (cursor + 1, (block,))
-    return RobotAdapter(name, robot=Robot(camera=source, microphone=microphone, speaker=speaker, clock=clock, **options))
+    return dict(camera=source, microphone=microphone, speaker=speaker)
+
+
+def robot_adapter(name, *, clock=monotonic, **options):
+    from robot_lamp_sdk import Robot
+    from robot_lamp_sdk.adapter import RobotAdapter
+
+    return RobotAdapter(name, robot=Robot(**laptop_devices(clock), clock=clock, **options))
 
 
 def detector():

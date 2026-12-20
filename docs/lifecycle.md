@@ -191,7 +191,7 @@ Following ends if a second book appears, the original track is lost or someone s
 
 ### When motion is free
 
-The [scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) watches `lamp.motion` without reserving it. After 60 uninterrupted seconds of free motion it emits one `idle_motion_due` event for a 5–10 second movement. If the last owner was Idle motion, the next delay is randomly chosen from 30–60 seconds.
+The [scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) watches the write resources claimed by `idle_shift` without reserving them. After 60 uninterrupted seconds of free motion it emits one `idle_motion_due` event for a 5–10 second movement. If the last owner was Idle motion, the next delay is randomly chosen from 30–60 seconds.
 
 Each free period has a generation number. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) checks that number before acquiring motion. If another action took and released motion after the event was queued, the old event fails with `stale_idle_period`.
 
@@ -262,7 +262,7 @@ Open a branch beside a step to see the behaviors involved. On a phone the branch
 
 ### Offline Explorer
 
-For the **full offline catalog**, run this from the controller checkout with the [lamp SDK installed and the model file in place](getting-started.md). It combines every registered behavior with the laptop profile's rules. It reads local manifests without starting services, opening devices or using an API key.
+For the **full offline catalog**, run this from the controller checkout with the [lamp SDK installed and the model file in place](getting-started.md). It combines every registered behavior with the rules of the reference deployment in [profiles/catalog.txt](../profiles/catalog.txt). This default applies only to the no-argument export. It reads local manifests without starting services, opening devices or using an API key.
 
 ```powershell
 uv run python scripts/render_behavior_diagram.py
@@ -272,7 +272,7 @@ The export writes a [resolved YAML](behavior-contract.md#reading-a-resolved-beha
 
 Open `build/behavior-explorer.html`. After changing behaviors, schemas, profiles or the Explorer UI, rerun the command and refresh the browser. Each successful export replaces the same file. If validation fails, the previous export stays available.
 
-To inspect a specific deployment, pass its name, for example `lamp_noodle/laptop`. For another adapter, use `<robot>/<config> --discover` against its running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model.
+To inspect a deployment, pass its name, for example `lamp_noodle/laptop` or `so101/laptop`. The exporter uses the profile's adapter and requests local manifests. Add `--discover` to query a running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model.
 
 ## Read a run in Studio
 
