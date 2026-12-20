@@ -10,6 +10,8 @@ The steps below run Noodle’s [laptop profile](../profiles/lamp_noodle/laptop.y
 
 The controller installs independently of any robot SDK. For Noodle, keep the two checkouts side by side. The PowerShell commands below assume the folders are named `robot_lamp_sdk` and `behavior_controllers`.
 
+The lamp service and controller can use separate virtual environments. The controller imports the lamp adapter client and the service opens the devices. Neither needs LeRobot. Both projects now default to Python 3.12. If you previously used 3.10, repeat the installation below so the new controller environment includes the adapter.
+
 In [`robot_lamp_sdk`](https://github.com/Sakshee5/robot-lamp-sdk), install the simulator once.
 
 ```powershell
