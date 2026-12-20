@@ -22,6 +22,7 @@ class ResourceManager:
         self.owners = defaultdict(dict)
         # A failed final stop outlives its reservation, including child delegations.
         self.unsafe_outputs = set()
+        # Each stack contains the original lender through the current writer.
         self.loans = {}
         self.delegations = {}
         self.transferring = False
@@ -42,11 +43,12 @@ class ResourceManager:
         held = ({key: owners[run] for key, owners in self.owners.items() if run in owners}
                 if not run.parent else dict(self.delegations.get(run, {})))
         borrowed, lent = {}, {}
-        for key, (owner, borrower) in self.loans.items():
-            if run is borrower:
-                borrowed[key] = {"name": owner.name, "run_id": owner.id}
-            if run is owner:
-                lent[key] = {"name": borrower.name, "run_id": borrower.id}
+        for key, stack in self.loans.items():
+            for owner, borrower in zip(stack, stack[1:]):
+                if run is borrower:
+                    borrowed[key] = {"name": owner.name, "run_id": owner.id}
+                if run is owner:
+                    lent[key] = {"name": borrower.name, "run_id": borrower.id}
         return {"held": held, "borrowed_from": borrowed, "lent_to": lent,
                 "optional_held": sorted(run.optional_handles), "optional_errors": dict(run.optional_errors)}
 
@@ -164,7 +166,25 @@ class ResourceManager:
         return (owner.phase in (Phase.RUNNING, Phase.SUSPENDED) and owner.outcome is None
                 and not owner.cancel_reason and not owner.closed and not owner.children)
 
-    def acquire(self, run):
+    def _would_cycle(self, run, lenders):
+        # A deferred acquisition can close a cycle across different resources.
+        if not self.loans or not lenders:
+            return False
+        borrowers = defaultdict(set)
+        for stack in self.loans.values():
+            for owner, borrower in zip(stack, stack[1:]):
+                borrowers[owner].add(borrower)
+        seen, pending = set(), [run]
+        while pending:
+            current = pending.pop()
+            if current in lenders:
+                return True
+            if current not in seen:
+                seen.add(current)
+                pending.extend(borrowers.get(current, ()))
+        return False
+
+    def acquire(self, run, *, deferred=None):
         if run.parent:
             claims = run.entry.resources.required
             if not all(self.permits(run.parent, r, mode) for r, mode in claims.items()):
@@ -173,10 +193,13 @@ class ResourceManager:
             return
 
         rules = run.entry.resources.interrupts
+        claims = run.entry.resources.deferred[deferred] if deferred else run.entry.resources.required
+        if self.unsafe_outputs.intersection(claims):
+            raise BehaviorFailure("unsafe_output", category=FailureCategory.RESOURCE)
         loans = defaultdict(set)
         revoke = {}  # Ordered set of (owner, operation), even for multiple conflicting keys.
         blocked, interrupts = set(), set()
-        for key, mode in run.entry.resources.required.items():
+        for key, mode in claims.items():
             for owner, held in self.owners.get(key, {}).items():
                 if mode == held == "read":
                     continue
@@ -189,8 +212,7 @@ class ResourceManager:
                         revoke[owner, optional] = None
                 elif (
                     run.requested and held == mode == "write"
-                    and key not in self.loans
-                    and run.name in owner.entry.resources.lends_to
+                    and key in owner.entry.resources.lends_to.get(run.name, ())
                     and self._live_lender(owner)
                 ):
                     loans[owner].add(key)
@@ -200,6 +222,8 @@ class ResourceManager:
                     blocked.add(owner.id)
         if blocked:
             raise BehaviorFailure("resource_busy", ", ".join(sorted(blocked)))
+        if self._would_cycle(run, loans):
+            raise BehaviorFailure("loan_cycle")
         if interrupts:
             for owner in interrupts:
                 owner.cancel("interrupted")
@@ -213,12 +237,17 @@ class ResourceManager:
         try:
             for owner, keys in loans.items():
                 attempted.append((owner, frozenset(keys)))
-                owner.handler.lend(frozenset(keys), True)
+                owner.handler.suspend(frozenset(keys))
             for owner, name in revoke:
                 revoking = owner
                 self.stop_optional(owner, name)
         except Exception as exc:
             self.transferring = False  # Rollback may restart the original lender.
+            if attempted and revoking is None and getattr(exc, "reason", None) == "relinquish_failed":
+                owner, keys = attempted[-1]
+                self.unsafe_outputs.update(keys)
+                owner.fail(exc, FailureCategory.CLEANUP)
+                owner.runtime.fault_run(owner)
             if revoking is not None:
                 revoking.fail(exc, FailureCategory.CLEANUP)
                 revoking.runtime.fault_run(revoking)
@@ -228,7 +257,7 @@ class ResourceManager:
                 if not self._live_lender(owner):
                     continue
                 try:
-                    owner.handler.lend(keys, False)
+                    owner.handler.resume(keys)
                 except Exception as error:  # noqa: BLE001 - attempt rollback for every lender
                     errors.append(str(error))
             if errors:
@@ -244,10 +273,10 @@ class ResourceManager:
         for owner, keys in loans.items():
             for key in keys:
                 del self.owners[key][owner]
-                self.loans[key] = (owner, run)
+                self.loans.setdefault(key, [owner]).append(run)
             owner.transition(Phase.SUSPENDED)
             owner.record("lent")
-        for key, mode in run.entry.resources.required.items():
+        for key, mode in claims.items():
             self.owners[key][run] = mode
 
     def release(self, run):
@@ -261,26 +290,34 @@ class ResourceManager:
         # Only a failed stop can leave optional handles at terminal release.
         run.optional_handles.clear()
         returns = defaultdict(set)
-        for key, (owner, borrower) in list(self.loans.items()):
-            if owner is run:
-                del self.loans[key]
-            elif borrower is run:
-                del self.loans[key]
-                if run.runtime.fault:
-                    # The borrower or one of its children may still be driving the output.
-                    owner.cancel("controller_fault")
-                elif owner.phase == Phase.SUSPENDED and self._live_lender(owner):
+        for key, stack in list(self.loans.items()):
+            if run not in stack:
+                continue
+            returning = stack[-1] is run
+            stack.remove(run)
+            # Removing a suspended run leaves the current writer undisturbed.
+            if returning:
+                while stack and not self._live_lender(stack[-1]):
+                    stack.pop()
+                if run.runtime.fault or key in self.unsafe_outputs:
+                    for lender in stack:
+                        lender.cancel("controller_fault")
+                    stack.clear()
+                elif stack:
+                    owner = stack[-1]
                     self.owners[key][owner] = "write"
                     returns[owner].add(key)
+            if len(stack) < 2:
+                del self.loans[key]
         for key in released:
             self._mark_free(key, run)
         errors = []
         for owner, keys in returns.items():
             try:
-                owner.handler.lend(frozenset(keys), False)
+                owner.handler.resume(frozenset(keys))
                 owner.record("returned")
                 if owner.phase == Phase.SUSPENDED and not any(
-                    lender is owner for lender, _ in self.loans.values()
+                    owner in stack[:-1] for stack in self.loans.values()
                 ):
                     owner.transition(Phase.RUNNING)
             except Exception as exc:  # noqa: BLE001 - return other loans even if a callback fails

@@ -14,6 +14,7 @@ from ...schema.dependencies import Dependencies, operation, stream
 from ...schema.triggers import on_event
 from .handler import VoiceSession
 from .live import PERSONALITIES
+from .tools import TRIPS
 
 SPEC = launch_service(
     name="voice_session",
@@ -76,6 +77,10 @@ SPEC = launch_service(
             "stand",
             "search_music",
             "play_music",
+            "remember_place",
+            "list_places",
+            "where_am_i",
+            *TRIPS,
         ),
     ),
     timeouts=Timeouts(ready_s=30),

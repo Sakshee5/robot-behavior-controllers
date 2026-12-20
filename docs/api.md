@@ -47,7 +47,7 @@ $music.resources | ConvertTo-Json -Depth 8
 (Invoke-RestMethod "$base/runs/$($run.run_id)").resources
 ```
 
-The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior) lists requirements and permissions. A receipt reports `resources.held` (root reservations or a child grant), `borrowed_from` and `lent_to` keyed by resource with the other run's name and ID, plus `optional_held` and `optional_errors`. Completed runs have released ownership. The two optional fields also remain at receipt level for existing readers.
+The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior) lists requirements and permissions. A receipt reports `resources.held` (root reservations or a child grant), `borrowed_from` and `lent_to` keyed by resource with the other run's name and ID, plus `optional_held` and `optional_errors`. Each loan reports its immediate neighbor. A suspended run can show both `borrowed_from` and `lent_to` for the same output while the last borrower holds it. Completed runs have released ownership.
 
 ### Migrating catalog clients
 

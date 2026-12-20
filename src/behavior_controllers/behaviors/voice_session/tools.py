@@ -8,6 +8,9 @@ from uuid import uuid4
 from behavior_adapter.schemas.validation import validate_payload
 
 MUSIC = ("search_music", "play_music")
+DESTINATIONS = ("go_to_place", "return_home", "return_to_previous", "visit_places", "deliver_message")
+TRIPS = (*DESTINATIONS, "patrol")
+WAIT_FOR_RESULT = (*DESTINATIONS, "search_music")
 
 
 def definitions(commands):
@@ -26,10 +29,10 @@ def definitions(commands):
         "description": "Run one robot behavior. Pass {} for empty arguments. Mark volunteered actions false.",
         "parameters": {"type": "object", "anyOf": variants},
     }}
-    if "follow_object" in commands or any(name in commands for name in MUSIC):
+    if any(name in commands for name in ("follow_object", *TRIPS, *MUSIC)):
         tools["cancel_run"] = {
             "type": "function", "name": "cancel_run", "strict": False,
-            "description": ("On request, stop a follow, song or music search started in this conversation. "
+            "description": ("On request, stop an eligible run started in this conversation. "
                             "Use its run_id and user_requested=true. An automatic follow can also be "
                             "stopped using its alert run_id."),
             "parameters": {"type": "object", "required": ["run_id"], "additionalProperties": False,
@@ -43,7 +46,9 @@ class BehaviorTools:
         self.identity = identity
         self.personality = personality
         self.ctx = ctx
-        self.definitions = definitions(ctx.commands())
+        commands = ctx.commands()
+        self.command_names = tuple(sorted(commands))
+        self.definitions = definitions(commands)
         self.batch = []
         self.pending = {}
         self.seen = set()
@@ -97,7 +102,7 @@ class BehaviorTools:
                 and run.origin.get("trigger_event") == "object_alert" and not run.cancel_reason):
             return run
 
-    def _submit(self, call):
+    def _submit(self, call, *, batched=False):
         name = call["name"]
         if name not in self.definitions:
             raise ValueError("Unavailable robot tool")
@@ -108,7 +113,7 @@ class BehaviorTools:
             if watched:
                 ticket, _ = watched
                 behavior = ticket.receipt()["name"]
-                if behavior == "follow_object" or (requested and behavior in MUSIC):
+                if behavior == "follow_object" or (requested and (behavior in MUSIC or behavior in TRIPS)):
                     ticket.cancel()
                     return ticket.receipt()
             elif requested and "follow_object" in self.ctx.commands():
@@ -116,14 +121,16 @@ class BehaviorTools:
                 if follow:
                     follow.cancel()
                     return follow.receipt()
-            raise ValueError("Choose a follow or music run this conversation can stop")
+            raise ValueError("Choose a run this conversation can stop")
         if values["name"] in MUSIC and not requested:
             raise ValueError("Music requires a direct request")
+        if batched and values["name"] == "remember_place":
+            raise ValueError("Save a place separately after successful arrival")
         return self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=requested)
 
     @staticmethod
     def summary(receipt):
-        keys = ("run_id", "name", "status", "reason", "detail", "result", "reused")
+        keys = ("run_id", "name", "status", "reason", "detail", "result", "reused", "cause")
         return {key: receipt[key] for key in keys if key in receipt}
 
     def service(self):
@@ -132,7 +139,7 @@ class BehaviorTools:
             receipt = ticket.receipt()
             if receipt["status"] != "RUNNING":
                 self.watching.pop(key)
-                if receipt["name"] == "search_music":
+                if receipt["name"] in WAIT_FOR_RESULT:
                     outputs.append((call_id, receipt))
                 else:
                     self.commentary(dict(self.summary(receipt), call_id=call_id))
@@ -144,7 +151,7 @@ class BehaviorTools:
                 calls = []
             for call in calls:
                 try:
-                    result = self._submit(call)
+                    result = self._submit(call, batched=len(calls) > 1)
                 except (ValueError, TypeError, RecursionError) as exc:
                     result = {"status": "FAILED", "detail": str(exc)}
                 self.batch.append((call["call_id"], result))
@@ -165,10 +172,9 @@ class BehaviorTools:
         for (call_id, result), receipt in zip(self.batch, receipts):
             if not isinstance(result, dict) and receipt["status"] == "RUNNING" and not receipt.get("reused"):
                 self.watching[receipt["run_id"]] = (result, call_id)
-                # Wait for the track list before returning the search tool output.
-                # Watching the ticket leaves the queue free for a spoken stop.
-                if receipt["name"] == "search_music":
-                    self.commentary({"event": "search_music", "run_id": receipt["run_id"], "status": "RUNNING"})
+                # Keep servicing stop requests while an arrival or lookup is pending.
+                if receipt["name"] in WAIT_FOR_RESULT:
+                    self.commentary({"event": receipt["name"], "run_id": receipt["run_id"], "status": "RUNNING"})
                     continue
             yield call_id, receipt
         self.batch.clear()

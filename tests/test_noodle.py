@@ -235,7 +235,7 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(song["status"], "RUNNING", song)
         self.call("stop", {"run_id": song["run_id"], "user_requested": True}, name="cancel_run")
         self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
-        self.robot.speaker.play.return_value.cancel.assert_called_once()
+        self.assertEqual(self.robot.speaker.stream.return_value.cancel.call_count, 2)
 
     def test_reminder_cue_uses_the_scene_at_delivery(self):
         self.rt.reminders.clock = lambda: 1800000000 + self.now

@@ -46,10 +46,16 @@ class ResolvedResources:
     policy: ResourcePolicy
     required: dict[str, str] = field(default_factory=dict)
     optional: dict[str, dict[str, str]] = field(default_factory=dict)
+    deferred: dict[str, dict[str, str]] = field(default_factory=dict)
     lends_to: dict[str, list[str]] = field(default_factory=dict)
     borrows_from: dict[str, list[str]] = field(default_factory=dict)
     interrupts: dict[str, ResolvedInterrupt] = field(default_factory=dict)
     interruptible_by: dict[str, ResolvedInterrupt] = field(default_factory=dict)
+
+    def loanable_writes(self) -> set[str]:
+        """Required and deferred writes can transfer while held. Optional grants are revocable."""
+        return {key for claims in (self.required, *self.deferred.values())
+                for key, mode in claims.items() if mode == "write"}
 
     def conflicts_with(self, other: "ResolvedResources") -> list[str]:
         """Required overlaps that cannot be shared by two roots."""

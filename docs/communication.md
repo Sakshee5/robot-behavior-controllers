@@ -101,7 +101,7 @@ Both laptop profiles use `playful`, the only bundled personality and the default
 
 **Finding a song.** The delegation model sees the [same music behaviors and arguments](api.md#music-requests) as the dashboard. It calls `search_music` through `run_behavior`. The tool returns the track list when the search finishes, so the model can clarify an ambiguous match or call `play_music` with the search run ID and selected track ID. Music calls require `user_requested: true`. Voice can use `cancel_run` with the run ID to stop a search or song it started in this conversation.
 
-**During a dance or music playback.** Lending the speaker cancels current speech and discards buffered output. The `play_music` loan is separate from the dance loans. Searching for a song leaves the speaker with voice. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, speech starts fresh.
+**During a dance or music playback.** Lending the speaker cancels current speech and discards buffered output. On Noodle a requested dance can borrow the speaker from music. On TurtleBot a delivery can do so at arrival. Music resumes first, then returns the speaker to voice when it ends. Searching for a song leaves the speaker with voice. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, speech starts fresh.
 
 **After a disconnect.** Once the controller is ready, voice can attempt to reconnect twice. An unrecoverable launch service failure [faults the controller](behavior-contract.md#failure-and-health). The [integration tests](../tests/test_noodle.py) cover tool requests, cancellation rights and speaker loans.
 

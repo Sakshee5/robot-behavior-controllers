@@ -319,9 +319,9 @@ class ProfileTests(OfflineTestCase):
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
             names = profile(LAPTOP).names
-            self.assertCountEqual(names, CATALOG)
             a, _ = local_plan(names=names)
             b, _ = local_plan(names=reversed(names))
+            self.assertCountEqual(a.entries, names)
             self.assertEqual(a.describe(), b.describe())
             json.dumps(a.describe())
             opened.assert_not_called()
@@ -347,7 +347,7 @@ class ProfileTests(OfflineTestCase):
             self.assertEqual(rt.resources.snapshot()["audio.input"], {voice.id: "read"})
             run = rt.start("play_music", {"demo": True})
             self.assertEqual(run["status"], "RUNNING", run)
-            speaker.play.assert_called_once()
+            self.assertEqual(speaker.stream.call_count, 2)
             worker.assert_not_called()
             self.assertEqual(rt.cancel(run["run_id"])["status"], "CANCELLED")
 

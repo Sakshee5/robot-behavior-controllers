@@ -63,14 +63,16 @@ class Follow(BehaviorHandler):
         self.announce = self.ctx.run.origin.get("trigger_event") == "object_alert"
 
     def steer(self, point):
-        self.close()
+        self.stop_operation()
         self.operation = self.ctx.start("look_at", point)
         self.point = point
 
-    def lend(self, resources, enabled):
-        if enabled:
-            self.close()
-        self.lent = enabled
+    def suspend(self, resources):
+        self.stop_operation()
+        self.lent = True
+
+    def resume(self, resources):
+        self.lent = False
 
     def poll(self):
         scene, track = self.tracking
@@ -78,7 +80,7 @@ class Follow(BehaviorHandler):
         if self.lent:
             return
         if track.seen != scene.timestamp or self.ctx.clock() - track.seen > self.configuration["fresh_s"]:
-            self.close()
+            self.stop_operation()
             return
         point = scene.target(track)
         if self.operation is None:

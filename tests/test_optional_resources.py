@@ -44,10 +44,12 @@ class Actor(BehaviorHandler):
         for name in self.ctx.run.entry.resources.optional:
             self.ctx.try_start(name, {})
 
-    def lend(self, keys, enabled):
-        self.trace.append(("lend", keys, enabled))
-        if enabled:
-            super().close()
+    def suspend(self, keys):
+        self.trace.append(("suspend", keys))
+        super().close()
+
+    def resume(self, keys):
+        self.trace.append(("resume", keys))
 
 
 def actor(name, *required, optional=(), **kwargs):
@@ -212,7 +214,7 @@ class OptionalTests(unittest.TestCase):
         run = rt.start("background")
         ctx = rt.by_name("background").handler.ctx
         self.assertEqual(run["phase"], "RUNNING")
-        self.assertEqual(run["optional_held"], [])
+        self.assertEqual(run["resources"]["optional_held"], [])
         with self.assertRaisesRegex(BehaviorFailure, "optional_operation"):
             ctx.start("move", {})
         self.now = 10
@@ -222,7 +224,7 @@ class OptionalTests(unittest.TestCase):
         rt.tick()
         self.assertTrue(ctx.has_optional("move"))
         self.assertEqual(rt.resources.snapshot()[MOTION], {run["run_id"]: "write"})
-        self.assertEqual(rt.get(run["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(run["run_id"])["resources"]["optional_held"], ["move"])
         self.assertEqual(self.trace.count(("start", "background")), 1)
 
     def test_automatic_preemption_stops_handle_first_then_reacquires(self):
@@ -246,7 +248,7 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(rt.get(run["run_id"])["events"].count("acquired:move"), 2)
         done = rt.cancel(run["run_id"])
         self.assertEqual(done["events"].count("relinquished:move"), 2)
-        self.assertEqual(done["optional_held"], [])
+        self.assertEqual(done["resources"]["optional_held"], [])
         self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_whole_group_or_nothing_and_stable_optional_owner(self):
@@ -258,11 +260,11 @@ class OptionalTests(unittest.TestCase):
         two = rt.start("two")
         rt.cancel(busy["run_id"])
         rt.tick()
-        self.assertEqual(rt.get(one["run_id"])["optional_held"], [])
-        self.assertEqual(rt.get(two["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(one["run_id"])["resources"]["optional_held"], [])
+        self.assertEqual(rt.get(two["run_id"])["resources"]["optional_held"], ["move"])
         rt.cancel(two["run_id"])
         rt.tick()
-        self.assertEqual(rt.get(one["run_id"])["optional_held"], ["both"])
+        self.assertEqual(rt.get(one["run_id"])["resources"]["optional_held"], ["both"])
         rt.start("foreground")
         self.assertIsNotNone(rt.resources.free_period("b"))
         self.assertEqual(self.trace.count(("stop", "both")), 1)
@@ -281,7 +283,7 @@ class OptionalTests(unittest.TestCase):
         first.cancel.assert_not_called()
         rt.start("foreground")
         first.cancel.assert_called_once()
-        self.assertEqual(rt.get(one["run_id"])["optional_held"], ["lamp"])
+        self.assertEqual(rt.get(one["run_id"])["resources"]["optional_held"], ["lamp"])
         self.handles["lamp"].cancel.assert_not_called()
 
     def test_shared_reads_and_conflicting_writer(self):
@@ -291,8 +293,8 @@ class OptionalTests(unittest.TestCase):
         two = rt.start("two")
         self.assertEqual(rt.resources.snapshot()["c"], {one["run_id"]: "read", two["run_id"]: "read"})
         rt.start("exclusive")
-        self.assertEqual(rt.get(one["run_id"])["optional_held"], [])
-        self.assertEqual(rt.get(two["run_id"])["optional_held"], [])
+        self.assertEqual(rt.get(one["run_id"])["resources"]["optional_held"], [])
+        self.assertEqual(rt.get(two["run_id"])["resources"]["optional_held"], [])
         self.assertIsNotNone(rt.resources.free_period(MOTION))
 
     def test_blocked_or_invalid_request_leaves_optional_work_untouched(self):
@@ -312,13 +314,13 @@ class OptionalTests(unittest.TestCase):
         other = rt.start("other")
         self.assertEqual(rt.get(first["run_id"])["phase"], "SUSPENDED")
         self.assertEqual(set(rt.resources.loans), {"a"})
-        self.assertIn(("lend", {"a"}, True), self.trace)
+        self.assertIn(("suspend", {"a"}), self.trace)
         self.assertEqual(self.trace.count(("stop", "move")), 1)
         rt.cancel(other["run_id"])
         self.assertEqual(rt.get(first["run_id"])["phase"], "RUNNING")
-        self.assertIn(("lend", {"a"}, False), self.trace)
+        self.assertIn(("resume", {"a"}), self.trace)
         rt.tick()
-        self.assertEqual(rt.get(first["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(first["run_id"])["resources"]["optional_held"], ["move"])
 
     def test_suspended_lender_keeps_independent_optional_grant(self):
         rt = self.runtime(BACKGROUND, actor("other", "main"), FOREGROUND,
@@ -338,7 +340,7 @@ class OptionalTests(unittest.TestCase):
         rt = self.runtime(BACKGROUND, actor("other", "all"), loans=(Loan("background", "other"),))
         rt.start("background")
         owner = rt.by_name("background")
-        owner.handler.lend = Mock(side_effect=[RuntimeError("no"), None])
+        owner.handler.suspend = Mock(side_effect=RuntimeError("no"))
         self.assertEqual(rt.start("other")["reason"], "loan_failed")
         self.handles["move"].cancel.assert_not_called()
         self.assertEqual(owner.phase, "RUNNING")
@@ -359,11 +361,11 @@ class OptionalTests(unittest.TestCase):
         idle = rt.by_name("idle_motion")
         self.assertIsNotNone(idle)
         bg = rt.start("background")
-        self.assertFalse(bg["optional_held"])
+        self.assertFalse(bg["resources"]["optional_held"])
         rt.tick()
         self.assertEqual(rt.get(idle.id)["reason"], "interrupted")
         self.handles["idle_shift"].cancel.assert_called_once()
-        self.assertEqual(rt.get(bg["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(bg["run_id"])["resources"]["optional_held"], ["move"])
         self.assertIsNone(rt.resources.free_period(MOTION))
         rt.cancel(bg["run_id"])
         period = rt.resources.free_period(MOTION)
@@ -388,7 +390,7 @@ class OptionalTests(unittest.TestCase):
         self.now += .05
         rt.tick()
         self.assertNotIn(("adapter", "idle_shift"), self.trace)
-        self.assertEqual(rt.get(bg["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(bg["run_id"])["resources"]["optional_held"], ["move"])
         self.assertEqual(self.trace.count(("adapter", "move")), 1)
 
     def test_idle_event_still_runs_when_same_tick_demand_is_blocked(self):
@@ -450,10 +452,10 @@ class OptionalTests(unittest.TestCase):
         self.now = 60
         both = rt.start("both")
         bg = rt.start("background")
-        self.assertFalse(bg["optional_held"])
+        self.assertFalse(bg["resources"]["optional_held"])
         rt.cancel(both["run_id"])
         rt.tick()
-        self.assertEqual(rt.get(bg["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(bg["run_id"])["resources"]["optional_held"], ["move"])
         self.assertNotIn(("adapter", "idle_shift"), self.trace)
 
     def test_unrelated_waiter_does_not_delay_idle(self):
@@ -485,12 +487,12 @@ class OptionalTests(unittest.TestCase):
         )
         bg = rt.start("background")
         parent = rt.start("parent")
-        self.assertEqual(rt.get(bg["run_id"])["optional_held"], [])
+        self.assertEqual(rt.get(bg["run_id"])["resources"]["optional_held"], [])
         self.assertEqual(rt.resources.snapshot()[MOTION], {parent["run_id"]: "write"})
         rt.cancel(parent["run_id"])
         rt.tick()
         self.assertFalse(rt.resources.delegations)
-        self.assertEqual(rt.get(bg["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(bg["run_id"])["resources"]["optional_held"], ["move"])
 
     def test_optional_only_during_handler_execution(self):
         child = replace(actor("child", "lamp"), activation=Activation(triggers=(CHILD,)))
@@ -498,13 +500,13 @@ class OptionalTests(unittest.TestCase):
         rt = self.runtime(bg, child, FOREGROUND)
         first = rt.start("background")
         self.assertEqual(first["phase"], "PREPARING")
-        self.assertFalse(first["optional_held"])
+        self.assertFalse(first["resources"]["optional_held"])
         rt.by_name("child").handler.poll = lambda: {}
         rt.tick()
-        self.assertEqual(rt.get(first["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(first["run_id"])["resources"]["optional_held"], ["move"])
         closing = rt.cancel(first["run_id"])
         self.assertEqual(closing["phase"], "FINALIZING")
-        self.assertFalse(closing["optional_held"])
+        self.assertFalse(closing["resources"]["optional_held"])
         self.assertEqual(rt.start("foreground")["phase"], "RUNNING")
         rt.by_name("child").handler.poll = lambda: {}
         rt.tick()
@@ -521,20 +523,19 @@ class OptionalTests(unittest.TestCase):
         live = rt.get(run["run_id"])
         self.assertEqual(live["phase"], "RUNNING")
         self.assertEqual(live["events"].count("optional_failed:move"), 1)
-        self.assertIn("no effect", live["optional_errors"]["move"])
+        self.assertIn("no effect", live["resources"]["optional_errors"]["move"])
         self.assertIsNotNone(rt.resources.free_period(MOTION))
         self.handles["main"].cancel.assert_not_called()
         self.device.start.side_effect = self.start_operation
         rt.by_name("background").handler.ctx.stop_optional("move")
         rt.tick()
-        self.assertEqual(rt.get(run["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(run["run_id"])["resources"]["optional_held"], ["move"])
 
     def test_failed_stop_blocks_handoff_without_restarting_failed_owner(self):
         class Restarting(Actor):
-            def lend(self, keys, enabled):
-                super().lend(keys, enabled)
-                if not enabled:
-                    self.operation = self.ctx.start("main", {})
+            def resume(self, keys):
+                super().resume(keys)
+                self.operation = self.ctx.start("main", {})
 
         rt = self.runtime(replace(BACKGROUND, execution=replace(BACKGROUND.execution, handler=Restarting)), actor("other", "all"),
                           loans=(Loan("background", "other"),))
@@ -545,8 +546,8 @@ class OptionalTests(unittest.TestCase):
         self.assertNotIn(("adapter", "all"), self.trace)
         self.assertFalse(rt.ready)
         self.assertFalse(rt.resources.loans)
-        self.assertIn(("lend", {"a"}, True), self.trace)
-        self.assertNotIn(("lend", {"a"}, False), self.trace)
+        self.assertIn(("suspend", {"a"}), self.trace)
+        self.assertNotIn(("resume", {"a"}), self.trace)
         self.assertEqual(self.trace.count(("adapter", "main")), 1)
         self.assertEqual(rt.resources.snapshot()[MOTION], {first["run_id"]: "write"})
         self.assertIn("background", rt.fault)
@@ -561,7 +562,7 @@ class OptionalTests(unittest.TestCase):
         rt.start("effect")
         self.handles["move"].cancel.side_effect = [RuntimeError("cannot stop"), None]
         self.assertEqual(rt.start("other")["reason"], "relinquish_failed")
-        self.assertIn(("lend", {"a"}, False), self.trace)
+        self.assertIn(("resume", {"a"}), self.trace)
         self.assertEqual(rt.resources.snapshot()["a"], {lender["run_id"]: "write"})
         self.assertFalse(rt.resources.loans)
         self.assertNotIn(("adapter", "all"), self.trace)
@@ -596,7 +597,7 @@ class OptionalTests(unittest.TestCase):
         self.assertTrue(failed["recovered"])
         self.assertEqual(failed["status"], "FAILED")
         self.assertEqual(rt.health, "ASSISTANCE_REQUIRED")
-        self.assertNotIn(("lend", {"a"}, False), self.trace)
+        self.assertNotIn(("resume", {"a"}), self.trace)
         self.assertFalse(rt.resources.loans)
         self.assertFalse(rt.resources.delegations)
         rt.tick()
@@ -711,7 +712,7 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(failed["reason"], "relinquish_failed")
         self.assertEqual(rt.health, "ASSISTANCE_REQUIRED")
         self.handles["lamp"].cancel.assert_called_once()
-        self.assertFalse(failed["optional_held"])
+        self.assertFalse(failed["resources"]["optional_held"])
         self.assertFalse(any(rt.resources.snapshot().values()))
 
     def test_failed_lender_cannot_resume_before_its_next_tick(self):
@@ -722,7 +723,7 @@ class OptionalTests(unittest.TestCase):
         self.handles["move"].cancel.side_effect = [RuntimeError("stuck"), None]
         self.assertEqual(rt.start("foreground")["reason"], "relinquish_failed")
         rt.cancel(borrowed["run_id"])
-        self.assertNotIn(("lend", {"a"}, False), self.trace)
+        self.assertNotIn(("resume", {"a"}), self.trace)
         rt.tick()
         self.assertEqual(rt.get(bg["run_id"])["status"], "FAILED")
         self.assertFalse(any(rt.resources.snapshot().values()))
@@ -744,7 +745,7 @@ class OptionalTests(unittest.TestCase):
             BACKGROUND,
             execution=replace(BACKGROUND.execution, handler=BehaviorHandler),
         ))
-        self.assertFalse(rt.start("background")["optional_held"])
+        self.assertFalse(rt.start("background")["resources"]["optional_held"])
         self.now = 60
         rt.tick()
         self.assertIsNotNone(rt.by_name("idle_motion"))
@@ -811,7 +812,7 @@ class OptionalTests(unittest.TestCase):
         first = rt.start("background")
         failed = rt.spawn("other", {}, "event").receipt()
         self.assertEqual(failed["reason"], "resource_busy")
-        self.assertEqual(rt.get(first["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(first["run_id"])["resources"]["optional_held"], ["move"])
         self.handles["move"].cancel.assert_not_called()
         self.assertFalse(rt.resources.loans)
 
@@ -824,7 +825,7 @@ class OptionalTests(unittest.TestCase):
         rt = self.runtime(BACKGROUND, yielding)
         first = rt.start("background")
         self.assertEqual(rt.start("foreground")["reason"], "resource_busy")
-        self.assertEqual(rt.get(first["run_id"])["optional_held"], ["move"])
+        self.assertEqual(rt.get(first["run_id"])["resources"]["optional_held"], ["move"])
         self.handles["move"].cancel.assert_not_called()
 
     def test_exits_cannot_depend_on_lent_resources_even_through_nested_children(self):
@@ -853,7 +854,7 @@ class OptionalTests(unittest.TestCase):
         other = rt.start("other")
         self.assertEqual(rt.cancel(first["run_id"])["phase"], "FINALIZING")
         rt.cancel(other["run_id"])
-        self.assertNotIn(("lend", {"a"}, False), self.trace)
+        self.assertNotIn(("resume", {"a"}), self.trace)
         self.assertFalse(rt.resources.loans)
         self.assertIsNotNone(rt.resources.free_period("a"))
         rt.by_name("child").handler.poll = lambda: {}
@@ -925,19 +926,20 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(ticket.receipt()["phase"], "RUNNING")
         self.assertNotIn("acquired:move", rt.get(bg["run_id"])["events"])
 
-    def test_no_start_from_lend_callback_and_rollback_can_resume(self):
+    def test_no_start_from_suspend_callback_and_rollback_can_resume(self):
         rt = self.runtime(BACKGROUND, actor("other", "all"), loans=(Loan("background", "other"),))
         rt.start("background")
         owner = rt.by_name("background")
 
-        def lend(keys, enabled):
-            if enabled:
-                owner.handler.close()
-                owner.handler.ctx.start("main", {})
-            else:
-                owner.handler.operation = owner.handler.ctx.start("main", {})
+        def suspend(keys):
+            owner.handler.close()
+            owner.handler.ctx.start("main", {})
 
-        owner.handler.lend = lend
+        def resume(keys):
+            owner.handler.operation = owner.handler.ctx.start("main", {})
+
+        owner.handler.suspend = suspend
+        owner.handler.resume = resume
         rejected = rt.start("other")
         self.assertEqual(rejected["reason"], "loan_failed")
         self.assertIn("resource_transfer", rejected["detail"])
@@ -991,7 +993,7 @@ class OptionalTests(unittest.TestCase):
         rt.by_name("background").handler.poll = lambda: None
         self.handles["move"].poll.return_value = {"status": "completed"}
         rt.tick()
-        self.assertFalse(rt.get(first["run_id"])["optional_held"])
+        self.assertFalse(rt.get(first["run_id"])["resources"]["optional_held"])
         self.assertIsNotNone(rt.resources.free_period(MOTION))
         self.handles["move"].cancel.assert_not_called()
 
@@ -1001,8 +1003,8 @@ class OptionalTests(unittest.TestCase):
         self.handles["move"].poll.side_effect = RuntimeError("effect lost")
         rt.tick()
         live = rt.get(first["run_id"])
-        self.assertIn("effect lost", live["optional_errors"]["move"])
-        self.assertFalse(live["optional_held"])
+        self.assertIn("effect lost", live["resources"]["optional_errors"]["move"])
+        self.assertFalse(live["resources"]["optional_held"])
         self.handles["move"].cancel.assert_called_once()
         self.handles["main"].cancel.assert_not_called()
         self.assertTrue(rt.ready)

@@ -86,6 +86,11 @@ class EnvironmentTests(unittest.TestCase):
 
 
 class ProfileFormatTests(unittest.TestCase):
+    def test_shipped_profiles_cover_the_catalog(self):
+        profiles = Path(__file__).resolve().parents[1] / "profiles"
+        names = {name for path in profiles.glob("*/*.yaml") for name in profile(path).names}
+        self.assertEqual(names, set(CATALOG))
+
     def test_profile_requires_a_behavior_mapping_and_known_fields(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"

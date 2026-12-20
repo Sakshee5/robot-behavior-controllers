@@ -28,7 +28,7 @@ from .rest import RestControl
 class Runtime:
     advance = staticmethod(advance)
 
-    def __init__(self, plan, model_factory, *, clock=monotonic, wall_clock=time, reminder_path=None, max_depth=16):
+    def __init__(self, plan, model_factory, *, clock=monotonic, wall_clock=time, data_dir=None, max_depth=16):
         self.plan = plan
         self.model_factory = model_factory
         self.clock = clock
@@ -47,7 +47,7 @@ class Runtime:
         self.rest = RestControl(self)
         self.sleep = SleepPolicy(plan.sleep, clock, wall_clock)
         self.reminders = Reminders(wall_clock)
-        self.reminder_path = reminder_path
+        self.data_dir = data_dir
         self.notices = []
 
     def __enter__(self):
@@ -66,8 +66,8 @@ class Runtime:
                 except Exception as exc:
                     raise RuntimeError(f"{self.plan.robot} -> {key}: {exc}") from exc
             self.rest.configure()
-            if self.reminder_path and "scheduler" in self.plan.entries:
-                self.reminders = Reminders(self.reminders.clock, self.reminder_path)
+            if self.data_dir and "scheduler" in self.plan.entries:
+                self.reminders = Reminders(self.reminders.clock, self.data_dir / f"{self.plan.config}.reminders.json")
             for entry in self.plan.entries.values():
                 if self.rest.booting_asleep:
                     break

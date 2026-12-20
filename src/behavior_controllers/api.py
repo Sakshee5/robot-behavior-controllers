@@ -143,8 +143,6 @@ class Handler(BaseHTTPRequestHandler):
                                 "failure_phase",
                                 "child_run_ids",
                                 "resources",
-                                "optional_held",
-                                "optional_errors",
                             )
                             if k in r
                         } | {"result_mime_type": r.get("result", {}).get("mime_type")}

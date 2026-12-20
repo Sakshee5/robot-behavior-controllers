@@ -49,6 +49,8 @@ loans:
     borrower: *dances
   - lender: voice_session
     borrower: play_music
+  - lender: play_music
+    borrower: *dances
 
 interrupts:
   - requester: *gestures

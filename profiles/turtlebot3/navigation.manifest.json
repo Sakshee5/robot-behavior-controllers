@@ -1,0 +1,63 @@
+{
+  "protocol": 1,
+  "robot_id": "turtlebot3",
+  "config": "navigation",
+  "providers": [
+    {
+      "version": 1,
+      "robot_id": "turtlebot3",
+      "provider": "nav2",
+      "resources": [
+        "base.motion",
+        "base.pose"
+      ],
+      "streams": {
+        "base.pose": {
+          "output": "localized-pose2d.v1",
+          "claims": {
+            "base.pose": "read"
+          }
+        }
+      },
+      "operations": {
+        "navigate_to": {
+          "input": "map-pose2d.v1",
+          "output": "empty.v1",
+          "parameters": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "title": "Map X (m)",
+                "examples": [
+                  -1.0
+                ]
+              },
+              "y": {
+                "type": "number",
+                "title": "Map Y (m)",
+                "examples": [
+                  -0.5
+                ]
+              },
+              "yaw": {
+                "type": "number",
+                "title": "Final yaw (rad)",
+                "default": 0.0,
+                "description": "Counterclockwise from +X. Leave at zero to face right."
+              }
+            }
+          },
+          "claims": {
+            "base.motion": "write"
+          }
+        }
+      }
+    }
+  ]
+}

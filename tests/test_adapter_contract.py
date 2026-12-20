@@ -141,13 +141,12 @@ def device(name, resource, *, operations=None, streams=None, **features):
 class OptionalFeaturesTests(unittest.TestCase):
     def test_music_without_sway_only_acquires_the_speaker(self):
         speaker = device("sink", "speaker", operations={
-            "play_audio": {"input": schemas.MONO_F32, "output": schemas.EMPTY, "claims": {"speaker": "write"},
-                               "sample_rate": 8000},
             "stream_audio": {"input": schemas.EMPTY, "output": schemas.AUDIO_STREAM, "claims": {"speaker": "write"},
                                  "sample_rate": 8000, "drainable": True},
         })
         speaker.open.return_value = nullcontext(speaker)
-        speaker.start.return_value.poll.return_value = {"status": "running"}
+        speaker.start.return_value.poll.return_value = dict(status="running", available_frames=8000,
+                                                            rendered_frames=0, queued_frames=0)
         plan, factory = plan_for("fixture", ["play_music"], [speaker])
         music = plan.entries["play_music"].describe()
         sway = music["dependencies"]["operations"][-1]
@@ -160,23 +159,21 @@ class OptionalFeaturesTests(unittest.TestCase):
             self.assertEqual(run["resources"]["held"], {"speaker": "write"})
             self.assertEqual(runtime.get(run["run_id"])["status"], "RUNNING")
             speaker.start.assert_called_once()
-            self.assertEqual(speaker.start.call_args.args[0], "play_audio")
+            self.assertEqual(speaker.start.call_args.args[0], "stream_audio")
         broken = device("motor", "axis", operations={
             "sway": {"input": schemas.EMPTY, "output": "wrong", "claims": {"axis": "write"}}})
         with self.assertRaisesRegex(ValueError, "sway: incompatible"):
             plan_for("fixture", ["play_music"], [speaker, broken])
 
     def test_music_requires_a_drainable_speaker_and_valid_rates_without_opening(self):
-        clip = {"input": schemas.MONO_F32, "output": schemas.EMPTY, "claims": {"speaker": "write"},
-                "sample_rate": 48000}
         stream = {"input": schemas.EMPTY, "output": schemas.AUDIO_STREAM, "claims": {"speaker": "write"},
                   "sample_rate": 48000, "drainable": True}
         sway = {"input": schemas.EMPTY, "output": schemas.PLAYBACK, "claims": {"axis": "write"}}
-        providers = [device("sink", "speaker", operations={"play_audio": clip, "stream_audio": stream}),
+        providers = [device("sink", "speaker", operations={"stream_audio": stream}),
                      device("motor", "axis", operations={"sway": sway})]
         plan_for("fixture", ["play_music"], providers)
         for desc, field, value in ((stream, "drainable", False), (stream, "drainable", None),
-                                   (stream, "sample_rate", 0), (clip, "sample_rate", 192001)):
+                                   (stream, "sample_rate", 0), (stream, "sample_rate", 192001)):
             old = desc.pop(field)
             if value is not None:
                 desc[field] = value

@@ -264,6 +264,8 @@ function attachBranches(s, child, request, acquire, run) {
     ["Pause use of the output", "Keep monitoring", "Resume on return if still active"]);
   rule("stop", run, "left", "stop", "Interrupted by", r.interruptible_by,
     ["End this run", "Cleanup", "Release resources"]);
+  for (const name of keys(r.deferred))
+    run.card.lastChild.append(el("small", "", "Acquire on first use · " + name));
   if (r.policy.yield_to_optional) run.card.lastChild.append(el("small", "", "Also yields to optional effects."));
   return routes;
 }

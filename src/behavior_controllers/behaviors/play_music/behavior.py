@@ -19,7 +19,7 @@ SPEC = Behavior(
     name="play_music",
     description="Play a requested recording through the speaker. Pass the search_music run_id as search_id and "
     "the chosen track's id as track_id. Clarify ambiguous matches and never substitute a recording. "
-    "Set sway=false for stillness. Use demo=true only for a requested local demo.",
+    "Use demo=true only for a requested local demo.",
     execution=Execution(handler=PlayMusic),
     interface=Interface(
         failures={
@@ -33,7 +33,10 @@ SPEC = Behavior(
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "sway": {"type": "boolean", "default": True},
+                "sway": {
+                    "type": "boolean", "default": True, "x-requires-operation": "sway",
+                    "description": "Set false for stillness during playback.",
+                },
                 "demo": {"const": True},
                 "search_id": {"type": "string", "maxLength": 64},
                 "track_id": {"type": "string", "pattern": audius.TRACK_ID},
@@ -50,13 +53,6 @@ SPEC = Behavior(
     configuration=settings(stall_s=seconds(15)),
     dependencies=Dependencies(
         operations=(
-            operation(
-                "play_audio",
-                input=schemas.MONO_F32,
-                output=schemas.EMPTY,
-                access="write",
-                metadata=schemas.audio_metadata(max_rate=192000),
-            ),
             operation(
                 "stream_audio",
                 output=schemas.AUDIO_STREAM,

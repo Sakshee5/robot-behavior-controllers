@@ -15,6 +15,7 @@ import numpy as np
 from behavior_controllers.behaviors.detect_face.handler import FaceScene
 from behavior_controllers.behaviors.detect_objects.tracks import Box
 from behavior_controllers.behaviors.play_music import audius
+from behavior_controllers.behaviors.play_music.player import StreamPlayer
 from behavior_controllers.behaviors.play_music.worker import Worker
 from behavior_controllers.schema.lifecycle import BehaviorFailure
 
@@ -99,12 +100,43 @@ class ProviderTests(unittest.TestCase):
             worker.process.is_alive()
 
 
+class StreamPlayerTests(unittest.TestCase):
+    def test_multiple_pauses_during_decode_and_drain(self):
+        samples = np.arange(11, dtype=np.float32) / 11
+        worker = MagicMock()
+        worker.read.side_effect = [("samples", samples[:7]), ("samples", samples[7:]), ("end", None)]
+        now = 0
+        player = StreamPlayer(worker, 20, lambda: now, 15)
+        played = []
+        for frames, sealed in ((4, False), (3, True), (4, True)):
+            player.open()
+            stream = MagicMock()
+            stream.poll.return_value = dict(status="running", rendered_frames=0, queued_frames=0,
+                                            available_frames=10)
+            for _ in range(3):
+                player.poll(stream)
+            self.assertEqual(stream.finish.called, sealed)
+            submitted = np.concatenate([call.args[0] for call in stream.append.call_args_list])
+            played.extend(submitted[:frames])
+            if len(played) < len(samples):
+                player.checkpoint(dict(status="cancelled", rendered_frames=frames))
+                now += 30
+            else:
+                stream.poll.return_value = dict(status="completed", rendered_frames=frames)
+                self.assertEqual(player.poll(stream), "finished")
+        np.testing.assert_array_equal(played, samples)
+        self.assertEqual(worker.read.call_count, 3)
+
+
 @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the lamp adapter")
 class MusicTests(LaptopTestCase):
     def setUp(self):
         super().setUp()
         self.speaker = self.robot.speaker
-        self.audio = self.speaker.play.return_value
+        self.audio = MagicMock()
+        self.audio.poll.return_value = dict(status="running", available_frames=48000,
+                                            queued_frames=0, rendered_frames=0)
+        self.speaker.stream.return_value = self.audio
         self.rt.tick()
 
     def sample(self, seconds, *boxes, face=False):
@@ -122,40 +154,48 @@ class MusicTests(LaptopTestCase):
         self.assertTrue(self.voice.handler.lent)
         return run["run_id"]
 
-    def test_stalled_demo_releases_the_speaker_after_its_duration_and_grace(self):
+    def test_demo_uses_the_same_stall_timeout_as_streamed_tracks(self):
         key = self.demo(sway=False)
-        self.sample(16)
+        self.sample(14)
         self.assertEqual(self.rt.get(key)["status"], "RUNNING")
-        self.sample(15)
+        self.sample(1)
         self.assertEqual(self.rt.get(key)["reason"], "music_stalled")
         self.assertFalse(self.voice.handler.lent)
 
     def test_automatic_handoffs_preserve_audio_and_mic(self):
         key = self.demo()
-        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         resources = self.rt.get(key)["resources"]
         self.assertEqual(resources["held"], {"audio.output": "write", "lamp.motion": "write"})
         self.assertEqual(resources["borrowed_from"]["audio.output"]["run_id"], self.voice.id)
         self.assertEqual(self.rt.get(self.voice.id)["resources"]["lent_to"]["audio.output"]["run_id"], key)
         self.assertEqual(self.rt.start("play_music", {"demo": True})["reason"], "already_running")
-        self.assertEqual(self.rt.start("dance_gangnam")["reason"], "resource_busy")
         self.rt.start("set_light", {"brightness": .42})
-        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         self.voice.handler.audio.take_input()
         self.sample(.1, face=True)
         self.assertTrue(self.voice.handler.audio.take_input())
-        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
         self.rt.cancel(self.rt.by_name("greet_person").id)
         book = Box("book", .4, .5, .2, .2)
         self.sample(.1, book)
-        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         self.sample(.75, book)
-        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
         self.rt.cancel(self.rt.by_name("follow_object").id)
         self.sample(.1)
-        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
-        self.speaker.play.assert_called_once()
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
+        self.assertEqual(self.speaker.stream.call_count, 2)
         self.audio.cancel.assert_not_called()
+        for _ in range(32):
+            if self.audio.finish.called:
+                break
+            self.audio.poll.return_value["rendered_frames"] = sum(
+                len(call.args[0]) for call in self.audio.append.call_args_list)
+            self.sample(.1)
+        self.audio.finish.assert_called_once()
+        self.speaker.stream.return_value = MagicMock()
+        self.speaker.stream.return_value.poll.return_value = {"status": "running"}
         self.audio.poll.return_value = {"status": "completed"}
         self.sample(.1)
         self.assertEqual(self.rt.get(key)["status"], "SUCCESS")
@@ -165,16 +205,37 @@ class MusicTests(LaptopTestCase):
         self.assertFalse(self.rt.get(self.voice.id)["resources"]["lent_to"])
         self.audio.cancel.assert_called_once()
         self.sample(.1)
-        self.assertEqual(self.speaker.stream.call_count, 2)
+        self.assertEqual(self.speaker.stream.call_count, 3)
+
+    def test_dance_borrows_music_then_music_returns_to_voice(self):
+        key = self.demo()
+        chunk = self.audio.append.call_args.args[0]
+        self.audio.cancel.side_effect = lambda: self.audio.poll.return_value.update(
+            status="cancelled", rendered_frames=1337)
+        dance = self.rt.start("dance_gangnam")
+        self.assertEqual(dance["status"], "RUNNING", dance)
+        self.assertEqual(self.rt.get(key)["phase"], "SUSPENDED")
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
+        self.assertTrue(self.voice.handler.lent)
+        self.speaker.stream.return_value = stream = MagicMock()
+        stream.poll.return_value = dict(status="running", available_frames=48000,
+                                        queued_frames=0, rendered_frames=0)
+        self.rt.cancel(dance["run_id"])
+        self.sample(.1)
+        np.testing.assert_array_equal(stream.append.call_args.args[0][:100], chunk[1337:1437])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
+        self.assertTrue(self.voice.handler.lent)
+        self.rt.cancel(key)
+        self.assertFalse(self.voice.handler.lent)
 
     def test_busy_motion_and_stop(self):
         self.sample(.1, Box("bottle", .3, .4, .2, .2))
         follow = self.rt.start("follow_object", {"object": "bottle"})
         key = self.demo()
-        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
         self.rt.cancel(follow["run_id"])
         self.sample(.1)
-        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         self.rt.cancel(key)
         self.rt.cancel(key)
         self.audio.cancel.assert_called_once()
@@ -187,18 +248,18 @@ class MusicTests(LaptopTestCase):
             self.sample(.1)
             self.sample(.1)
             start.assert_called_once()
-        self.assertIn("sway", self.rt.get(key)["optional_errors"])
+        self.assertIn("sway", self.rt.get(key)["resources"]["optional_errors"])
         self.audio.cancel.assert_not_called()
 
     def test_unconfirmed_stop_never_returns_speaker(self):
         key = self.demo(sway=False)
-        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
         self.audio.cancel.side_effect = RuntimeError("stuck speaker")
         self.rt.cancel(key)
         self.rt.tick()
         self.assertTrue(self.rt.fault)
         self.assertIn("audio.output", self.rt.resources.unsafe_outputs)
-        self.speaker.stream.assert_called_once()
+        self.assertEqual(self.speaker.stream.call_count, 2)
 
     def test_rest_stops_music(self):
         key = self.demo()
@@ -271,20 +332,20 @@ class MusicTests(LaptopTestCase):
         worker.return_value = source = MagicMock()
         source.read.side_effect = [None, ("samples", np.zeros(8, np.float32)), None, ("end", None)]
         key = self.rt.start("play_music", {"search_id": result["run_id"], "track_id": "abc"})["run_id"]
-        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
         self.sample(.1)
         self.assertEqual(len(sink.append.call_args.args[0]), 5)
         state.update(rendered_frames=2, queued_frames=3)
         self.sample(.1)
         self.assertEqual(len(sink.append.call_args.args[0]), 3)
-        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         state.update(queued_frames=0)
         self.sample(.1)
-        self.assertEqual(self.rt.get(key)["optional_held"], [])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
         state.update(rendered_frames=8)
         self.sample(.1)
         sink.finish.assert_called_once()
-        self.assertEqual(self.rt.get(key)["optional_held"], ["sway"])
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         self.assertTrue(self.voice.handler.lent)
         state.update(status="completed")
         self.sample(.1)

@@ -196,8 +196,15 @@ def validate_spec(spec, catalog):
         if check.availability not in ("required", "optional") or check.acquisition not in (
             "required",
             "optional",
+            "deferred",
         ):
-            raise ValueError("availability and acquisition must be required or optional")
+            raise ValueError("Invalid availability or acquisition")
+        if check.acquisition == "deferred" and (
+            check.kind != "operations" or check.access != "write" or check.availability != "required"
+            or not execution.handler or spec.launch or CHILD in spec.activation.triggers
+            or execution.type != "finite" or spec.resources.policy.yield_to_optional
+        ):
+            raise ValueError("Deferred acquisition requires a finite root handler and a required write operation")
         if check.availability == "optional" and check.kind != "operations":
             raise ValueError("Only operations can have optional availability")
         if check.kind == "operations":

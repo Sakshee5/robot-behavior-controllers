@@ -21,7 +21,10 @@ def session_start(tools, sample_rate):
         base = (PROMPTS / name).read_text(encoding="utf-8").strip()
         style = PERSONALITIES[tools.personality] / name
         extra = style.read_text(encoding="utf-8").strip() if style.is_file() else ""
-        return base.replace("{personality}", extra).replace("{identity}", tools.identity)
+        actions = ", ".join(tools.command_names) or "none"
+        if "go_to_place" in tools.command_names:
+            base += "\n\n" + (PROMPTS / "navigation.md").read_text(encoding="utf-8").strip()
+        return base.replace("{personality}", extra).replace("{actions}", actions).replace("{identity}", tools.identity)
 
     return {"type": "session.start", "session": {
         "model": "gpt-live-1", "instructions": prompt("interaction.md"),

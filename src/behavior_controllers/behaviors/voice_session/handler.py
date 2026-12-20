@@ -33,12 +33,14 @@ class VoiceSession(BehaviorHandler):
     def ready(self):
         return self.worker.connected.is_set() and self.cursor is not None
 
-    def lend(self, resources, enabled):
-        if resources.intersection(self.speaker["claims"]):
-            self.audio.set_playback(not enabled)
-            if enabled:
-                super().close()  # Cancel and discard queued speech before transfer.
-            self.lent = enabled
+    def suspend(self, resources):
+        self.audio.set_playback(False)
+        self.stop_operation()  # Cancel and discard queued speech before transfer.
+        self.lent = True
+
+    def resume(self, resources):
+        self.audio.set_playback(True)
+        self.lent = False
 
     def poll(self):
         for observation in self.ctx.observations():
@@ -51,7 +53,7 @@ class VoiceSession(BehaviorHandler):
         if not self.worker.active():
             if self.ctx.accepting_requests and self.retries < self.configuration["reconnects"]:
                 self.retries += 1
-                super().close()
+                self.stop_operation()
                 self.connect()
                 return
             raise BehaviorFailure("voice_disconnected", str(self.worker.error or "Session ended"))

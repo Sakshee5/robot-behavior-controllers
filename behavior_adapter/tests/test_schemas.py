@@ -93,5 +93,8 @@ class SharedContracts(unittest.TestCase):
             "rendered_frames": 10,
         }
         schemas.validate_state(op, state)
+        schemas.validate_state(op, dict(state, status="cancelled"))
+        with self.assertRaisesRegex(ValueError, "rendered_frames"):
+            schemas.validate_state(op, {"status": "cancelled", "available_frames": 0, "queued_frames": 0})
         with self.assertRaisesRegex(ValueError, "queued_frames"):
             schemas.validate_state(op, dict(state, queued_frames=-1))

@@ -1,4 +1,4 @@
-from ...scheduling.reminders import CREATE, PUBLIC_RECORD
+from ...scheduling.reminders import CUE, MESSAGE, PUBLIC_RECORD, SCHEDULE, fields
 from ...schema.behavior import Behavior, Execution, Interface, Presentation
 from ...schema.dependencies import Dependencies
 from ..helpers.reminder_command import REMINDERS
@@ -6,10 +6,24 @@ from .handler import SetReminder
 
 SPEC = Behavior(
     name="set_reminder",
-    description="Save a requested message once, at an interval or daily at local HH:MM. "
-    "An optional cue can draw attention to a relevant object at delivery. Visibility is checked then.",
+    description="Save a requested message once, at an interval or daily at local HH:MM.",
     execution=Execution(type="immediate", handler=SetReminder),
-    interface=Interface(arguments=CREATE, result=PUBLIC_RECORD),
+    interface=Interface(
+        arguments=fields({
+            "message": {**MESSAGE, "description": "Only the words to deliver."},
+            "schedule": SCHEDULE,
+            "cue": {
+                **CUE,
+                "x-requires-delegate": ["scheduler", "point_at_object"],
+                "description": (
+                    "Point only at delivery, if one fresh match and motion are available. Honor a requested "
+                    "target or infer one supported object when it clearly helps with the task. The object "
+                    "need not be visible now. Omit for speech only, stillness or an uncertain association."
+                ),
+            },
+        }, ["message", "schedule"]),
+        result=PUBLIC_RECORD,
+    ),
     dependencies=Dependencies(services=(REMINDERS,)),
     presentation=Presentation(group="Reminders"),
 )

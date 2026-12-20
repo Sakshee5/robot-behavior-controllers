@@ -47,7 +47,9 @@ header { height:60px; flex:none; padding:0 22px 0 12px; background:var(--panel);
 #health.error,#notice { color:var(--red); background:#381f28 }
 #notice { padding:8px 18px; overflow-wrap:anywhere }
 #wake { font-weight:650; padding:7px 13px; border-radius:8px; white-space:nowrap }
-#reminders article { padding:12px 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere }
+#reminders article,#places article { padding:12px 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere }
+#places article { display:flex; gap:12px; align-items:center; justify-content:space-between }
+#places article button { padding:6px 12px; border-radius:8px; color:var(--mint); overflow-wrap:anywhere }
 #reminders article button { float:right; color:var(--red); margin-left:10px }
 #reminders small { display:block; color:#acb9c9; margin-top:4px }
 #delivered h3 { margin:18px 0 6px }

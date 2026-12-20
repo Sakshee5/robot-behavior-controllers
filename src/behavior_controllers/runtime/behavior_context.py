@@ -126,6 +126,11 @@ class BehaviorContext:
             raise BehaviorFailure("controller_fault", self.runtime.fault, category=FailureCategory.DEPENDENCY)
         binding = self.run.entry.bindings[name]
         key, claims = binding.provider, binding.claims
+        if name in self.run.entry.resources.deferred and not all(
+            self.runtime.resources.permits(self.run, resource, mode) for resource, mode in claims.items()
+        ):
+            self.runtime.resources.acquire(self.run, deferred=name)
+            self.run.record(f"acquired:{name}")
         for resource, mode in claims.items():
             if resource in self.runtime.resources.unsafe_outputs:
                 raise BehaviorFailure("unsafe_output", resource, category=FailureCategory.RESOURCE)

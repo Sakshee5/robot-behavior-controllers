@@ -4,6 +4,7 @@ from typing import Literal
 from behavior_adapter import schemas
 
 Requirement = Literal["required", "optional"]
+Acquisition = Literal["required", "optional", "deferred"]
 
 
 @dataclass(frozen=True)
@@ -15,11 +16,11 @@ class DependencyCheck:
     access: str = ""
     metadata: dict | None = field(default=None, hash=False)
     availability: Requirement = "required"
-    acquisition: Requirement = "required"
+    acquisition: Acquisition = "required"
 
 
 def operation(name, *, output, access, input=schemas.EMPTY, metadata=None,
-              availability: Requirement = "required", acquisition: Requirement = "required"):
+              availability: Requirement = "required", acquisition: Acquisition = "required"):
     """Availability checks the interface at resolution. Acquisition reserves its resources at runtime."""
     return DependencyCheck("operations", name, output, input, access, metadata, availability, acquisition)
 

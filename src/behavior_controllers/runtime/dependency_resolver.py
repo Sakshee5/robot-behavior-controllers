@@ -132,10 +132,9 @@ def resolve_loans(entries, loans):
             raise ValueError(f"{prefix}: duplicate loan")
         if lender.spec.resources.policy.yield_to_optional or borrower.spec.resources.policy.yield_to_optional:
             raise ValueError(f"{prefix}: a yielding behavior cannot participate in loans")
-        if lender.spec.execution.handler is None or not callable(getattr(lender.spec.execution.handler, "lend", None)):
-            raise ValueError(f"{prefix}: lender must implement lend(resources, enabled)")
-        shared = {key for key, mode in lender.resources.required.items()
-                  if mode == borrower.resources.required.get(key) == "write"}
+        if not all(callable(getattr(lender.spec.execution.handler, hook, None)) for hook in ("suspend", "resume")):
+            raise ValueError(f"{prefix}: lender must implement suspend(resources) and resume(resources)")
+        shared = lender.resources.loanable_writes() & borrower.resources.loanable_writes()
         if not shared:
             raise ValueError(f"{prefix}: no shared write claim")
         # A suspended lender may exit before its borrower. Even a conditional
@@ -169,6 +168,37 @@ def resolve_interrupts(entries, rules):
         permission = ResolvedInterrupt(conflicts, rule.automatic)
         requester.resources.interrupts[rule.owner] = permission
         owner.resources.interruptible_by[rule.requester] = permission
+
+
+def resolve_arguments(entry, entries):
+    """Expose an optional argument only if its operation or delegate is available."""
+    spec = entry.spec
+    schema = spec.interface.arguments
+    fields = schema.get("properties", {})
+    resolved = {}
+    for name, field in fields.items():
+        if not isinstance(field, dict) or not ("x-requires-operation" in field or "x-requires-delegate" in field):
+            resolved[name] = field
+            continue
+        if name in schema.get("required", ()):
+            raise ValueError(f"{spec.name}: required argument {name} cannot be conditional")
+        field = field.copy()
+        if "x-requires-operation" in field:
+            operation = field.pop("x-requires-operation")
+            if operation not in {check.name for check in spec.dependencies.operations}:
+                raise ValueError(f"{spec.name}: undeclared operation {operation}")
+            if operation not in entry.bindings:
+                continue
+        if "x-requires-delegate" in field:
+            service, action = field.pop("x-requires-delegate")
+            if service not in entry.services:
+                raise ValueError(f"{spec.name}: undeclared service {service}")
+            if action not in entries[service].spec.communication.delegates:
+                continue
+        resolved[name] = field
+    if fields != resolved:
+        arguments = {**schema, "properties": resolved}
+        entry.spec = replace(spec, interface=replace(spec.interface, arguments=arguments))
 
 
 def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=(), settings=None):
@@ -255,6 +285,9 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     except ValueError as exc:
                         errors.append(f"{prefix}: invalid adapter metadata: {exc}")
                 entry.bindings[target] = Binding(key, info["claims"])
+                if check.acquisition == "deferred":
+                    entry.resources.deferred[target] = dict(info["claims"])
+                    continue
                 if check.acquisition == "optional":
                     entry.resources.optional[target] = dict(info["claims"])
                     continue
@@ -275,6 +308,8 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
         if communication.delegates:
             enabled = tuple(name for name in communication.delegates if name in explicit)
             entry.spec = replace(entry.spec, communication=replace(communication, delegates=enabled))
+    for entry in entries.values():
+        resolve_arguments(entry, entries)
     try:
         order = tuple(
             TopologicalSorter(
@@ -293,6 +328,10 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
         # Each optional operation is an independent, indivisible grant. Check
         # after expanding children, including conditional cleanup and recovery.
         seen = set(entry.resources.required)
+        for operation, claims in entry.resources.deferred.items():
+            if seen.intersection(claims):
+                raise ValueError(f"{name} -> {operation}: overlapping deferred claims")
+            seen.update(claims)
         for operation, claims in entry.resources.optional.items():
             overlap = seen.intersection(claims)
             if overlap:
