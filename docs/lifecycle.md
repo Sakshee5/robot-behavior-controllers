@@ -247,9 +247,9 @@ See [resource ownership](behavior-contract.md#resource-ownership-and-concurrency
 
 Open **Explorer** in Behavior Studio or visit [the lifecycle explorer](http://127.0.0.1:8765/explorer) while the controller runs. The page shows a read-only snapshot of the resolved profile. Reload after restarting the controller. Use **Behavior trace** in Studio to see what actually happened in a run.
 
-Select a behavior and follow **Run flow** from top to bottom. **Step through** lets you try choices without sending commands to the robot. Use **Back** to change one decision or **Reset** to see the whole flow again.
+Explorer reads descriptions, lifecycle checks, failure messages and dependencies from the resolved specifications. **Run details** shows the configuration values for this profile. Select a behavior and follow **Run flow** from top to bottom. **Step through** lets you try choices without sending commands to the robot. Use **Back** to change one decision or **Reset** to see the whole flow again.
 
-- In **Follow object**, answer **No** to the preconditions to see why a rejected request leaves resources alone. Use **Back** and choose **Yes** to follow a successful start. An invariant failure during tracking leads to cleanup and release.
+- In **Follow object**, choose **Fail** at the preconditions to see why a rejected request leaves resources alone. Use **Back** and choose **Pass** to follow a successful start. An invariant failure during tracking leads to cleanup and release.
 - In **Dance gangnam**, follow **Neutral** under **Setup** to see how a child uses its parent’s resources. Return via the breadcrumb. The dance checks the pose even when it skips the move.
 - In **Follow object**, choose **Lend** during execution. Tracking checks continue while another behavior uses motion. Compare **Return and resume** with **Interrupt**, which sends the run to cleanup.
 - In **Play music**, the speaker is required. The lamp can keep playing if another behavior needs the optional motion used for sway.
@@ -262,17 +262,16 @@ Open a branch beside a step to see the behaviors involved. On a phone the branch
 
 ### Offline Explorer
 
-For the **full offline catalog**, run this from the controller checkout with the [lamp SDK installed and the model file in place](getting-started.md). It combines every registered behavior with the rules of the reference deployment in [profiles/catalog.txt](../profiles/catalog.txt). This default applies only to the no-argument export. It reads local manifests without starting services, opening devices or using an API key.
+Choose a profile explicitly. Explorer uses its adapter and exports the behaviors and rules resolved for that deployment. Install the corresponding SDK and model files first. These examples read local manifests without starting services, opening devices or using an API key.
 
 ```powershell
-uv run python scripts/render_behavior_diagram.py
+uv run --with-editable ../robot_lamp_sdk python scripts/render_behavior_diagram.py lamp_noodle/laptop --output build/lamp_noodle-explorer.html
+uv run --with-editable ../lerobot/so101_sdk python scripts/render_behavior_diagram.py so101/laptop --output build/so101-explorer.html
 ```
 
-The export writes a [resolved YAML](behavior-contract.md#reading-a-resolved-behavior) file for each behavior and a `resources.yaml` index beside the HTML under `resolved/lamp_noodle/laptop-full-catalog/`. Pass `lamp_noodle/laptop` to export only that deployment under `resolved/lamp_noodle/laptop/`.
+Open the generated HTML in a browser. The export also writes a [resolved YAML](behavior-contract.md#reading-a-resolved-behavior) file for each behavior and a `resources.yaml` index beside the HTML under `resolved/<robot>/<config>/`. Rerun the command and refresh the browser after changing a behavior or profile. If validation fails, the previous page stays available.
 
-Open `build/behavior-explorer.html`. After changing behaviors, schemas, profiles or the Explorer UI, rerun the command and refresh the browser. Each successful export replaces the same file. If validation fails, the previous export stays available.
-
-To inspect a deployment, pass its name, for example `lamp_noodle/laptop` or `so101/laptop`. The exporter uses the profile's adapter and requests local manifests. Add `--discover` to query a running service. Use `--output PATH` for a separate destination or `--model PATH` for a different model.
+You can pass a YAML path instead of the deployment name. Use `--adapter` to override the profile's adapter, `--discover` to query a running service or `--model PATH` for a different model. The default HTML destination is `build/behavior-explorer.html`.
 
 ## Read a run in Studio
 

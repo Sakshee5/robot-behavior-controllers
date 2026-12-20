@@ -21,4 +21,4 @@ The browser test uses installed Chrome, temporary loopback servers and mock devi
 
 The [music tests](tests/test_music.py) use generated MP3 audio and mocked Audius responses. The browser test covers search cancellation, selecting between recordings with the same title and interrupting sway during the demo. Check audible output and microphone echo separately on the target hardware.
 
-For a new adapter, run the [adapter conformance tests](docs/adapter-v1.md#adding-another-provider). After changing behaviors, profiles or Explorer, [refresh the offline catalog](docs/lifecycle.md#offline-explorer).
+For a new adapter, run the [adapter conformance tests](docs/adapter-v1.md#adding-another-provider). After changing behaviors, profiles or Explorer, [refresh the offline Explorer for each affected profile](docs/lifecycle.md#offline-explorer).

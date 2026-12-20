@@ -32,7 +32,7 @@ def resource_matrix(plan):
 
 def export_resolved(plan, root):
     """Write one inspectable YAML file per behavior and a profile-wide index."""
-    config = (plan.config or "default").replace(" (full catalog)", "-full-catalog")
+    config = plan.config or "default"
     for part in (plan.robot, config, *plan.entries):
         if not re.fullmatch(r"[\w-][\w.-]*", part) or Path(part).is_reserved():
             raise ValueError(f"Invalid export name {part!r}")
