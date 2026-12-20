@@ -6,9 +6,24 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import cv2
+
+from behavior_adapter import schemas
+
 from .explorer import render
 
 UI = Path(__file__).parent / "ui"
+
+
+def studio_camera(runtime):
+    """Use an adapter's own camera view when present, otherwise share its RGB stream."""
+    if any(view["id"] == "camera" for view in runtime.plan.visualizations):
+        return None
+    for name, session in runtime.sessions.items():
+        stream = runtime.plan.manifests[name]["streams"].get("camera.rgb")
+        if stream and stream["output"] == schemas.BGR8 and set(stream["claims"].values()) == {"read"}:
+            return session, stream["claims"]
+    return None
 
 
 class Server(HTTPServer):
@@ -16,6 +31,7 @@ class Server(HTTPServer):
         self.runtime = runtime
         # A resolved profile is immutable for the lifetime of this server.
         self.catalog_id = uuid4().hex
+        self.camera = studio_camera(runtime)
         super().__init__(("127.0.0.1", port), Handler)
 
     def service_actions(self):
@@ -30,6 +46,29 @@ class Server(HTTPServer):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def camera_frame(self):
+        if not self.server.camera:
+            return self.send_error(404)
+        port = self.server.server_port
+        if (self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}")
+                or self.headers.get("X-Catalog-Id") != self.server.catalog_id
+                or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+            return self.send_error(403)
+        rt = self.server.runtime
+        session, claims = self.server.camera
+        if rt.ready and rt.rest.mode == "awake" and not any(
+            "write" in rt.resources.owners.get(key, {}).values() for key in claims
+        ):
+            try:
+                stamp, frame = session.latest("camera.rgb")
+                if 0 <= rt.clock() - stamp <= 1:
+                    ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    if ok:
+                        return self.send_data(jpeg.tobytes(), "image/jpeg")
+            except (RuntimeError, ValueError, OSError, cv2.error):
+                pass
+        return self.send_data({"error": "Camera unavailable"}, status=503)
 
     def send_data(self, data, mime="application/json", status=200):
         if mime == "application/json":
@@ -54,7 +93,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data((UI / path[1:]).read_bytes(), mime + "; charset=utf-8")
         if path == "/api/v1/actions":
             catalog = rt.plan.describe()
-            return self.send_data(dict(catalog, catalog_id=self.server.catalog_id))
+            return self.send_data(dict(catalog, catalog_id=self.server.catalog_id,
+                                       camera_preview=self.server.camera is not None))
+        if path == "/api/v1/camera.jpg":
+            return self.camera_frame()
         if path == "/api/v1/resources":
             return self.send_data(rt.resources.snapshot())
         if path == "/api/v1/state":

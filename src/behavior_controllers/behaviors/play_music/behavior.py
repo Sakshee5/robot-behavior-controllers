@@ -1,12 +1,19 @@
 """Play an explicit selection with optional motion."""
 
-from ...schema.behavior import Behavior, Execution, Interface, Presentation, seconds, settings
+from behavior_adapter import schemas
+
+from ...schema.behavior import (
+    Behavior,
+    Execution,
+    Interface,
+    Presentation,
+    seconds,
+    settings,
+)
 from ...schema.dependencies import Dependencies, operation
 from ..helpers.playback import playback
 from . import audius
 from .handler import PlayMusic
-
-RATE = {"type": "integer", "minimum": 1, "maximum": 192000}
 
 SPEC = Behavior(
     name="play_music",
@@ -45,19 +52,16 @@ SPEC = Behavior(
         operations=(
             operation(
                 "play_audio",
-                input="mono-f32.v1",
-                output="empty.v1",
+                input=schemas.MONO_F32,
+                output=schemas.EMPTY,
                 access="write",
-                metadata={"required": ["sample_rate"], "properties": {"sample_rate": RATE}},
+                metadata=schemas.audio_metadata(max_rate=192000),
             ),
             operation(
                 "stream_audio",
-                output="audio-stream.v1",
+                output=schemas.AUDIO_STREAM,
                 access="write",
-                metadata={
-                    "required": ["sample_rate", "drainable"],
-                    "properties": {"sample_rate": RATE, "drainable": {"const": True}},
-                },
+                metadata=schemas.audio_metadata(drainable=True, max_rate=192000),
             ),
             playback("sway", availability="optional", acquisition="optional"),
         )

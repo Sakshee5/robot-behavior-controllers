@@ -4,6 +4,11 @@ sleep:
   end: "07:00"
   inactivity_timeout_s: 600
 
+settings:
+  voice_session:
+    personality: playful
+    identity: Noodle, a small desk lamp with an expressive shade and light
+
 behaviors:
   - acknowledge
   - blink

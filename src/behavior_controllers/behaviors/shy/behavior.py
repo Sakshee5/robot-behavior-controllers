@@ -3,7 +3,7 @@ from ..helpers.playback import playback_behavior
 
 SPEC = playback_behavior(
     "shy",
-    description="Turn away and dim, then peek back and restore the original pose and light. "
+    description="Turn away, then peek back and restore the original pose. "
     "Express bashfulness or playful hesitation.",
     presentation=Presentation(group="Gestures"),
 )

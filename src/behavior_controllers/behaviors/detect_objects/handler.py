@@ -54,7 +54,7 @@ class Detect(CameraWorker):
         # The face producer polls first. Leave this encounter eligible on the
         # next fresh frame if a greeting is pending or foreground motion is busy.
         available = (follow is None and not rt.events.pending("face_alert")
-                     and not rt.resources.foreground_busy("lamp.motion"))
+                     and not ctx.foreground_busy_for("follow_object"))
         label = self.encounters.observe(scene, available=available,
                                         following=follow.arguments["object"] if follow else None)
         if label:

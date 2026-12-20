@@ -2,7 +2,6 @@
 
 from random import randint
 
-MOTION = "lamp.motion"
 IDLE_EVENT = {
     "type": "object", "additionalProperties": False, "required": ["duration_s", "generation"],
     "properties": {
@@ -17,7 +16,7 @@ class IdlePolicy:
         self.period = None
 
     def tick(self, ctx):
-        period = ctx.free_period(MOTION)
+        period = ctx.free_period_for("idle_motion")
         if period is None:
             return
         if period != self.period:

@@ -12,6 +12,8 @@ The [laptop profile](../profiles/lamp_noodle/laptop.yaml) enables 29 [behaviors]
 
 Drag the simulator to orbit, scroll to zoom and double-click to reset the view. Expand the simulator or camera for a closer look. Captured frames can be reopened from recent runs.
 
+Studio shows a live camera feed automatically for an available RGB stream. The default panel displays plain video. An SDK can supply a custom camera view, such as Noodle’s beam projection, in the same slot.
+
 Try a dance next. Noodle moves to neutral if needed, then starts the choreography, lights and music together. Use **Stop** on the active run to cancel all three. **Neutral** can interrupt a gesture, dance or follow to return to rest. [Follow a dance from Play to Stop](lifecycle.md) to see how the controller handles each step.
 
 ## Follow an object

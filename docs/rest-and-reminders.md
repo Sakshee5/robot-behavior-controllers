@@ -10,15 +10,15 @@ Both repositories use `codex/rest-and-reminders`. Deploy the SDK and controller 
 
 ## Runtime behavior
 
-`rest` is a finite root. A delegated or explicit nap takes `{"mode":"nap","duration_s":900}`. Only the scheduler requests overnight sleep. On admission the runtime blocks competing roots including queued voice and event requests, cancels other activities and waits for cleanup. Launch workers stay registered and retain reservations. They stop polling while paused. The scheduler remains active. The laptop requires a single shared SDK provider with rest control.
+`rest` is a finite root. A delegated or explicit nap takes `{"mode":"nap","duration_s":900}`. Only the scheduler requests overnight sleep. On admission the runtime blocks competing roots including queued voice and event requests, cancels other activities and waits for cleanup. Launch workers stay registered and retain reservations. They stop polling while paused. The scheduler remains active. Every provider used by the profile must implement [rest control](adapter-v1.md#requirements-checked-before-opening-a-session).
 
-After the SDK confirms closure and the droop child completes, the nap clock starts. On wake, neutral runs before device reopen. Workers restart with fresh camera observations, a new audio cursor and a new voice conversation on the laptop profile. Studio stays in waking mode until workers report ready. If driver reopening fails, the SDK rolls back partial opens and the controller faults. Inspect the device problem before restarting the controller.
+After all providers confirm suspension and the droop child completes, the nap clock starts. On wake, neutral runs before device reopen. Workers restart with fresh camera observations, a new audio cursor and a new voice conversation on the laptop profile. Studio stays in waking mode until workers report ready. If a provider or worker fails during wake, the controller attempts to suspend every provider again and reports a fault. Inspect the device problem before restarting the controller.
 
 Scheduled sleep starts once the local sleep window is open and `sleep.inactivity_timeout_s` has elapsed since the last interaction. The timer includes inactivity before bedtime. A controller that starts inside the window with no activity history sleeps immediately. Studio key presses, clicks and taps, reported speech starts and stops, and user-requested runs refresh the timer. A requested behavior keeps the lamp awake until it finishes, then the full timeout applies. Polling state, automatic movement and face events do not count.
 
 Studio sends `POST /api/v1/actions/wake_up` with `{}`. Waking manually or cancelling the rest run restarts the inactivity timer. A nap ending during bedtime continues directly into scheduled sleep. Wake by timer or UI while the mic is off.
 
-A stopped or disconnected controller leaves a sleeping SDK closed. The next controller adopts the sleeping session. Outside bedtime use **Wake up**. Nap deadlines and temporary overrides are in memory. Restarting the SDK normally opens its configured devices immediately. Use `uv run robot serve lamp_noodle/laptop --start-asleep` for a private startup.
+A stopped or disconnected controller leaves a sleeping SDK closed. The next controller adopts the sleeping session. Outside bedtime use **Wake up**. Nap deadlines and temporary overrides are in memory. Noodle opens devices at service startup by default. Add `--start-asleep` to its [service command](getting-started.md#start-noodle-and-the-controller) for a private startup. SO-101 opens laptop devices on first use.
 
 ## Reminder delivery
 

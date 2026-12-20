@@ -5,7 +5,7 @@ from queue import Empty, Full, Queue
 from threading import Event
 from uuid import uuid4
 
-from ...runtime.validation import validate_payload
+from behavior_adapter.schemas.validation import validate_payload
 
 MUSIC = ("search_music", "play_music")
 
@@ -23,7 +23,7 @@ def definitions(commands):
     } for name, spec in commands.items()]
     tools = {"run_behavior": {
         "type": "function", "name": "run_behavior", "strict": False,
-        "description": "Run one lamp behavior. Pass {} for empty arguments. Mark volunteered actions false.",
+        "description": "Run one robot behavior. Pass {} for empty arguments. Mark volunteered actions false.",
         "parameters": {"type": "object", "anyOf": variants},
     }}
     if "follow_object" in commands or any(name in commands for name in MUSIC):
@@ -38,8 +38,10 @@ def definitions(commands):
     return tools
 
 
-class LampTools:
-    def __init__(self, ctx):
+class BehaviorTools:
+    def __init__(self, ctx, identity, personality):
+        self.identity = identity
+        self.personality = personality
         self.ctx = ctx
         self.definitions = definitions(ctx.commands())
         self.batch = []
@@ -98,7 +100,7 @@ class LampTools:
     def _submit(self, call):
         name = call["name"]
         if name not in self.definitions:
-            raise ValueError("Unavailable lamp tool")
+            raise ValueError("Unavailable robot tool")
         values = validate_payload(self.definitions[name]["parameters"], json.loads(call["arguments"]))
         requested = values.get("user_requested", False)
         if name == "cancel_run":

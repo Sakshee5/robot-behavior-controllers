@@ -197,7 +197,7 @@ class RestTests(OfflineTestCase):
         provider = self.rt.plan.providers["robot"]
         with patch.object(provider, "start", wraps=provider.start) as start:
             self.rt.tick()
-            start.assert_any_call("aim_light_at", {"x": .3, "y": .4, "aspect": 1.5})
+            start.assert_any_call("look_at", {"x": .3, "y": .4, "aspect": 1.5})
         self.assertEqual(self.rt.notices[-1]["message"], "Water")
         point = self.rt.by_name("point_at_object")
         self.assertIsNotNone(point)

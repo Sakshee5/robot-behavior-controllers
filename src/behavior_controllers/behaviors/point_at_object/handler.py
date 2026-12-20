@@ -8,7 +8,7 @@ class PointAtObject(ObjectTarget):
         super().prepare(arguments)
 
     def start(self):
-        self.operation = self.ctx.start("aim_light_at", self.target())
+        self.operation = self.ctx.start("look_at", self.target())
         self.moved = True
         self.until = None
 

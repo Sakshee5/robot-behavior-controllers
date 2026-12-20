@@ -1,4 +1,4 @@
-"""Controller-side structural interface. SDKs do not import the controller."""
+"""Structural contracts shared by the adapter server and remote client."""
 
 from contextlib import AbstractContextManager
 from typing import Protocol

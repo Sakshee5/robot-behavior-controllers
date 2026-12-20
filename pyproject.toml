@@ -7,11 +7,12 @@ name = "behavior-controllers"
 version = "0.1.0"
 requires-python = ">=3.10,<3.13"
 dependencies = [
+    "behavior-adapter==0.1.0",
     "pyyaml>=6.0,<7",
-    "filelock>=3.15,<4",
+    "filelock>=3.15,<5",
     "onnxruntime==1.23.2; sys_platform != 'win32' or platform_machine != 'AMD64'",
     "onnxruntime-gpu==1.23.2; sys_platform == 'win32' and platform_machine == 'AMD64'",
-    "numpy>=1.26.4,<2",
+    "numpy>=1.26.4,<2.6",
     "opencv-python-headless==4.11.0.86",
     "jsonschema>=4.20,<5",
     "av>=14,<17",
@@ -26,6 +27,9 @@ cuda = [
     "nvidia-cublas-cu12==12.9.2.10; sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
 
+[tool.uv.sources]
+behavior-adapter = { path = "behavior_adapter", editable = true }
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
@@ -33,4 +37,5 @@ where = ["src"]
 behaviors = "behavior_controllers.__main__:main"
 
 [tool.setuptools.package-data]
-behavior_controllers = ["ui/*", "behaviors/voice_session/prompts/*.md"]
+behavior_controllers = ["ui/*", "behaviors/voice_session/prompts/*.md",
+                        "behaviors/voice_session/prompts/personalities/*/*.md"]

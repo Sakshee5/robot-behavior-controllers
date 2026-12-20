@@ -8,7 +8,7 @@ Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a 
 |---|---|---|
 | Would someone request this task on its own, or does it need its own lifecycle? | Declare a **behavior**. | A person can request `acknowledge`. The scheduler starts `idle_motion` so the controller can interrupt movement while scheduling continues. |
 | Can several behaviors reuse this logic within their own runs? | Put it in a **helper**. | [Object targeting](../src/behavior_controllers/behaviors/helpers/object_target.py) selects visible matches. [Repeated playback](../src/behavior_controllers/behaviors/helpers/playback.py) counts completed cycles. |
-| Does this operation control the hardware directly? | Keep it in the **SDK** and declare the dependency where needed. | `acknowledge` calls the SDK's `nod` operation. Both `point_at_object` and `follow_object` call `aim_light_at` with coordinates they compute from detections. |
+| Does this operation control the hardware directly? | Keep it in the **SDK** and declare the dependency where needed. | `acknowledge` calls the SDK's `nod` operation. Both `point_at_object` and `follow_object` call `look_at` with coordinates they compute from detections. |
 
 One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.
 
@@ -34,13 +34,13 @@ SPEC = playback_behavior("excited", description="Express excitement.")
 
 This creates an ordinary `finite` behavior with direct starts, a single instance and the SDK forwarding handler. It checks for `empty.v1` input, `playback.v1` output and write access. Pass `dependencies=Dependencies(streams=(check,))` for an additional stream check. See [dance](../src/behavior_controllers/behaviors/dance/behavior.py) for a family that shares setup and preconditions.
 
-Use `playback_behavior("set_light", input="light.v1")` for pass-through arguments. The helper sets `interface=Interface(arguments=None)` so the resolver copies the same-named operation's published parameters. Supply a custom schema for different behavior inputs and translate them in a handler.
+Import [the shared schemas](../behavior_adapter/README.md#shared-payload-schemas) with `from behavior_adapter import schemas`. Use `playback_behavior("set_light", input=schemas.LIGHT)` for pass-through arguments. The resolver uses the shared input definition or the provider’s parameters for device-specific controls. Supply a custom schema for different behavior inputs and translate them in a handler.
 
 [Acknowledge](../src/behavior_controllers/behaviors/acknowledge/behavior.py), [Blink](../src/behavior_controllers/behaviors/blink/behavior.py) and [Pulse](../src/behavior_controllers/behaviors/pulse/behavior.py) use the `repeated` helper with `adjustable=True`. All three default to three cycles and accept an explicit `cycles` argument from 1 to 1,000.
 
-For a custom handler, use `playback("nod")` as a dependency or `playback("aim_light_at", input="image-point.v1")` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
+For a custom handler, use `playback("nod")` as a dependency or `playback("look_at", input=schemas.IMAGE_POINT)` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 
-Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(shared_session("rest_control"),))` only when the feature needs [one provider for the whole plan](adapter-v1.md#requirements-checked-before-opening-a-session).
+Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(all_sessions("rest_control"),))` for a capability required on [every active provider](adapter-v1.md#requirements-checked-before-opening-a-session).
 
 ## Add a handler using the existing lifecycle
 
@@ -50,7 +50,7 @@ All `Behavior` and group constructors take named arguments. Start with `name` an
 
 For example, use `resources=Resources(policy=ResourcePolicy(wait=True))` to wait on a busy required resource. Use `concurrency=Concurrency(policy="queue")` to queue a duplicate. Set `timeouts=Timeouts(acquisition_s=2)` to bound the shared wait. Profile loans and interruptions remain in YAML.
 
-Create `src/behavior_controllers/behaviors/read_neutral/`. In `handler.py`, read the lamp's neutral flag and publish it as an event.
+Create `src/behavior_controllers/behaviors/read_neutral/`. In `handler.py`, read the shared neutral flag and publish it as an event.
 
 ```python
 from ...runtime.handler import BehaviorHandler
@@ -58,7 +58,7 @@ from ...runtime.handler import BehaviorHandler
 
 class ReadNeutral(BehaviorHandler):
     def poll(self):
-        timestamp, state = self.ctx.latest("lamp.state")
+        timestamp, state = self.ctx.latest("body.posture")
         result = {"neutral": state["is_neutral"]}
         self.ctx.emit("pose_checked", result)
         return result
@@ -67,6 +67,8 @@ class ReadNeutral(BehaviorHandler):
 In `behavior.py`, declare the stream, handler and result schema.
 
 ```python
+from behavior_adapter import schemas
+
 from ...schema.behavior import Behavior, Communication, Execution, Interface
 from ...schema.dependencies import Dependencies, stream
 from .handler import ReadNeutral
@@ -80,16 +82,16 @@ STATE = {
 
 SPEC = Behavior(
     name="read_neutral",
-    description="Read the lamp's current neutral flag.",
+    description="Read the robot’s current neutral flag.",
     execution=Execution(type="immediate", handler=ReadNeutral),
     interface=Interface(result=STATE),
-    dependencies=Dependencies(streams=(stream("lamp.state", "lamp-state.v1"),)),
+    dependencies=Dependencies(streams=(stream("body.posture", schemas.POSTURE),)),
     communication=Communication(emits={"pose_checked": STATE}),
 )
 ```
 
-1. Export `SPEC` with `from .behavior import SPEC` in `read_neutral/__init__.py`. Import the package in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and add `read_neutral.SPEC` to the tuple used to build `CATALOG`. Keep code specific to one behavior beside its `behavior.py`. Put reusable handlers and functions in [behaviors/helpers/](../src/behavior_controllers/behaviors/helpers/). For example, the three reminder commands share [ReminderCommand](../src/behavior_controllers/behaviors/helpers/reminder_command.py). Run `uv run python scripts/render_behavior_diagram.py` from the repo root to refresh the [offline Explorer](lifecycle.md#offline-explorer). It includes registered behaviors even before you enable them in a deployment.
-2. Add `- read_neutral` under `behaviors` in [the controller profile](../profiles/lamp_noodle/laptop.yaml). Include launch dependencies and any public child behaviors. The lamp adapter already publishes `lamp.state` in this deployment.
+1. Export `SPEC` with `from .behavior import SPEC` in `read_neutral/__init__.py`. Import the package in [behaviors/__init__.py](../src/behavior_controllers/behaviors/__init__.py) and add `read_neutral.SPEC` to the tuple used to build `CATALOG`. Keep code specific to one behavior beside its `behavior.py`. Put reusable handlers and functions in [behaviors/helpers/](../src/behavior_controllers/behaviors/helpers/). For example, the three reminder commands share [ReminderCommand](../src/behavior_controllers/behaviors/helpers/reminder_command.py). Enable the behavior in a profile, then [export that profile](lifecycle.md#offline-explorer) to refresh Explorer. Its description, declared failures, operations, streams and presentation come from the resolved specification. Adding a behavior requires no Explorer JavaScript edits.
+2. Add `- read_neutral` under `behaviors` in [the controller profile](../profiles/lamp_noodle/laptop.yaml). Include launch dependencies and any public child behaviors. Both laptop deployments publish `body.posture`.
 3. With the robot service running, use the following commands from the controller checkout. Stop the previous controller before running the readiness or serve commands.
 
 ```powershell
@@ -120,6 +122,8 @@ For live data, use `launch_service` from `schema.behavior`. For example, `launch
 This example counts distinct camera frames. Every hundredth frame it requests one blink. If the adapter lacks `blink` or the LED is busy, the monitor skips the blink and keeps counting. The example shows the handler and declaration together. Register the example as a root to try it with the lamp adapter.
 
 ```python
+from behavior_adapter import schemas
+
 from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import Behavior, Execution
 from ...schema.dependencies import Dependencies, stream
@@ -144,7 +148,7 @@ SPEC = Behavior(
     name="monitor",
     execution=Execution(type="ongoing", handler=Monitor),
     dependencies=Dependencies(
-        streams=(stream("camera.rgb", "bgr8.v1"),),
+        streams=(stream("camera.rgb", schemas.BGR8),),
         operations=(playback("blink", availability="optional", acquisition="optional"),),
     ),
 )
@@ -172,13 +176,13 @@ Pass this as `configuration=configuration` on `Behavior`. A handler reads `self.
 To tune the laptop profile for a different camera, keep its existing `behaviors` list and add an optional top-level mapping.
 
 ```yaml
-overrides:
+settings:
   follow_object:
     deadband: 0.025
     fresh_s: 0.4
 ```
 
-Only enabled behaviors can receive overrides. Each supplied value replaces one named setting, including a whole list if applicable. Unknown keys, invalid types, out-of-range values and invalid defaults fail resolution before sessions open. Inspect `configuration.schema` for defaults and `configuration.values` for the effective values. The declaration and other profiles keep their own settings. Re-export after changes.
+Only enabled behaviors can receive profile settings. Each supplied value replaces one named setting, including a whole list if applicable. Unknown keys, invalid types, out-of-range values and invalid defaults fail resolution before sessions open. Inspect `configuration.schema` for defaults and `configuration.values` for the effective values. The declaration and other profiles keep their own settings. Re-export after changes.
 
 ### Choose when to check preconditions
 
@@ -209,7 +213,7 @@ When a worker publishes data asynchronously, make the checks and the action use 
 
 | Phase | Declaration | What happens |
 |---|---|---|
-| `PREPARING` | `lifecycle.setup` | Read `lamp.state`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
+| `PREPARING` | `lifecycle.setup` | Read `body.posture`. If the lamp is away from neutral, start `Call("neutral")` and wait for the child run to succeed. |
 | `PREPARING` | `Condition("not_neutral", is_neutral, check_at=("before_execution",))` | Read the pose again. If the neutral flag is false, fail with `not_neutral`. |
 | `RUNNING` | `execution.handler` | The SDK capability handler starts the operation with the song's name and polls its handle. |
 
@@ -295,7 +299,9 @@ A launch service declares `communication.delegates` as an allowlist. `self.ctx.c
 
 ### Start a behavior after an idle period
 
-The [idle scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) starts at launch. It tracks how long motion has been free and emits `idle_motion_due` when the wait ends. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) declares `on_event("idle_motion_due", source="scheduler")` and checks that the same idle period is still active before moving.
+The [idle scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) starts at launch. It calls `ctx.free_period_for("idle_motion")` to track how long all required outputs have been free and emits `idle_motion_due` when the wait ends. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) declares `on_event("idle_motion_due", source="scheduler")` and checks that the same idle period is still active before moving.
+
+`ctx.free_period_for(name)` returns `None` if the behavior is absent, has no required outputs or any of those outputs is occupied. A release on any output changes the generation. `ctx.foreground_busy_for(name)` checks the same required write claims for foreground ownership, ignoring optional effects and yielding idle work. Both queries use the resolved behavior, so callers need no operation names or device keys.
 
 ## Extending the behavior contract itself
 

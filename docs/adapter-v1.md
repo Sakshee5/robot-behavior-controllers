@@ -2,26 +2,53 @@
 
 For a walkthrough of a command, a camera read and alternative transports, see [How the controller communicates with robots](communication.md).
 
-An adapter tells the controller which streams it can read and which operations it can start. Version 1 defines the Python methods and JSON description for that exchange. The adapter owns the public names, schemas, resource claims and translation to native calls. A third-party SDK can keep its existing API and packaging.
+## Who owns what
 
-See [Python protocols](../src/behavior_controllers/adapters/protocols.py), [validation and resolution](../src/behavior_controllers/runtime/dependency_resolver.py) and [compatibility tests](../tests/test_runtime.py).
+| Layer | Responsibility | Example |
+| --- | --- | --- |
+| Behavior controller | Choose when behaviors run, resolve requirements against the profile and enforce resource rules. Studio displays the streams and views the adapter advertises. | A fresh face can trigger `greet_person` when motion is available. |
+| Adapter inside each robot SDK | Describe available streams, operations, schemas and claims. Translate calls and handle lifetimes between the controller and that SDK. | Map `greet_image` to a native gesture and declare the outputs it needs. |
+| Robot SDK | Implement native capabilities, simulation, device selection, drivers and device lifetimes. Each SDK owns its laptop peripherals too. | Read the webcam once for all consumers and execute the robot's own greeting motion. |
 
-## Registering an adapter
+For a new robot with matching capabilities, ship the adapter in its SDK and add a [controller profile](behavior-contract.md#profiles) with the behaviors and coordination rules it needs. The controller generates the resolved rules from that profile and the adapter description. Neither SDK needs another robot's package. Each SDK service runs in its own environment. The controller discovers providers over loopback.
 
-Install an adapter package in the controller environment. Register a connector in the adapter package's `pyproject.toml`. For example, an adapter for an existing cart SDK could use the following entry point.
+See [Python protocols](../behavior_adapter/src/behavior_adapter/protocols.py), [manifest validation](../behavior_adapter/src/behavior_adapter/manifest.py), [behavior resolution](../src/behavior_controllers/runtime/dependency_resolver.py) and [compatibility tests](../tests/test_runtime.py).
 
-```toml
-[project.entry-points."behavior_controllers.adapters"]
-cart = "cart_adapter:connect"
+## Serving an adapter
+
+Install the [behavior_adapter package](../behavior_adapter/) alongside your SDK in its own environment. The controller installs the same transport package through its lockfile. It imports no SDK.
+
+```python
+from behavior_adapter import RobotServer, write_manifest
+
+# providers belong to the SDK and implement describe() and open().
+write_manifest("office.manifest.json", "cart", "office", providers)
+with RobotServer("cart", providers, port=8764, config="office") as service:
+    service.serve_forever()
 ```
 
-The launcher calls `connect(robot_id, port, config=profile_name)` and expects a list of providers. The robot ID comes from the profile directory and the config from the filename stem. The port defaults to 8764. An in-process adapter can ignore the port. Keep device initialization in `provider.open()` for in-process providers.
+Name the controller profile `profiles/cart/office.yaml`. Put the exported manifest next to it for offline Explorer. Live commands query the service and validate the actual inventory. Choose another service port with `--robot-port`. For discovery without a service, use `behaviors check cart/office --manifest profiles/cart/office.manifest.json`.
 
-With one installed adapter, `uv run behaviors check cart/office` selects it automatically. With several, use `uv run behaviors check cart/office --adapter cart`. The launcher loads only the selected entry point. A missing or ambiguous selection fails before discovery. Applications that already have providers can use [`plan_from_profile`](../src/behavior_controllers/deployment.py) with a loaded profile or `plan_for` with a list of behavior names.
+For example, suppose a cart can nod with its mast and return to neutral. Publish `nod` and `neutral` with `empty.v1` input, `playback.v1` output and a write claim on `mast.pan`. The controller can reuse two existing behaviors with this profile.
+
+```yaml
+behaviors: [acknowledge, neutral]
+settings:
+  acknowledge: {cycles: 1}
+interrupts:
+  - requester: neutral
+    owner: acknowledge
+```
+
+Run `uv run behaviors check cart/office`, then `uv run behaviors export cart/office`. The resolver derives the interruption on `mast.pan` from the two claims. Edit the profile or adapter to change the rules and regenerate the files under `build/resolved/cart/office/`.
+
+Applications that already have providers can use [`plan_from_profile`](../src/behavior_controllers/deployment.py) with a loaded profile or `plan_for` with a list of behavior names.
 
 ## Identity and discovery
 
-A deployment supplies one robot ID. A provider implements `describe()` without opening devices or starting operations. A camera-only deployment can publish a single stream and a snapshot operation.
+A deployment supplies one robot ID. A provider implements `describe()` without opening devices or starting operations. Both SDKs use `robot check <robot>/<config>` to print a portable inventory. Add `--output PATH` to save the same JSON. It includes `protocol`, `robot_id`, `config` and a `providers` list. Live discovery can also include viewer URLs that only apply to a running service.
+
+Here is one entry in `providers` for a camera-only deployment.
 
 ```json
 {
@@ -55,14 +82,16 @@ A deployment supplies one robot ID. A provider implements `describe()` without o
 
 `behaviors check` resolves enabled behaviors and their children against the published descriptions. It can check metadata without exercising hardware. Sessions and handles must still implement the advertised methods when opened or used.
 
-- **Argument forwarding.** When a behavior declares `interface=Interface(arguments=None)`, publish `parameters` on the operation of the same name. It must be a JSON Schema (Draft 2020-12) with `"type": "object"`. The controller uses it to validate requests and build the argument form. The `input` schema ID still has to match. For example, `set_light` uses the adapter's brightness and color constraints. Behaviors with their own argument schemas do not require this field.
+- **Argument forwarding.** For `Interface(arguments=None)`, the controller uses `schemas.parameters(operation)` to build the form and validate calls to the same-named operation. Shared inputs such as `image-point.v1` already define the fields. Omit `parameters` for these inputs. For SDK-defined inputs, publish the operation's argument schema under `parameters` (JSON Schema Draft 2020-12, type `object`). For example, the lamp supplies its brightness and color controls for `set_light`.
 - **Music.** [Playback](#music-playback) requires `play_audio` and `stream_audio` with `drainable: true` on the stream. The adapter may omit `sway`. When advertised, its schema and access must match even if a request disables motion. Both audio operations must advertise an integer `sample_rate` from 1 to 192000 Hz.
 - **Voice.** `voice_session` requires `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `stream_audio` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
-- **Rest.** With `rest` enabled, all streams and operations used by the plan must share one provider with top-level `"rest_control": true`. A single provider can manage several devices. Unused providers do not count. Without `rest`, a profile can use separate providers for the body, camera and audio.
+- **Rest.** With `rest` enabled, every provider used by the plan must advertise `"rest_control": true`. Unused providers do not count. Each provider owns the sleep state of its devices.
 
-On startup, `session.adopt_rest() -> bool` returns whether the session owns an existing sleep state. After pausing workers, the controller calls `session.set_rest(True)` to suspend the robot's peripherals. On wake, `session.set_rest(False)` must make them available again before workers resume. If the lamp service stays asleep across a disconnect, the next session can adopt that state. A provider that cannot coordinate these transitions should omit `rest_control`.
+The controller calls `session.adopt_rest() -> bool` on every active provider before reading streams. If any provider was asleep, the whole deployment enters rest. After pausing workers, the controller calls `session.set_rest(True)` on each provider, even if another fails. Keep posture reads and the sleep and wake poses available. Implement repeated calls safely. All sessions must complete `set_rest(False)` before workers restart. If a wake fails, the controller attempts to suspend all sessions again and reports a fault. If the lamp service stays asleep across a disconnect, the next session can adopt that state. A provider that cannot coordinate these transitions should omit `rest_control`.
 
 ## Dashboard discovery
+
+Studio automatically shows a camera panel when an open provider publishes a shared-read `camera.rgb` stream with `bgr8.v1` output. A resource name alone only describes contention. The stream supplies the frames. No detector or extra viewer is required. To render custom overlays, publish a visualization with ID `camera`. Studio uses that view in place of the default feed.
 
 Each provider can include a top-level `visualizations` list in its `describe()` result. An SDK can serve an interactive CAD model, simulator, camera page or map as HTML. For a static diagram, use an image. For example, a provider could include these fields alongside its resources, streams and operations.
 
@@ -82,9 +111,9 @@ Each provider can include a top-level `visualizations` list in its `describe()` 
 ```
 
 - Give each view a unique ID across providers using letters, digits, dots, hyphens or underscores. All five fields shown above are required. Optional `icon` and `hint` strings customize the panel header.
-- The browser loads each URL directly. Serve it over HTTP or HTTPS on `127.0.0.1`, `localhost` or `[::1]` without embedded credentials. Ensure the page or image permits embedding from the dashboard origin. Keep camera access and rendering inside the SDK. Ordinary pages and images need no integration code.
+- The browser loads each URL directly. Serve it over HTTP or HTTPS on `127.0.0.1`, `localhost` or `[::1]` without embedded credentials. Ensure the page or image permits embedding from the dashboard origin. Ordinary pages and images need no integration code.
 - The first primary view gets the large panel. The first secondary view appears above the trace, or takes the large panel if there is no primary. Additional views in the same position appear in a selector.
-- The controller combines each provider's `visualizations` list in discovery order. Omitting the list has the same effect as publishing `[]`. When no provider offers views, Studio shows controls, resources and traces.
+- The controller combines each provider's `visualizations` list in discovery order. Omitting the list has the same effect as publishing `[]`. With no views or RGB stream, Studio shows controls, resources and traces.
 
 ### Optional messages for HTML viewers
 
@@ -112,7 +141,7 @@ The laptop profile uses top-level `capabilities: all` to publish commands mapped
 
 | Operation | Reads | Writes |
 |---|---|---|
-| `aim_light_at` | `camera.rgb` | `lamp.motion` |
+| `look_at` | `camera.rgb` | `lamp.motion` |
 | `capture_frame` | `camera.rgb` | None |
 | `play_audio`, `stream_audio` | None | `audio.output` |
 | `greet_image` | `camera.rgb` | `lamp.motion`, `lamp.led` |
@@ -124,7 +153,7 @@ Image aiming checks the active frame dimensions and uses stored calibration. Eac
 
 Controller profiles select [registered behaviors](../src/behavior_controllers/behaviors/__init__.py). To expose one operation as a behavior, follow the [neutral declaration](../src/behavior_controllers/behaviors/neutral/behavior.py). The controller checks its dependency against the manifest and acquires the operation's resource claims. The shared handler forwards the behavior's validated arguments and polls the resulting handle.
 
-The laptop profile exposes `neutral` as a standalone behavior. The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls the same behavior as a child when needed. A precondition checks `lamp.state` before playback. Pointing also requires this `lamp-state.v1` stream to verify `is_neutral` after successful cleanup. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
+The laptop profile exposes `neutral` as a standalone behavior. The [dance setup](adding-a-behavior.md#set-up-a-dance-before-playback) calls the same behavior as a child when needed. A precondition checks `body.posture` before playback. Pointing also requires this `posture.v1` stream to verify `is_neutral` after successful cleanup. Behaviors such as `acknowledge` can also invoke operations directly through their handlers.
 
 A service connection can own multiple handles. Cancellation is scoped to one handle. Disconnecting cancels its active commands. Reading `lamp.state` does not block motion or lighting.
 
@@ -140,7 +169,7 @@ Each `sway` cycle takes empty arguments and returns a `playback.v1` handle. It s
 
 ## Session and operation lifecycle
 
-1. `provider.open()` is a context manager. Enter once per required provider after static validation. The lamp service opens selected devices at startup. Its in-process adapter opens each device on first use. Report failures with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
+1. `provider.open()` is a context manager. Enter once per required provider after static validation. The lamp service opens selected devices at startup. SO-101 opens its laptop devices on first use. Its arm session starts the simulation viewer or connects to the configured hardware. Report failures with the local cause and unwind partial initialization. The runtime closes sessions in reverse order after stopping workers.
 2. `session.latest(stream)` returns `(observed_at, payload)`. Use monotonic seconds in the controller clock domain. Callers treat samples as read-only. Never silently replace a missing sample with an empty success. Multiple readers use the same session.
 3. `session.start(name, arguments)` validates inputs and returns a handle. `handle.poll()` reports a dictionary with `status` and `result`. Status is `running`, `completed` or `cancelled`. Return the result with the first `completed` response. Immediate operations are complete on first poll. Report device errors by raising an exception.
 4. The controller arbitrates resource claims among its behaviors. A direct SDK command bypasses the controller and replaces the affected outputs, even across clients. A partially interrupted action remains running while its other outputs play, then reports `cancelled`. Background readers can call `latest` concurrently. No provider is allowed to move the body merely to validate an interface.
@@ -153,16 +182,20 @@ If `session.start()` raises before returning a handle, the adapter must unwind a
 
 The adapter can use a synchronous SDK stop or wait briefly for an explicit acknowledgement. If it cannot confirm release within a bounded time, raise an exception so the controller can report a cleanup failure. An SDK that only queues a stop and offers no way to confirm it needs additional support before the adapter can offer that cancellable operation.
 
-## Schema registry for the prototype
+## Payload schemas
+
+The [shared package](../behavior_adapter/README.md#shared-payload-schemas) defines the common IDs, JSON schemas and NumPy checks. Use these definitions in both adapter and behavior code. SDKs own hardware-specific extensions such as lamp joint limits and native diagnostic state. Controller-only outputs such as object tracks stay with their producing behaviors.
+
+The protocol version describes the wire format. Each provider's `version` describes the manifest format. A payload suffix such as `.v1` identifies its data contract. The resolver compares payload IDs exactly.
 
 | Schema ID | Meaning |
 |---|---|
 | `empty.v1` | Empty argument object |
-| `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. Only advertise this operation with a calibrated RGB camera. The simulator uses a fixed plane in the lamp base frame. |
+| `image-point.v1` | Normalized x and y from the top left, each 0 to 1, plus positive width-to-height aspect. The adapter maps this target to native motion. The lamp uses its camera calibration and the arm uses its own motion model. |
 | `joint-targets.v1` | Joint names and target angles in degrees in a joints object, with optional duration_s |
-| `greeting-target.v1` | A target object with base-frame x, y and z in metres |
 | `light.v1` | At least one of brightness from 0 to 1 and color as #RRGGBB |
 | `playback.v1` | SDK action name, duration_s and optional phase information. Poll for actual completion. |
+| `posture.v1` | Object with boolean `is_neutral` indicating the robot's neutral posture. Publish as `body.posture` alongside the detailed state stream. |
 | `lamp-state.v1` | Joint angles in degrees, motion, LED color and brightness, light effect, neutral flag and optional aim target |
 | `bgr8.v1` | Read-only H × W × 3 uint8 NumPy image in OpenCV BGR order |
 | `aligned-rgbd.v1` | `camera.rgbd` returns a BGR image and aligned H × W float32 depth in metres from one synchronized frameset |
@@ -179,8 +212,8 @@ The detector's `object-tracks.v1` is a behavior output. Its immutable scene carr
 
 ## Adding another provider
 
-Implement the three protocols, declare only supported operations and expose explicit claims. Return the provider from the adapter's connector. Test missing calibration, incorrect IDs, simultaneous claims, cancellation on shutdown and wrong schema IDs. See the [deployment tests](../tests/test_deployment.py) for an example that uses no lamp SDK.
+Implement the three protocols, declare only supported operations and expose explicit claims. Pass the provider to `RobotServer` alongside any other providers in the SDK service. Give each provider a unique name. Each stream and operation name must also be unique across the deployment. Test missing calibration, incorrect IDs, simultaneous claims, cancellation on shutdown and wrong schema IDs. See the [deployment tests](../tests/test_deployment.py) for an example that uses no lamp SDK.
 
-Run the [adapter conformance tests](../tests/test_adapter_contract.py) from the controller repository with `python -m unittest discover -s tests -p test_adapter_contract.py -v`. The cart fixture runs independently. The lamp fixture runs when the SDK is installed.
+Run the [adapter conformance tests](../tests/test_adapter_contract.py) from the controller repository with `uv run --locked python -m unittest discover -s tests -p test_adapter_contract.py -v`. The cart fixture runs independently. The lamp fixture runs when the SDK is installed.
 
 For an adapter with a readable stream and a cancellable operation, subclass `ProviderContract` and `unittest.TestCase` as in `CartContractTests`. Supply `robot_id`, a `make_provider()` factory, the expected `sensor` and `command` dependencies and valid `arguments`. Use a simulator with a command that stays running until stopped. The tests check stable discovery, claims, stream reads, cancellation scope and session reopening. Add device-specific tests for actual output release and any optional features you advertise.

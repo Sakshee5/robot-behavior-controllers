@@ -14,9 +14,13 @@ That’s what makes it possible to add a gesture without changing the music play
 
 [Quick start](#run-coordinated-behaviors) · [How it works](#how-behaviors-share-a-robot) · [Connect another robot](#how-another-robot-fits-in) · [Explore the docs](#explore-the-docs)
 
+## Try the SO-101 arm
+
+[Run the SO-101 simulator in Behavior Studio](docs/so101.md). Its [laptop profile](profiles/so101/laptop.yaml) uses the same face detection, greetings, object tracking and voice behaviors as Noodle.
+
 ## Meet Noodle
 
-The controller currently supports **[Noodle](https://github.com/Sakshee5/robot-lamp-sdk)**. The lamp moves and lights up in a 3D simulator. It sees, listens and plays sound through your computer’s webcam, microphone and speaker.
+The controller also supports **[Noodle](https://github.com/Sakshee5/robot-lamp-sdk)**. The lamp moves and lights up in a 3D simulator. It sees, listens and plays sound through your computer’s webcam, microphone and speaker.
 
 <p align="center">
   <a href="https://github.com/Sakshee5/robot-lamp-sdk">
@@ -39,19 +43,23 @@ Multiple behaviors can read the same input. Noodle’s face and object detectors
 
 ## How another robot fits in
 
+To run existing behaviors on a third robot, start its adapter service and add a [controller profile](docs/adapter-v1.md#serving-an-adapter) with enabled behaviors and coordination rules. The controller derives resolved rules from that profile and the adapter’s claims.
+
 The controller works with operations like `nod` and streams like `camera.rgb`. An **adapter** describes what a robot offers, including the resources each operation uses, and translates requests into calls to that robot’s SDK.
 
 ```mermaid
 flowchart LR
     music([Play music]) --> controller[Behavior controller]
     nod([Acknowledge]) --> controller
-    controller --> lamp[Lamp adapter] --> noodle[Noodle SDK]
-    controller -.-> other[Your adapter] -.-> sdk["Your robot’s SDK"]
+    controller --> client[behavior_adapter client]
+    client --> lamp[Lamp service] --> noodle[Noodle SDK]
+    client --> arm[SO-101 service] --> sim[SO-101 SDK]
+    client -.-> other[Your adapter] -.-> sdk["Your robot’s SDK"]
 ```
 
-The solid path shows Noodle’s integration. The dotted path shows where another robot could plug in. A third-party SDK can keep its own API and transport by implementing the [adapter contract](docs/adapter-v1.md) in a separate package.
+The controller and each SDK service run in separate Python environments. The [behavior_adapter package](behavior_adapter/) in this repository supplies the loopback client, server and manifest format. An SDK can use its own dependencies, including ROS or LeRobot, without installing them in the controller.
 
-For example, a second robot could nod with a different set of joints. If its adapter exposes a compatible `nod` operation, it can reuse **Acknowledge** unchanged. The behavior decides how many times to nod. Each SDK decides how to move its own hardware.
+For example, the SO-101 nods with its wrist and Noodle nods with its shade. Both adapters expose `nod` and reuse **Acknowledge** unchanged. The behavior decides how many times to nod. Each SDK decides how to move its own hardware.
 
 ## Run coordinated behaviors
 
@@ -63,7 +71,7 @@ After setup, start the SDK first. Wait for `READY`, then start the controller in
 
 | Terminal | Command |
 |---|---|
-| robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
+| robot_lamp_sdk | `uv run --no-project --isolated --python 3.12 --with-editable . --with-editable ../behavior_controllers/behavior_adapter robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
 Open [Behavior Studio](http://127.0.0.1:8765/). Choose **Play music**, leave **Sway when free** checked and select **Play offline demo**. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the tune continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.

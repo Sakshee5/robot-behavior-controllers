@@ -10,25 +10,27 @@ The steps below run Noodle’s [laptop profile](../profiles/lamp_noodle/laptop.y
 
 The controller installs independently of any robot SDK. For Noodle, keep the two checkouts side by side. The PowerShell commands below assume the folders are named `robot_lamp_sdk` and `behavior_controllers`.
 
+The lamp service and controller use separate Python environments. Both use the [shared protocol package](../behavior_adapter/). The service imports the lamp SDK. The controller requires no SDK installation. Neither process needs LeRobot.
+
 In [`robot_lamp_sdk`](https://github.com/Sakshee5/robot-lamp-sdk), install the simulator once.
 
 ```powershell
 npm.cmd --prefix sim ci --ignore-scripts
 ```
 
-In `behavior_controllers`, install the controller and the lamp adapter.
+In `behavior_controllers`, install the controller. The lockfile includes the local `behavior_adapter` package.
 
 ```powershell
-uv sync --inexact
-uv pip install -e ../robot_lamp_sdk
+uv sync --locked
 ```
 
-<details>
-<summary>What if the controller can’t find the lamp adapter?</summary>
+The launch command below installs the shared package alongside the lamp SDK in its own environment. If discovery fails, check that the service printed `READY`, the robot and profile names match and both terminals use the same robot service port.
 
-The launcher automatically loads the sole installed adapter. If several are installed, add `--adapter lamp` to the controller command. After an exact `uv sync`, reinstall the adapter or use `uv run --with-editable ../robot_lamp_sdk behaviors serve lamp_noodle/laptop` for a single run.
+To refresh the [offline lamp inventory](../profiles/lamp_noodle/laptop.manifest.json) after changing SDK capabilities, run this in the lamp repository.
 
-</details>
+```powershell
+uv run --no-project --isolated --python 3.12 --with-editable . --with-editable ../behavior_controllers/behavior_adapter robot check lamp_noodle/laptop --output ../behavior_controllers/profiles/lamp_noodle/laptop.manifest.json
+```
 
 ## Set up object detection
 
@@ -93,7 +95,7 @@ Exit any interactive Noodle prompt to release the devices. Start the SDK in one 
 
 | Terminal | Command |
 |---|---|
-| robot_lamp_sdk | `uv run robot serve lamp_noodle/laptop` |
+| robot_lamp_sdk | `uv run --no-project --isolated --python 3.12 --with-editable . --with-editable ../behavior_controllers/behavior_adapter robot serve lamp_noodle/laptop` |
 | behavior_controllers | `uv run behaviors serve lamp_noodle/laptop` |
 
 The SDK owns the devices and serves the simulator. The controller puts the simulator and controls together in [Behavior Studio](http://127.0.0.1:8765/). When you’re done, press Ctrl+C in each terminal.

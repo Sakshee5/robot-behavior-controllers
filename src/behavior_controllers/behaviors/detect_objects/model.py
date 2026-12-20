@@ -12,7 +12,7 @@ import numpy as np
 from ...schema.objects import TRACKABLE
 from .tracks import Box, Candidate
 
-# Zero-based YOLO class indices. The lamp calls COCO's cup class "mug".
+# Zero-based YOLO class indices. The shared object vocabulary calls COCO's cup class "mug".
 COCO_LABELS = (
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
     "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",

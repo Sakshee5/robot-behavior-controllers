@@ -4,7 +4,6 @@ from collections import deque
 from copy import deepcopy
 
 from ..schema.lifecycle import Phase
-from ..schema.triggers import EXPLICIT
 
 
 class Ticket:
@@ -35,8 +34,7 @@ class Requests:
         self.pending = deque()
 
     def commands(self, source):
-        return {name: entry.spec for name, entry in self.runtime.plan.entries.items()
-                if name in source.spec.communication.delegates and EXPLICIT in entry.spec.activation.triggers}
+        return {name: self.runtime.plan.entries[name].spec for name in source.spec.communication.delegates}
 
     def active(self, source):
         return (self.runtime.ready and not source.cancel_reason and not source.paused

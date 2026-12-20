@@ -4,7 +4,8 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from ..runtime.validation import validate_payload
+from behavior_adapter.schemas.validation import validate_payload
+
 from ..schema.objects import TRACKABLE
 from .sleep import HH_MM
 

@@ -22,6 +22,7 @@ To stop an active root run, post `{"run_id":"your-run-id"}` to `/api/v1/actions/
 | Request | Result |
 |---|---|
 | GET /api/v1/actions | Robot ID, config, visualizations, provider manifests, resolved behavior declarations and launch order |
+| GET /api/v1/camera.jpg | Local Studio feed when `camera_preview` is true. Send the current `catalog_id` as `X-Catalog-Id`. Frames are unavailable during sleep and when stale. |
 | GET /api/v1/state | Readiness, active runs, claims and simulated pose. Add `?pose=0` to skip reading the pose. |
 | GET /api/v1/resources | Owners per local resource |
 | POST /api/v1/actions/run_behavior | Start an `explicit` behavior directly from Studio or another API client |

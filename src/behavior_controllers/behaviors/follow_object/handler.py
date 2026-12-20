@@ -64,7 +64,7 @@ class Follow(BehaviorHandler):
 
     def steer(self, point):
         self.close()
-        self.operation = self.ctx.start("aim_light_at", point)
+        self.operation = self.ctx.start("look_at", point)
         self.point = point
 
     def lend(self, resources, enabled):

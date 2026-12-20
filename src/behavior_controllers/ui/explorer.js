@@ -3,7 +3,6 @@
 const $ = id => document.getElementById(id);
 const {robot, config, entries, matrix} = JSON.parse($("catalog").textContent);
 const specs = Object.values(entries);
-const initial = entries.follow_object || specs.find(s => s.execution.composition || s.lifecycle.setup) || specs[0];
 const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
 const readable = name => name.replaceAll("_", " ").replaceAll(".", " ");
 const title = s => s.presentation.title || capitalize(readable(s.name));
@@ -11,6 +10,7 @@ const keys = Object.keys;
 const pairs = Object.entries;
 const privateChild = s => s.activation.triggers.every(t => t.kind === "child");
 const onDemand = s => s.activation.triggers.some(t => t.kind === "explicit");
+const initial = specs.find(onDemand) || specs[0];
 const stepPhase = {setup:"preparing", execution:"running", cleanup:"finalizing", recovery:"recovering"};
 const href = path => "#flow/" + path.map(encodeURIComponent).join("/");
 const route = s => href([s.name, "validating"]);
@@ -69,12 +69,7 @@ function icon(key) {
   return svg;
 }
 
-function symbol(s) {
-  const groups = {Reminders:"clock", Light:"light", Gestures:"nod", Poses:"home", Rest:"moon"};
-  const names = {detect_objects:"detect", detect_face:"detect", neutral:"home", point_at_object:"target",
-    scheduler:"clock", voice_session:"voice", greet_person:"nod", set_light:"light"};
-  return s.presentation.icon || names[s.name] || groups[s.presentation.group] || "step";
-}
+const symbol = s => s.presentation.icon || "step";
 
 function button(label, action, cls = "", image) {
   const item = el("button", cls, label);
@@ -126,55 +121,17 @@ function tree(step, path) {
     return el("div", "child", child, ...info.map(note));
   }
   const condition = step.condition?.reason || "";
-  const when = {needs_neutral:"the lamp isn’t neutral", moved:"the lamp moved", waking:"waking up"};
   const labels = {
     sequence:"In order", parallel:"Together, all must succeed", race:"First success wins",
-    fallback:"Try in order until one succeeds", when:"If " + (when[condition] || readable(condition)),
+    fallback:"Try in order until one succeeds", when:"If " + readable(condition),
     retry:"Up to " + step.limit + " attempts", loop:"While " + readable(condition) + " (up to " + step.limit + ")",
   };
   return el("div", "children", note(labels[step.kind]), ...step.steps.map(part => tree(part, path)));
 }
 
-function question(s, {reason}) {
-  const c = s.configuration.values;
-  const fresh = c.fresh_s;
-  const questions = {
-    not_neutral:"Is the lamp in its neutral pose?",
-    stale_detections:fresh == null ? "Are detections fresh?" : "Are detections at most " + fresh + " s old?",
-    target_unavailable:"Is the selected object in view?", ambiguous_target:"Is there at most one match?",
-    target_lost:c.lost_s == null ? "Is the original track still available?" :
-      "Was the original target seen within " + c.lost_s + " s?",
-    detector_stalled:c.max_scene_age_s == null ? "Is the detector still updating?" :
-      "After the first frame, is the scene at most " + c.max_scene_age_s + " s old?",
-    stale_face:c.max_age_s == null ? "Is the face data fresh?" : "Is the face data at most " + c.max_age_s + " s old?",
-    face_unavailable:"Is a face in view?", ambiguous_face:"Is there just one face?",
-    stale_idle_period:"Has motion stayed free since the idle request?",
-  };
-  // Unknown reasons describe failures, so avoid guessing their polarity.
-  return Object.hasOwn(questions, reason) ? questions[reason] : "Did the check pass without “" + readable(reason) + "”?";
-}
-
-const resource = key => ({
-  "camera.rgb":"Camera", "lamp.motion":"Lamp motion", "lamp.led":"Light",
-  "audio.output":"Speaker", "audio.input":"Microphone",
-})[key] || capitalize(readable(key));
+const resource = key => capitalize(readable(key));
 const resources = names => names.map(resource).join(", ");
 const ready = s => s.dependencies.services.map(d => d.name);
-
-function action(s) {
-  if (s.name.startsWith("dance_")) return "Move and flash the light in time with the music";
-  const actions = {
-    acknowledge:"Nod the shade and return to the starting angle", blink:"Flash the light, then restore brightness",
-    follow_object:"Keep the beam aimed at the moving object", point_at_object:"Aim at the selected object and hold briefly",
-    detect_objects:"Update object tracks as camera frames arrive", detect_face:"Look for faces and signal new encounters",
-    voice_session:"Listen, respond and request actions", play_music:"Play the selected recording",
-    capture_frame:"Take a fresh snapshot", rest:"Pause camera and voice during sleep",
-    scheduler:"Watch for idle time, sleep and reminders", search_music:"Find matching recordings",
-    set_light:"Change brightness or color", cancel_reminder:"Cancel the selected reminder",
-    set_reminder:"Save the message and schedule", list_reminders:"List reminders in delivery order",
-  };
-  return actions[s.name] || s.description?.split(". ")[0] || title(s);
-}
 
 function sources(t) {
   return t.source ? [t.source] : specs.filter(s => Object.hasOwn(s.communication.emits, t.event)).map(s => s.name);
@@ -243,7 +200,6 @@ function attachBranches(s, child, request, acquire, run) {
   const inputs = s.interface.arguments?.required || [];
   if (inputs.length) request.card.lastChild.append(el("small", "", "Required input · " +
     inputs.map(k => s.interface.arguments.properties?.[k]?.title || readable(k)).join(", ")));
-  if (s.name === "play_music") request.card.lastChild.append(note("Choose a recording or the local demo."));
   const producers = ready(s);
   if (producers.length) branch(request, "left", "resource", "Must stay ready", producers.length,
     links("From request through execution", producers), note("If a dependency stops, this run fails."));
@@ -332,14 +288,15 @@ function flow(s, path, child) {
   }
   function check(id, label, checks, fail) {
     if (!checks.length) return;
-    const questions = checks.map(c => {
+    const failures = checks.map(c => {
       const scope = c.on && c.on.length < 3 ? "On " + c.on.join(" or ") + " · " : "";
-      return note(scope + question(s, c));
+      const reason = s.interface.failures[c.reason] || readable(c.reason);
+      return note(scope + "Failure · " + reason);
     });
-    const stage = add(id, "diamond", label, ...questions);
-    if (id === "post" || id === "verify") stage.questions = questions;
+    const stage = add(id, "diamond", label, ...failures);
+    if (id === "post" || id === "verify") stage.failures = failures;
     stage.row.classList.add("check");
-    stage.row.append(el("small", "failure", "No → " + fail));
+    stage.row.append(el("small", "failure", "Fail → " + fail));
     return stage;
   }
   function calls(id, image, label, step, phase) {
@@ -351,7 +308,11 @@ function flow(s, path, child) {
   if (s.lifecycle.setup) calls("setup", "branch", "Setup", s.lifecycle.setup, "preparing");
   check("after", "Before execution", s.lifecycle.preconditions.filter(c => c.check_at.includes("before_execution")), "Cleanup");
   const run = s.execution.composition ? calls("run", "play", "Execution", s.execution.composition, "running") :
-    add("run", symbol(s), "Execution", note(action(s)));
+    add("run", symbol(s), "Execution");
+  for (const [label, items] of [["Operations", s.dependencies.operations], ["Streams", s.dependencies.streams]]) {
+    const names = items.filter(d => d.resolved.available).map(d => d.name);
+    if (names.length) run.card.lastChild.append(note(label + " · " + names.join(", ")));
+  }
   const details = [];
   if (s.timeouts.execution_s != null) details.push(note("Time limit from request · " + s.timeouts.execution_s + " s"));
   for (const [key, value] of pairs(s.configuration.values))
@@ -379,7 +340,7 @@ function flow(s, path, child) {
   if (s.lifecycle.recovery) {
     post.row.classList.add("split");
     const recovery = calls("recovery", "again", "Recovery", s.lifecycle.recovery, "recovering");
-    recovery.row.append(el("span", "bypass", "Yes"));
+    recovery.row.append(el("span", "bypass", "Pass"));
     check("verify", "Verify again", s.lifecycle.postconditions, "Get help");
   }
   const release = add("release", "finish", required.length || keys(r.optional).length ? "Release resources" : "Finish",
@@ -401,8 +362,8 @@ function flow(s, path, child) {
         } else choice("Next");
         break;
       case "before":
-        choice("Yes");
-        choice("No", "end", "Declined before reserving resources", "negative");
+        choice("Pass");
+        choice("Fail", "end", "Declined before reserving resources", "negative");
         break;
       case "acquire":
         choice(required.length ? "Available" : "Next");
@@ -411,8 +372,8 @@ function flow(s, path, child) {
         if (required.length) choice(!child && r.policy.wait ? "Wait expires" : "Busy", "end", "No resources acquired. Skip cleanup.", "negative");
         break;
       case "after":
-        choice("Yes");
-        choice("No", "cleanup", "Failed before execution", "negative");
+        choice("Pass");
+        choice("Fail", "cleanup", "Failed before execution", "negative");
         break;
       case "run":
         choice(s.lifecycle.invariants.length ? "Check conditions" : exit, next, s.lifecycle.invariants.length ? "" : stopped);
@@ -420,17 +381,17 @@ function flow(s, path, child) {
         if (routes.stop) choice("Interrupt", "stop", "", "negative");
         break;
       case "guard":
-        choice("Yes, repeat", "run");
-        choice(ongoing ? "Yes, stop" : "Yes, done", "cleanup", stopped);
-        choice("No", "cleanup", "Failed during execution", "negative");
+        choice("Pass, repeat", "run");
+        choice(ongoing ? "Pass, stop" : "Pass, done", "cleanup", stopped);
+        choice("Fail", "cleanup", "Failed during execution", "negative");
         break;
       case "post":
-        choice("Yes", "release");
-        choice("No", s.lifecycle.recovery ? "recovery" : "release", s.lifecycle.recovery ? "Failed final check" : "Assistance required", "negative");
+        choice("Pass", "release");
+        choice("Fail", s.lifecycle.recovery ? "recovery" : "release", s.lifecycle.recovery ? "Failed final check" : "Assistance required", "negative");
         break;
       case "verify":
-        choice("Yes", "release", "State restored. The run still failed.");
-        choice("No", "release", "Assistance required", "negative");
+        choice("Pass", "release", "State restored. The run still failed.");
+        choice("Fail", "release", "Assistance required", "negative");
         break;
       case "recovery":
         choice("Verify again");
@@ -502,11 +463,11 @@ function flow(s, path, child) {
     result.remove();
     choices.remove();
     for (const stage of stages) {
-      if (stage.questions) {
-        stage.questions.forEach((node, i) => {
+      if (stage.failures) {
+        stage.failures.forEach((node, i) => {
           node.hidden = !!current?.exitKind && !s.lifecycle.postconditions[i].on.includes(current.exitKind);
         });
-        stage.row.hidden = stage.questions.every(node => node.hidden);
+        stage.row.hidden = stage.failures.every(node => node.hidden);
       }
       stage.row.classList.toggle("passed", history.some(h => h.id === stage.id));
       stage.row.classList.remove("current");
@@ -599,14 +560,7 @@ function selectBehavior() {
   }
   const duration = {ongoing:"Until stopped", immediate:"Immediate", finite:"Runs once"};
   intro.append(el("h1", "", icon(symbol(s)), title(s), el("small", "", duration[s.execution.type])));
-  if (s.description) {
-    const summary = {
-      rest:"Pause camera and voice while the lamp sleeps.", play_music:"Play a chosen recording through the speaker, with optional swaying.",
-      capture_frame:"Take a snapshot while the camera frame is fresh.", cancel_reminder:"Cancel a reminder and any future repeats.",
-      set_light:"Change the light level, color or both.", set_reminder:"Save a one-time or repeating reminder.",
-    };
-    intro.append(note(summary[s.name] || s.description.split(/(?<=\.) /)[0]));
-  }
+  if (s.description) intro.append(note(s.description));
   document.title = title(s) + " · Behavior explorer";
   flow(s, path, child);
   $("diagram").scrollTop = 0;

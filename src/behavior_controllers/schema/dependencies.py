@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
+from behavior_adapter import schemas
+
 Requirement = Literal["required", "optional"]
 
 
@@ -16,7 +18,7 @@ class DependencyCheck:
     acquisition: Requirement = "required"
 
 
-def operation(name, *, output, access, input="empty.v1", metadata=None,
+def operation(name, *, output, access, input=schemas.EMPTY, metadata=None,
               availability: Requirement = "required", acquisition: Requirement = "required"):
     """Availability checks the interface at resolution. Acquisition reserves its resources at runtime."""
     return DependencyCheck("operations", name, output, input, access, metadata, availability, acquisition)
@@ -26,9 +28,9 @@ def stream(name, output, *, metadata=None):
     return DependencyCheck("streams", name, output, access="read", metadata=metadata)
 
 
-def shared_session(capability):
-    """Require a single active provider advertising this session capability."""
-    return DependencyCheck("shared_session", capability)
+def all_sessions(capability):
+    """Require this session capability on every provider used by the plan."""
+    return DependencyCheck("all_sessions", capability)
 
 
 def ready(name, output):

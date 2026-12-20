@@ -1,0 +1,331 @@
+{
+  "protocol": 1,
+  "robot_id": "lamp_noodle",
+  "config": "laptop",
+  "providers": [
+    {
+      "version": 1,
+      "robot_id": "lamp_noodle",
+      "provider": "robot",
+      "rest_control": true,
+      "resources": [
+        "lamp.motion",
+        "lamp.led",
+        "lamp.state",
+        "camera.rgb",
+        "audio.input",
+        "audio.output"
+      ],
+      "streams": {
+        "lamp.state": {
+          "output": "lamp-state.v1",
+          "claims": {
+            "lamp.state": "read"
+          },
+          "role": "state"
+        },
+        "camera.rgb": {
+          "output": "bgr8.v1",
+          "claims": {
+            "camera.rgb": "read"
+          }
+        },
+        "audio.input": {
+          "output": "mono-f32.v1",
+          "claims": {
+            "audio.input": "read"
+          },
+          "sample_rate": 48000,
+          "ordered": true
+        },
+        "body.posture": {
+          "output": "posture.v1",
+          "claims": {
+            "lamp.state": "read"
+          }
+        }
+      },
+      "operations": {
+        "move_joints": {
+          "input": "joint-targets.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Move selected joints to absolute angles in degrees.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "joints": {
+                "type": "object",
+                "properties": {
+                  "base.yaw": {
+                    "type": "number",
+                    "minimum": -148.96902673401405,
+                    "maximum": 148.96902673401405,
+                    "title": "Base yaw (degrees)",
+                    "examples": [
+                      10
+                    ]
+                  },
+                  "shoulder.pitch": {
+                    "type": "number",
+                    "minimum": -42.97183463481174,
+                    "maximum": 60.160568488736445,
+                    "title": "Shoulder pitch (degrees)"
+                  },
+                  "elbow.pitch": {
+                    "type": "number",
+                    "minimum": -105.99719209920231,
+                    "maximum": 22.918311805232932,
+                    "title": "Elbow pitch (degrees)"
+                  },
+                  "neck.yaw": {
+                    "type": "number",
+                    "minimum": -77.34930234266115,
+                    "maximum": 77.34930234266115,
+                    "title": "Neck yaw (degrees)"
+                  },
+                  "head.pitch": {
+                    "type": "number",
+                    "minimum": -51.56620156177409,
+                    "maximum": 40.10704565915762,
+                    "title": "Head pitch (degrees)"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false,
+                "minProperties": 1
+              },
+              "duration_s": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60,
+                "title": "Duration (seconds)",
+                "description": "Defaults to 0.5 seconds. Joint speed limits can extend the movement."
+              }
+            },
+            "required": [
+              "joints"
+            ],
+            "additionalProperties": false,
+            "minProperties": 0
+          }
+        },
+        "look_at": {
+          "input": "image-point.v1",
+          "output": "playback.v1",
+          "claims": {
+            "camera.rgb": "read",
+            "lamp.motion": "write"
+          },
+          "description": "Orient the shade toward a normalized image point."
+        },
+        "set_light": {
+          "input": "light.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.led": "write"
+          },
+          "description": "Set bulb brightness from 0 to 1, its RGB hex color, or both. Omitted settings keep their current values.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "brightness": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "examples": [
+                  0.5
+                ],
+                "description": "0 is off and 1 is full brightness."
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": "Enter a hex color such as #ffdc9e for warm white."
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "minProperties": 1
+          }
+        },
+        "stop": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write",
+            "lamp.led": "write",
+            "audio.output": "write"
+          },
+          "description": "Hold the current pose and brightness and stop speaker playback."
+        },
+        "nod": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Dip the shade and lift it back in acknowledgment."
+        },
+        "stand": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Straighten up and hold the upright pose."
+        },
+        "neutral": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Return to the resting pose and hold it."
+        },
+        "droop": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Lower the shade into a slouch and hold it."
+        },
+        "spin": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Move to neutral, sweep the base left and right, then return to neutral."
+        },
+        "dance_gangnam": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write",
+            "lamp.led": "write",
+            "audio.output": "write"
+          },
+          "description": "Dance the Gangnam Style hook with bouncing side steps and flashes of light."
+        },
+        "dance_uptown_funk": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write",
+            "lamp.led": "write",
+            "audio.output": "write"
+          },
+          "description": "Dance to Uptown Funk with sharp turns and pink, gold and blue light."
+        },
+        "dance_stayin_alive": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write",
+            "lamp.led": "write",
+            "audio.output": "write"
+          },
+          "description": "Dance to Stayin' Alive with disco turns, pointing poses and colored light."
+        },
+        "excited": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Tuck down, spring up and perk the shade in delight."
+        },
+        "curious": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Glance sideways, pause and lean in for a closer look."
+        },
+        "shy": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write",
+            "lamp.led": "write"
+          },
+          "description": "Turn away and dim, then peek back as the light returns."
+        },
+        "idle_shift": {
+          "input": "idle-shift.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Make a small spontaneous glance, sway, fidget or stretch and settle back."
+        },
+        "sway": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.motion": "write"
+          },
+          "description": "Sway gently from the current pose and settle back."
+        },
+        "blink": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.led": "write"
+          },
+          "description": "Flash off and on, then restore the starting brightness."
+        },
+        "pulse": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "lamp.led": "write"
+          },
+          "description": "Fade to dark, up to full, then back to the starting brightness."
+        },
+        "capture_frame": {
+          "input": "empty.v1",
+          "output": "timestamped-png.v1",
+          "claims": {
+            "camera.rgb": "read"
+          },
+          "description": "Encode the latest camera frame as a timestamped PNG."
+        },
+        "greet_image": {
+          "input": "image-point.v1",
+          "output": "playback.v1",
+          "claims": {
+            "camera.rgb": "read",
+            "lamp.motion": "write",
+            "lamp.led": "write"
+          },
+          "description": "Turn toward a normalized image point, blink, then return to rest."
+        },
+        "stream_audio": {
+          "input": "empty.v1",
+          "output": "audio-stream.v1",
+          "claims": {
+            "audio.output": "write"
+          },
+          "description": "Start a bounded, appendable mono playback stream.",
+          "sample_rate": 48000,
+          "drainable": true
+        },
+        "play_audio": {
+          "input": "mono-f32.v1",
+          "output": "empty.v1",
+          "claims": {
+            "audio.output": "write"
+          },
+          "description": "Play mono samples at the configured speaker rate.",
+          "sample_rate": 48000
+        }
+      }
+    }
+  ]
+}

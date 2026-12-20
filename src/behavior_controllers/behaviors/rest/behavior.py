@@ -8,7 +8,7 @@ from ...schema.behavior import (
     Timeouts,
 )
 from ...schema.composition import Call, Condition, when
-from ...schema.dependencies import Dependencies, shared_session
+from ...schema.dependencies import Dependencies, all_sessions
 from ...schema.triggers import EXPLICIT, on_event
 from .handler import Rest
 
@@ -37,7 +37,7 @@ SPEC = Behavior(
             ],
         },
     ),
-    dependencies=Dependencies(checks=(shared_session("rest_control"),)),
+    dependencies=Dependencies(checks=(all_sessions("rest_control"),)),
     lifecycle=Lifecycle(
         setup=Call("droop"),
         cleanup=when(Condition("waking", lambda h: not h.ctx.runtime.closing), Call("neutral")),

@@ -1,11 +1,19 @@
 """One live conversation retains microphone input during speaker loans."""
 
-from ...schema.behavior import Communication, Interface, Timeouts, launch_service, seconds, settings
+from behavior_adapter import schemas
+
+from ...schema.behavior import (
+    Communication,
+    Interface,
+    Timeouts,
+    launch_service,
+    seconds,
+    settings,
+)
 from ...schema.dependencies import Dependencies, operation, stream
 from ...schema.triggers import on_event
 from .handler import VoiceSession
-
-SAMPLE_RATE = {"type": "integer", "minimum": 1}
+from .live import PERSONALITIES
 
 SPEC = launch_service(
     name="voice_session",
@@ -19,6 +27,8 @@ SPEC = launch_service(
         }
     ),
     configuration=settings(
+        identity={"type": "string", "minLength": 1, "maxLength": 300, "default": "a robot"},
+        personality={"type": "string", "enum": sorted(PERSONALITIES), "default": "playful"},
         max_face_age_s=seconds(2),
         max_object_age_s=seconds(2),
         reconnects={"type": "integer", "minimum": 0, "default": 2},
@@ -27,22 +37,16 @@ SPEC = launch_service(
         streams=(
             stream(
                 "audio.input",
-                "mono-f32.v1",
-                metadata={
-                    "required": ["ordered", "sample_rate"],
-                    "properties": {"ordered": {"const": True}, "sample_rate": SAMPLE_RATE},
-                },
+                schemas.MONO_F32,
+                metadata=schemas.audio_metadata(ordered=True),
             ),
         ),
         operations=(
             operation(
                 "stream_audio",
-                output="audio-stream.v1",
+                output=schemas.AUDIO_STREAM,
                 access="write",
-                metadata={
-                    "required": ["sample_rate"],
-                    "properties": {"sample_rate": SAMPLE_RATE},
-                },
+                metadata=schemas.audio_metadata(),
             ),
         ),
     ),

@@ -18,20 +18,25 @@ class Profile:
     interrupts: tuple[Interrupt, ...] = ()
     sleep: SleepWindow = SleepWindow()
     config: str | None = None
-    overrides: dict[str, dict] = field(default_factory=dict)
+    settings: dict[str, dict] = field(default_factory=dict)
 
 
-def profile(path):
+def profile_path(path):
     path = Path(path)
     if len(path.parts) == 2 and path.suffix in ("", ".yaml") and not path.is_file():
         path = Path("profiles") / path.with_suffix(".yaml")
+    return path
+
+
+def profile(path):
+    path = profile_path(path)
     robot = path.parent.name
     if not re.fullmatch("[a-z][a-z0-9_]*", robot) or path.suffix != ".yaml":
         raise ValueError("Expected <robot_id>/<name>.yaml")
     data = yaml.safe_load(path.read_text(encoding="utf8"))
     if not isinstance(data, dict):
         raise ValueError("Expected a profile mapping with a behaviors list")
-    unknown = data.keys() - {"behaviors", "loans", "interrupts", "sleep", "overrides"}
+    unknown = data.keys() - {"behaviors", "loans", "interrupts", "sleep", "settings"}
     if unknown:
         raise ValueError(f"Unknown profile fields: {', '.join(sorted(map(str, unknown)))}")
     sleep = SleepWindow.parse(data.get("sleep", {}))
@@ -51,12 +56,12 @@ def profile(path):
         raise ValueError("Duplicate behavior")
     if sleep.enabled and not {"scheduler", "rest"} <= set(names):
         raise ValueError("Scheduled sleep requires scheduler and rest")
-    overrides = data.get("overrides", {})
-    if not isinstance(overrides, dict) or any(
-        name not in names or not isinstance(values, dict) for name, values in overrides.items()
+    settings = data.get("settings", {})
+    if not isinstance(settings, dict) or any(
+        name not in names or not isinstance(values, dict) for name, values in settings.items()
     ):
-        raise ValueError("Expected overrides mapping enabled behaviors to configuration values")
-    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep, path.stem, overrides)
+        raise ValueError("Expected settings mapping enabled behaviors to configuration values")
+    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep, path.stem, settings)
 
 
 def _rules(data, field, required, optional=frozenset()):

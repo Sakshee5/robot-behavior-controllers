@@ -2,20 +2,24 @@
 
 from pathlib import Path
 
-from .adapters.discovery import connector
+from behavior_adapter import connect, load_manifest
+
 from .behaviors import CATALOG
 from .behaviors.detect_objects.model import Yolo26
-from .profiles import Profile, profile
+from .profiles import Profile, profile, profile_path
 from .runtime.dependency_resolver import resolve
 
 DEFAULT_MODEL = Path("assets/models/yolo26s.onnx")
 GPU_MODEL = Path("assets/models/yolo26x.onnx")
 
 
-def build(path, *, model=None, robot_port=8764, adapter=None):
+def build(path, *, model=None, robot_port=8764, manifest=None):
     deployment = profile(path)
-    connect = connector(adapter)
-    providers = connect(deployment.robot, robot_port, config=deployment.config)
+    if robot_port is None or manifest is not None:
+        source = manifest or profile_path(path).with_suffix(".manifest.json")
+        providers = load_manifest(source, deployment.robot, deployment.config)
+    else:
+        providers = connect(deployment.robot, robot_port, config=deployment.config)
     return plan_from_profile(deployment, providers, model)
 
 
@@ -23,14 +27,14 @@ def plan_from_profile(deployment: Profile, providers, model=None):
     """Use the same profile settings for live and offline providers."""
     plan, factory = plan_for(
         deployment.robot, deployment.names, providers, model,
-        loans=deployment.loans, interrupts=deployment.interrupts, overrides=deployment.overrides,
+        loans=deployment.loans, interrupts=deployment.interrupts, settings=deployment.settings,
     )
     plan.config = deployment.config
     plan.sleep = deployment.sleep
     return plan, factory
 
 
-def plan_for(robot, names, providers, model=None, *, loans=(), interrupts=(), overrides=None):
+def plan_for(robot, names, providers, model=None, *, loans=(), interrupts=(), settings=None):
     names = tuple(names)
     cpu_fallback = None
     if "detect_objects" in names and model is None:
@@ -40,5 +44,5 @@ def plan_for(robot, names, providers, model=None, *, loans=(), interrupts=(), ov
         if not model.is_file():
             raise ValueError(f"Detection needs {model.as_posix()} or --model PATH. See README.md for setup.")
     plan = resolve(robot, names, CATALOG, providers, {"model": lambda check: Path(model).is_file()},
-                   loans=loans, interrupts=interrupts, overrides=overrides)
+                   loans=loans, interrupts=interrupts, settings=settings)
     return plan, lambda: Yolo26(model, cpu_fallback=cpu_fallback)

@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from unittest.mock import Mock
 
+from behavior_adapter import schemas
 from behavior_controllers.behaviors.idle_motion import SPEC as IDLE
 from behavior_controllers.behaviors.scheduler import SPEC as SCHEDULER
 from behavior_controllers.explorer import catalog
@@ -78,8 +79,8 @@ class OptionalTests(unittest.TestCase):
             "aim": {"c": "read", MOTION: "write"}, "watch": {"c": "read", "b": "write"},
             "camera": {"c": "write"},
         }
-        ops = {name: dict(input="empty.v1", output="out", claims=group) for name, group in claims.items()}
-        ops["idle_shift"] = dict(input="idle-shift.v1", output="playback.v1", claims=claims["move"])
+        ops = {name: dict(input=schemas.EMPTY, output="out", claims=group) for name, group in claims.items()}
+        ops["idle_shift"] = dict(input=schemas.IDLE_SHIFT, output=schemas.PLAYBACK, claims=claims["move"])
         self.device.describe.return_value = dict(
             version=1, robot_id="optional", provider="device", resources=[MOTION, "a", "b", "c"],
             operations=ops, streams={},

@@ -1,0 +1,52 @@
+sleep:
+  enabled: true
+  start: "23:00"
+  end: "07:00"
+  inactivity_timeout_s: 600
+
+settings:
+  voice_session:
+    personality: playful
+    identity: SO-101, a desktop robot arm with an expressive wrist and gripper
+
+behaviors:
+  - acknowledge
+  - capture_frame
+  - curious
+  - detect_face
+  - detect_objects
+  - droop
+  - excited
+  - follow_object
+  - greet_person
+  - idle_motion
+  - play_music
+  - search_music
+  - point_at_object
+  - rest
+  - set_reminder
+  - list_reminders
+  - cancel_reminder
+  - neutral
+  - scheduler
+  - shy
+  - stand
+  - voice_session
+
+loans:
+  - lender: follow_object
+    borrower: &gestures [acknowledge, curious, excited, greet_person, shy]
+  - lender: voice_session
+    borrower: play_music
+
+interrupts:
+  - requester: *gestures
+    owner: idle_motion
+    automatic: true
+  - requester: &direct [neutral, stand, droop]
+    owner: [idle_motion, follow_object]
+  - requester: *direct
+    owner: *gestures
+  - requester: [point_at_object, follow_object]
+    owner: idle_motion
+    automatic: true

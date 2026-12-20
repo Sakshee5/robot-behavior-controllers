@@ -1,3 +1,35 @@
+async function cameraPreview(surface, catalogId) {
+  const image = new Image();
+  image.alt = 'Live camera preview';
+  const status = document.createElement('span');
+  status.className = 'camera-status';
+  status.textContent = 'Connecting';
+  surface.append(image, status);
+  while (image.isConnected) {
+    let delay = 500;
+    if (!document.hidden && surface.clientWidth) {
+      try {
+        const response = await fetch('/api/v1/camera.jpg', {
+          headers: {'X-Catalog-Id': catalogId}, signal: AbortSignal.timeout(2500)
+        });
+        if (!response.ok) throw Error('Camera unavailable');
+        const url = URL.createObjectURL(await response.blob());
+        try {
+          image.src = url;
+          await image.decode();
+        } finally { URL.revokeObjectURL(url); }
+        status.textContent = 'Live';
+        delay = 80;
+      } catch {
+        image.removeAttribute('src');
+        status.textContent = 'Camera unavailable';
+      }
+    }
+    status.classList.toggle('live', image.hasAttribute('src'));
+    await new Promise(resolve => setTimeout(resolve, delay));
+  }
+}
+
 // Only shared embeds use the layout protocol. Regular HTML and images fit
 // their panels directly and need no knowledge of Behavior Studio.
 export function createViews(workspace, icon) {
@@ -69,7 +101,9 @@ export function createViews(workspace, icon) {
       reset.replaceChildren(icon('reset'));
       reset.hidden = !view.controls?.includes('reset_view');
       reset.onclick = null;
-      if (view.type === 'image') {
+      if (view.type === 'camera') {
+        cameraPreview(surface, view.catalogId);
+      } else if (view.type === 'image') {
         const image = document.createElement('img');
         image.alt = view.title;
         image.onerror = () => image.replaceWith('Image unavailable');
@@ -91,7 +125,10 @@ export function createViews(workspace, icon) {
     focus(null);
   }
 
-  function setup(views) {
+  function setup(views, catalogId) {
+    if (catalogId) views = [...views, {
+      type:'camera', title:'Camera preview', icon:'video', placement:'secondary', catalogId
+    }];
     selected.clear();
     let main = views.filter(view => view.placement === 'primary');
     const extras = views.filter(view => view.placement === 'secondary');

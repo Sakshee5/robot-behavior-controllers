@@ -18,9 +18,9 @@ Pass all fields by keyword, including `name`. Every behavior declares `name` and
 | `execution` | Choose one `handler` class or `composition` tree. The `type` defaults to `finite`. An `immediate` handler must return a result on its first poll. Use `ongoing` for work that usually continues until stopped. |
 | `activation.triggers` | Defaults to `(EXPLICIT,)`. Add child calls and events explicitly. Launch services use `(LAUNCH,)` alone. |
 | `interface` | JSON schemas for `arguments` and the final `result`. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. `failures` explains behavior-specific reason codes. |
-| `configuration` | `schema` holds constraints and defaults. `values` holds validated settings for this deployment. See [profile overrides](adding-a-behavior.md#validate-settings-and-override-them). |
+| `configuration` | `schema` holds constraints and defaults. `values` holds validated settings for this deployment. See [profile settings](adding-a-behavior.md#validate-settings-and-override-them). |
 | `dependencies` | Group SDK calls in `operations`, readable feeds in `streams`, live producers in `services`, and shared-session or deployment checks in `checks`. See [optional operations](#optional-operations). |
-| `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. `delegates` lists independent behaviors a launch service can request. |
+| `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. `delegates` lists independent behaviors a launch service can request. The resolved list contains only enabled behaviors that accept explicit requests. |
 | `resources.policy` | Choose whether to wait for busy resources and whether to yield to optional effects. Resolution adds claims and permissions. |
 | `concurrency` | `policy` handles duplicate starts. `max_instances` limits simultaneous runs of the same behavior. Defaults are `reject` and one instance. |
 | `lifecycle` | `preconditions`, `invariants` and `postconditions` are tuples of named predicates. `setup`, `cleanup` and `recovery` can call child behaviors with either main implementation. |
@@ -97,7 +97,7 @@ Deadlines are cooperative. The work budget starts at creation and includes admis
 
 `Condition(..., on=("success",))` checks only a successful run after cleanup. The other choices are `"failure"` and `"cancellation"`. Omit `on` to check all three acquired exits. Cleanup errors count as failures. A request rejected before acquisition has no exit checks.
 
-[Pointing](../src/behavior_controllers/behaviors/point_at_object/behavior.py) still asks `neutral` to run in cleanup if it moved. On success, it also reads `lamp.state` to verify the final pose. Cancellation skips that success check. An unverified successful return requires assistance. The controller never commands an extra move just to retry a pose by default. If a behavior declares recovery, it runs once after a failed selected check and rechecks the **same set**, even though the original run now reports failure.
+[Pointing](../src/behavior_controllers/behaviors/point_at_object/behavior.py) still asks `neutral` to run in cleanup if it moved. On success, it also reads `body.posture` to verify the final pose. Cancellation skips that success check. An unverified successful return requires assistance. The controller never commands an extra move just to retry a pose by default. If a behavior declares recovery, it runs once after a failed selected check and rechecks the **same set**, even though the original run now reports failure.
 
 ### Choosing deadlines
 
@@ -107,12 +107,12 @@ A single timeout would cut off valid long requests for up to 1,000 repetitions. 
 
 ## Profiles
 
-Use the same `<robot>/<config>` in the [SDK and controller commands](getting-started.md#start-noodle-and-the-controller). For `lamp_noodle/laptop`, each process reads its own file. The robot folder and configuration filename must match for discovery to succeed. Both commands also accept explicit YAML paths.
+Start the matching SDK service, then use the same `<robot>/<config>` in the [controller command](getting-started.md#start-noodle-and-the-controller). The robot folder and configuration filename identify the deployment. The controller validates the live provider inventory before opening sessions. Use `--robot-port` to choose the loopback port.
 
 | Profile | What it decides |
 | --- | --- |
 | Lamp SDK · [`adapter/profiles/lamp_noodle/laptop.yaml`](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/profiles/lamp_noodle/laptop.yaml) | Which devices to open and which streams and operations to offer. |
-| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `sleep`, [configuration overrides](adding-a-behavior.md#validate-settings-and-override-them) and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
+| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `sleep`, [behavior settings](adding-a-behavior.md#validate-settings-and-override-them) and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
 
 The [laptop profile](../profiles/lamp_noodle/laptop.yaml) uses [YAML anchors and aliases](#yaml-anchors-and-aliases) to reuse lists. For example, `&gestures` names a list and `*gestures` refers to that same list in later rules.
 

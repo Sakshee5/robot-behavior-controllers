@@ -17,7 +17,7 @@ from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncou
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
 from behavior_controllers.behaviors.voice_session.audio import VoiceAudio
 from behavior_controllers.behaviors.voice_session.live import LiveWorker, converse, session_start
-from behavior_controllers.behaviors.voice_session.tools import LampTools
+from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
 
 from helpers import LaptopTestCase, detector
 
@@ -59,7 +59,7 @@ class ObservationTests(unittest.TestCase):
 
     def test_live_handshake_and_duplex_audio(self):
         audio = VoiceAudio(48000, 48000)
-        tools = LampTools(MagicMock(commands=lambda: {}))
+        tools = BehaviorTools(MagicMock(commands=lambda: {}), "a robot", "playful")
         connected = Event()
         sent = []
         pcm = np.ones(480, dtype="<i2").tobytes()
@@ -355,7 +355,7 @@ class LaptopTests(LaptopTestCase):
         provider = self.rt.plan.providers["robot"]
         with patch.object(provider, "start", wraps=provider.start) as start:
             self.sample(.25, BOOK)
-            start.assert_any_call("aim_light_at", {"x": .4, "y": .5, "aspect": 1.5})
+            start.assert_any_call("look_at", {"x": .4, "y": .5, "aspect": 1.5})
         follow = self.rt.by_name("follow_object")
         self.assertEqual(follow.origin["trigger_event"], "object_alert")
         self.assertEqual(follow.arguments, {"object": "book"})
@@ -511,7 +511,7 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(follow.phase, "SUSPENDED")
 
     def test_voice_acknowledgment_uses_requested_nod_count(self):
-        for name in ("nod", "aim_light_at", "move_joints"):
+        for name in ("nod", "look_at", "move_joints"):
             self.assertNotIn(name, self.rt.plan.entries)
             self.assertNotIn(name, self.voice.spec.communication.delegates)
         reply = self.call("subtle", {"name": "acknowledge", "arguments": {"cycles": 2}, "user_requested": True})

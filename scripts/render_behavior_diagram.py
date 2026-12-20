@@ -1,32 +1,17 @@
 """Export a self-contained behavior explorer without opening device sessions."""
 
 import argparse
-from dataclasses import replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from behavior_controllers.behaviors import CATALOG
-from behavior_controllers.deployment import build, plan_from_profile
+from behavior_controllers.deployment import build
 from behavior_controllers.explorer import render
 from behavior_controllers.inspection import export_resolved
-from behavior_controllers.profiles import profile
-
-DEFAULT_PROFILE = Path("lamp_noodle/laptop")
 
 
 def export(args):
-    target = args.profile or DEFAULT_PROFILE
-    if args.discover or args.adapter:
-        plan, _ = build(target, adapter=args.adapter, robot_port=args.robot_port, model=args.model)
-    else:
-        from robot_lamp_sdk.adapter import load_profile
-
-        deployment = profile(target)
-        _, providers = load_profile(f"{deployment.robot}/{deployment.config}")
-        if args.profile is None:
-            deployment = replace(deployment, names=tuple(sorted(set(deployment.names) | CATALOG.keys())),
-                                 config=f"{deployment.config} (full catalog)")
-        plan, _ = plan_from_profile(deployment, providers, args.model)
+    port = args.robot_port if args.discover else None
+    plan, _ = build(args.profile, manifest=args.manifest, robot_port=port, model=args.model)
     page = render(plan)
     directory = export_resolved(plan, args.output.parent / "resolved")
     print(f"Resolved YAML in {directory}")
@@ -44,11 +29,12 @@ def export(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("profile", nargs="?", type=Path, help="Limit export to this deployment (default: full catalog)")
+    parser.add_argument("profile", type=Path, help="Deployment name or YAML path")
     parser.add_argument("--output", type=Path, default=Path("build/behavior-explorer.html"))
     parser.add_argument("--model", type=Path)
-    parser.add_argument("--discover", action="store_true", help="Use a running adapter instead of the local lamp SDK")
-    parser.add_argument("--adapter")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--discover", action="store_true", help="Use the configured service port for discovery")
+    source.add_argument("--manifest", type=Path, help="Override the adjacent .manifest.json file")
     parser.add_argument("--robot-port", type=int, default=8764)
     export(parser.parse_args())
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import gettempdir
 from time import monotonic, sleep, time
 
+from behavior_adapter.schemas.validation import validate_payload
 from filelock import FileLock, Timeout
 
 from ..scheduling.reminders import Reminders
@@ -22,7 +23,6 @@ from .lifecycle import abort_exit, advance, check_preconditions, work
 from .requests import Requests
 from .resource_manager import ResourceManager
 from .rest import RestControl
-from .validation import validate_payload
 
 
 class Runtime:

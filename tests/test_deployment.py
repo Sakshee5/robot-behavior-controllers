@@ -6,15 +6,22 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+from behavior_adapter import schemas
 from behavior_controllers import __main__ as cli
-from behavior_controllers.adapters.discovery import connector
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.playback import playback_behavior
+from behavior_controllers.behaviors.voice_session.live import (
+    PERSONALITIES,
+    session_start,
+)
+from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
 from behavior_controllers.deployment import build, plan_for, plan_from_profile
 from behavior_controllers.explorer import catalog
 from behavior_controllers.profiles import profile
+from behavior_controllers.runtime.behavior_context import BehaviorContext
 from behavior_controllers.runtime.controller import Runtime
-from behavior_controllers.runtime.dependency_resolver import resolve
+from behavior_controllers.runtime.dependency_resolver import configure, resolve
+from behavior_controllers.runtime.resource_manager import FreePeriod, ResourceManager
 from behavior_controllers.runtime.sdk_capability_handler import SDKCapabilityHandler
 from behavior_controllers.schema.behavior import Behavior, Execution
 from behavior_controllers.schema.composition import Call
@@ -24,15 +31,9 @@ PARK = Behavior(
     name="park",
     execution=Execution(handler=SDKCapabilityHandler),
     dependencies=Dependencies(
-        operations=(DependencyCheck("operations", "park", "parked.v1", "empty.v1", "write"),)
+        operations=(DependencyCheck("operations", "park", "parked.v1", schemas.EMPTY, "write"),)
     ),
 )
-
-
-def adapter(name):
-    ep = Mock()
-    ep.name = name
-    return ep
 
 
 def provider():
@@ -42,8 +43,8 @@ def provider():
         "resources": ["wheels", "odometry"],
         "streams": {"position": {"output": "position.v1", "role": "state",
                                  "claims": {"odometry": "read"}}},
-        "operations": {"park": {"input": "empty.v1", "output": "parked.v1",
-                                "parameters": {"type": "object"}, "claims": {"wheels": "write"}}},
+        "operations": {"park": {"input": schemas.EMPTY, "output": "parked.v1",
+                                "claims": {"wheels": "write"}}},
     }
     device.open.return_value = nullcontext(device)
     device.start.return_value.poll.return_value = {"status": "completed", "result": {"parked": True}}
@@ -51,6 +52,21 @@ def provider():
 
 
 class EnvironmentTests(unittest.TestCase):
+    def test_cli_warms_detector_once_before_runtime_opens(self):
+        plan = Mock(robot="cart", config="office", entries={"detect_objects": None})
+        factory = Mock()
+
+        def runtime(plan, load, **kwargs):
+            factory.assert_called_once_with()
+            self.assertIs(load(), factory.return_value)
+            return nullcontext()
+
+        with patch("sys.argv", ["behaviors", "ready", "cart/office"]), patch("builtins.print"), \
+                patch.object(cli, "build", return_value=(plan, factory)), patch.object(cli, "load_dotenv"), \
+                patch.object(cli, "Runtime", runtime), patch.object(cli, "logging"):
+            cli.main()
+        factory.assert_called_once_with()
+
     def test_cli_loads_local_dotenv_without_overwriting_shell_variables(self):
         with TemporaryDirectory() as folder, patch.object(Path, "cwd", return_value=Path(folder)), \
                 patch.dict(os.environ, {"OPENAI_API_KEY": "shell"}, clear=True), \
@@ -80,6 +96,10 @@ class ProfileFormatTests(unittest.TestCase):
             self.assertEqual(deployment.loans, ())
             for content in (
                 "- park",
+                "behaviors: [park]\nadapter: null",
+                "behaviors: [park]\nadapter: [cart]",
+                "behaviors: [park]\nadapter: '  '",
+                "behaviors: [park]\noverrides: {}",
                 "behaviors: [park]\noptions: {voice: {behaviors: [voice_session]}}",
                 "behaviors: [park]\nloans: true",
                 "behaviors: [park]\nloans: [park]",
@@ -90,19 +110,19 @@ class ProfileFormatTests(unittest.TestCase):
                 with self.subTest(content=content), self.assertRaises(ValueError):
                     profile(path)
 
-    def test_configuration_override_is_local_to_the_plan_and_validated_before_open(self):
+    def test_settings_are_local_to_the_plan_and_validated_before_open(self):
         device = provider()
         device.describe.return_value["operations"]["nod"] = {
-            "input": "empty.v1",
-            "output": "playback.v1",
+            "input": schemas.EMPTY,
+            "output": schemas.PLAYBACK,
             "claims": {"wheels": "write"},
         }
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
 
-            def load(overrides):
-                path.write_text(f"behaviors: [acknowledge]\noverrides: {overrides}\n", encoding="utf8")
+            def load(settings):
+                path.write_text(f"behaviors: [acknowledge]\nsettings: {settings}\n", encoding="utf8")
                 return plan_from_profile(profile(path), [device])[0]
 
             plan = load("{acknowledge: {cycles: 5}}")
@@ -128,11 +148,59 @@ class ProfileFormatTests(unittest.TestCase):
                 rt.tick()
             self.assertEqual(rt.get(run["run_id"])["result"], {"cycles": 5})
 
+    def test_playful_prompts_preserve_identity_and_permissions(self):
+        ctx = Mock()
+        ctx.commands.return_value = {"acknowledge": CATALOG["acknowledge"]}
+        session = CATALOG["voice_session"]
+        with self.assertRaises(ValueError):
+            configure(session, {"personality": "../other"})
+        config = configure(session, {"identity": "Atlas"}).configuration.values
+        self.assertEqual(config["personality"], "playful")
+        tools = BehaviorTools(ctx, config["identity"], config["personality"])
+        wire = session_start(tools, 24000)["session"]
+        planner = wire["delegation"]["responses"]
+        self.assertIn("Atlas", wire["instructions"])
+        self.assertIn("Atlas", planner["instructions"])
+        for filename, prompt in (("interaction.md", wire["instructions"]), ("delegation.md", planner["instructions"])):
+            self.assertIn((PERSONALITIES["playful"] / filename).read_text(encoding="utf8").strip(), prompt)
+        self.assertIn("Never promote a volunteered action", planner["instructions"])
+        self.assertEqual(planner["tools"], list(tools.definitions.values()))
+
+    def test_personality_can_use_only_the_shared_planner(self):
+        with TemporaryDirectory() as folder, patch.dict(PERSONALITIES, quiet=Path(folder)):
+            (Path(folder) / "interaction.md").write_text("Speak softly.", encoding="utf8")
+            tools = BehaviorTools(Mock(commands=lambda: {}), "Atlas", "quiet")
+            session = session_start(tools, 24000)["session"]
+            self.assertIn("Speak softly.", session["instructions"])
+            self.assertNotIn("{personality}", session["delegation"]["responses"]["instructions"])
+
+    def test_behavior_queries_use_all_required_outputs_only(self):
+        resources = ResourceManager(clock=lambda: 1.)
+        entry = Mock()
+        entry.resources.required = {"camera": "read", "x": "write", "y": "write"}
+        entry.resources.optional = {"effect": {"led": "write"}}
+        runtime = Mock(resources=resources)
+        runtime.plan.entries = {"gesture": entry}
+        ctx = BehaviorContext(runtime, Mock())
+        owner = Mock()
+        owner.entry.resources.required = {"camera": "write", "led": "write", "x": "write"}
+        owner.spec.resources.policy.yield_to_optional = False
+        for key in owner.entry.resources.required:
+            resources.owners[key][owner] = "write"
+        self.assertTrue(ctx.foreground_busy_for("gesture"))
+        self.assertIsNone(ctx.free_period_for("gesture"))
+        resources.owners["x"].clear()
+        resources.free.update(x=FreePeriod(7., "move", 3), y=FreePeriod(9., "turn", 1))
+        self.assertFalse(ctx.foreground_busy_for("gesture"))
+        self.assertEqual(ctx.free_period_for("gesture"), FreePeriod(9., "turn", 4))
+        self.assertIsNone(ctx.free_period_for("missing"))
+        self.assertFalse(ctx.foreground_busy_for("missing"))
+
     def test_repetition_deadline_is_per_cycle(self):
         device = provider()
         device.describe.return_value["operations"]["nod"] = {
-            "input": "empty.v1",
-            "output": "playback.v1",
+            "input": schemas.EMPTY,
+            "output": schemas.PLAYBACK,
             "claims": {"wheels": "write"},
         }
         plan, _ = plan_for("cart", ["acknowledge"], [device])
@@ -158,7 +226,7 @@ class ProfileFormatTests(unittest.TestCase):
         device.describe.return_value["rest_control"] = True
         for name in ("droop", "neutral"):
             device.describe.return_value["operations"][name] = {
-                "input": "empty.v1", "output": "playback.v1", "claims": {"wheels": "write"},
+                "input": schemas.EMPTY, "output": schemas.PLAYBACK, "claims": {"wheels": "write"},
             }
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"
@@ -193,7 +261,7 @@ class ProfileFormatTests(unittest.TestCase):
             name = f"gesture_{i}"
             specs[name] = playback_behavior(name)
             commands[name] = {
-                "input": "empty.v1", "output": "playback.v1", "claims": {"wheels": "write"},
+                "input": schemas.EMPTY, "output": schemas.PLAYBACK, "claims": {"wheels": "write"},
             }
         plan = resolve("cart", specs, specs, [device])
         self.assertEqual(len(catalog(plan)["entries"]), 60)
@@ -204,20 +272,60 @@ class ProfileFormatTests(unittest.TestCase):
         device.open.assert_not_called()
 
 
-@patch("behavior_controllers.adapters.discovery.entry_points")
+@patch("behavior_controllers.deployment.connect")
 class DeploymentTests(unittest.TestCase):
+    def test_shared_input_supplies_the_argument_form(self, discover):
+        device = provider()
+        device.describe.return_value["operations"]["look_at"] = {
+            "input": schemas.IMAGE_POINT, "output": schemas.PLAYBACK, "claims": {"wheels": "write"},
+        }
+        catalog = {"look_at": playback_behavior("look_at", input=schemas.IMAGE_POINT)}
+        plan = resolve("cart", catalog, catalog, [device])
+        arguments = plan.entries["look_at"].spec.interface.arguments
+        self.assertEqual(set(arguments["required"]), {"x", "y", "aspect"})
+        discover.assert_not_called()
+        device.open.assert_not_called()
+
+    def test_cart_profile_discovers_service_and_reuses_existing_rules_without_catalog_edits(self, discover):
+        device = provider()
+        manifest = device.describe.return_value
+        manifest["resources"].append("mast.pan")
+        for name in ("nod", "neutral"):
+            manifest["operations"][name] = dict(input=schemas.EMPTY, output=schemas.PLAYBACK,
+                                                claims={"mast.pan": "write"})
+        discover.return_value = [device]
+        device.start.return_value.poll.return_value = {"status": "running"}
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text(
+                "behaviors: [acknowledge, neutral]\n"
+                "settings: {acknowledge: {cycles: 1}}\n"
+                "interrupts: [{requester: neutral, owner: acknowledge}]\n", encoding="utf8"
+            )
+            plan, factory = build(path)
+            discover.assert_called_once_with("cart", 8764, config="office")
+            device.open.assert_not_called()
+            rule = catalog(plan)["entries"]["neutral"]["resources"]["interrupts"]["acknowledge"]
+            self.assertEqual(list(rule["resources"]), ["mast.pan"])
+            with Runtime(plan, factory) as rt:
+                run = rt.start("acknowledge")
+                device.start.assert_called_once_with("nod", {})
+                rt.start("neutral")
+                device.start.assert_called_once_with("nod", {})
+                rt.tick()  # The interrupt must release the old handle before neutral starts.
+                self.assertEqual(rt.get(run["run_id"])["status"], "CANCELLED")
+                device.start.assert_called_with("neutral", {})
+
     def test_unrelated_robot_can_run_a_declared_behavior(self, discover):
         device = provider()
-        ep = adapter("cart_driver")
-        discover.return_value = [ep]
-        ep.load.return_value.return_value = [device]
+        discover.return_value = [device]
         with TemporaryDirectory() as folder, patch.dict(CATALOG, {"park": PARK}):
             path = Path(folder) / "cart" / "office.yaml"
             path.parent.mkdir()
             path.write_text("behaviors: [park]", encoding="utf8")
             plan, factory = build(path, robot_port=9000)
-        discover.assert_called_once_with(group="behavior_controllers.adapters")
-        ep.load.return_value.assert_called_once_with("cart", 9000, config="office")
+        discover.assert_called_once_with("cart", 9000, config="office")
         device.open.assert_not_called()
         self.assertEqual(plan.entries["park"].resources.required, {"wheels": "write"})
         self.assertEqual(plan.state_stream, ("drive", "position"))
@@ -225,24 +333,30 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(runtime.start("park")["result"], {"parked": True})
         device.start.assert_called_once_with("park", {})
 
-    def test_selection_loads_only_the_requested_adapter(self, discover):
-        one, two = adapter("one"), adapter("two")
-        discover.return_value = [one, two]
-        with self.assertRaisesRegex(ValueError, "--adapter"):
-            connector()
-        with self.assertRaisesRegex(ValueError, "Unknown adapter"):
-            connector("missing")
-        self.assertIs(connector("two"), two.load.return_value)
-        one.load.assert_not_called()
-        two.load.assert_called_once_with()
+    def test_offline_manifest_is_bound_to_profile(self, discover):
+        from behavior_adapter import write_manifest
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text("behaviors: [park]", encoding="utf8")
+            snapshot = path.with_suffix(".manifest.json")
+            write_manifest(snapshot, "cart", "elsewhere", [provider()])
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                build(path, robot_port=None)
+            discover.assert_not_called()
 
-    def test_missing_and_duplicate_registrations(self, discover):
-        discover.return_value = []
-        with self.assertRaisesRegex(ValueError, "No robot adapter installed"):
-            connector()
-        discover.return_value = [adapter("same"), adapter("same")]
-        with self.assertRaisesRegex(ValueError, "Multiple installed"):
-            connector("same")
+    def test_offline_plan_cannot_drive_robot(self, discover):
+        from behavior_adapter import write_manifest
+        with TemporaryDirectory() as folder, patch.dict(CATALOG, {"park": PARK}):
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text("behaviors: [park]", encoding="utf8")
+            snapshot = path.parent / "custom.json"
+            write_manifest(snapshot, "cart", "office", [provider()])
+            plan, factory = build(path, manifest=snapshot)
+            with self.assertRaisesRegex(RuntimeError, "Offline manifests"), Runtime(plan, factory):
+                self.fail()
+            discover.assert_not_called()
 
 
 class ManifestTests(unittest.TestCase):
@@ -258,13 +372,13 @@ class ManifestTests(unittest.TestCase):
     def test_declared_operations_preserve_read_claims(self):
         device = provider()
         operations = device.describe.return_value["operations"]
-        operations["locate"] = {"input": "empty.v1", "output": "position.v1",
-                                "parameters": {"type": "object"}, "claims": {"odometry": "read"}}
+        operations["locate"] = {"input": schemas.EMPTY, "output": "position.v1",
+                                "claims": {"odometry": "read"}}
         locate = Behavior(
             name="locate",
             execution=Execution(handler=SDKCapabilityHandler),
             dependencies=Dependencies(
-                operations=(DependencyCheck("operations", "locate", "position.v1", "empty.v1", "read"),)
+                operations=(DependencyCheck("operations", "locate", "position.v1", schemas.EMPTY, "read"),)
             ),
         )
         with patch.dict(CATALOG, {"locate": locate}):

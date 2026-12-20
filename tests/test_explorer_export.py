@@ -3,46 +3,71 @@
 import json
 import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
-from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import yaml
 
+from behavior_adapter import schemas, write_manifest
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.profiles import profile
 from scripts import render_behavior_diagram as exporter
 
 
 class ExplorerExportTests(unittest.TestCase):
-    @unittest.skipUnless(find_spec("robot_lamp_sdk"), "Requires the optional lamp adapter")
-    def test_full_catalog_and_named_deployment_include_declared_loans(self):
+    def test_export_requires_profile(self):
+        with patch.object(sys, "argv", ["export"]), redirect_stderr(StringIO()) as error:
+            with self.assertRaises(SystemExit) as exit:
+                exporter.main()
+        self.assertEqual(exit.exception.code, 2)
+        self.assertIn("profile", error.getvalue())
+
+    def test_offline_export_uses_only_the_profile_manifest(self):
+        device = Mock()
+        device.describe.return_value = {
+            "version": 1, "robot_id": "cart", "provider": "mast",
+            "resources": ["mast.pan"], "streams": {},
+            "operations": {"nod": {"input": schemas.EMPTY, "output": schemas.PLAYBACK,
+                                   "claims": {"mast.pan": "write"}}},
+        }
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cart" / "office.yaml"
+            path.parent.mkdir()
+            path.write_text("behaviors: [acknowledge]", encoding="utf8")
+            write_manifest(path.with_suffix(".manifest.json"), "cart", "office", [device])
+            output = Path(folder) / "index.html"
+            with patch.object(sys, "argv", ["export", str(path), "--output", str(output)]), redirect_stdout(StringIO()):
+                exporter.main()
+            device.open.assert_not_called()
+            rules = output.parent / "resolved/cart/office/acknowledge.yaml"
+            self.assertEqual(yaml.safe_load(rules.read_text(encoding="utf8"))["resources"]["required"],
+                             {"mast.pan": "write"})
+
+    def test_export_includes_only_profile_behaviors_and_declared_loans(self):
         with TemporaryDirectory() as folder:
             output = Path(folder) / "explorer.html"
 
-            def render(*options):
+            def render(target):
                 # Resolution checks that the model path exists without loading its contents.
-                argv = ["export", "--output", str(output), "--model", __file__, *options]
+                argv = ["export", target, "--output", str(output), "--model", __file__]
                 with patch.object(sys, "argv", argv), redirect_stdout(StringIO()):
                     exporter.main()
                 page = output.read_text(encoding="utf8")
                 return json.loads(page.split('id="catalog">')[1].split("</script>")[0])["entries"]
 
             with patch.dict(CATALOG, salute=replace(CATALOG["acknowledge"], name="salute")):
-                entries = render()
-                self.assertCountEqual(entries, CATALOG)
-                self.assertIn("dance_gangnam", entries["voice_session"]["resources"]["lends_to"])
-                self.assertEqual(entries["play_music"]["resources"]["borrows_from"],
-                                 {"voice_session": ["audio.output"]})
-                self.assertFalse(entries["search_music"]["resources"]["borrows_from"])
-                target = str(exporter.DEFAULT_PROFILE)
+                target = "lamp_noodle/laptop"
                 deployed = render(target)
                 self.assertCountEqual(deployed, profile(target).names)
-                self.assertEqual(deployed["voice_session"], entries["voice_session"])
+                self.assertNotIn("salute", deployed)
+                self.assertIn("dance_gangnam", deployed["voice_session"]["resources"]["lends_to"])
+                self.assertEqual(deployed["play_music"]["resources"]["borrows_from"],
+                                 {"voice_session": ["audio.output"]})
+                self.assertFalse(deployed["search_music"]["resources"]["borrows_from"])
                 directory = output.parent / "resolved" / "lamp_noodle" / "laptop"
                 matrix = yaml.safe_load((directory / "resources.yaml").read_text(encoding="utf8"))["behaviors"]
                 self.assertCountEqual(matrix, deployed)
