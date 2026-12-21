@@ -35,6 +35,7 @@ class BehaviorRun:
         self.optional_errors = {}
         self.closed = False
         self.paused = False
+        self.rest_reason = None
         self.handler_started = False
         self.started_at = runtime.clock()
         self.started_at_unix = time()
@@ -42,7 +43,13 @@ class BehaviorRun:
 
     @property
     def requested(self):
-        return self.trigger in ("explicit", "delegated")
+        return self.trigger == "explicit" or (self.trigger == "delegated" and self.origin.get("requested", False))
+
+    @property
+    def live(self):
+        """Cancellation or failure can precede the transition to FINALIZING by one tick."""
+        return (self.phase in (Phase.RUNNING, Phase.SUSPENDED) and self.outcome is None
+                and not self.cancel_reason and not self.closed)
 
     @property
     def in_exit(self):
@@ -93,7 +100,6 @@ class BehaviorRun:
             self.fields["cause"] = cause
 
     def receipt(self):
-        resources = self.runtime.resources.for_run(self)
         return dict(
             robot_id=self.runtime.plan.robot,
             run_id=self.id,
@@ -104,10 +110,7 @@ class BehaviorRun:
             trigger=self.trigger,
             **self.origin,
             phase=self.phase,
-            resources=resources,
-            # Existing receipt readers use these two fields at the top level.
-            optional_held=resources["optional_held"],
-            optional_errors=resources["optional_errors"],
+            resources=self.runtime.resources.for_run(self),
             **({"paused": True} if self.paused else {}),
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",
             started_at_unix=self.started_at_unix,

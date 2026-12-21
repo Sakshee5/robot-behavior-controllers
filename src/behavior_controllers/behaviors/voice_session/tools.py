@@ -1,41 +1,55 @@
 """The network thread stages calls. Only the controller thread requests robot work."""
 
 import json
+from dataclasses import dataclass
 from queue import Empty, Full, Queue
 from threading import Event
 from uuid import uuid4
 
 from behavior_adapter.schemas.validation import validate_payload
 
-MUSIC = ("search_music", "play_music")
+from ...runtime.requests import Ticket
+
+
+def tool(name, description, parameters):
+    return {"type": "function", "name": name, "strict": False,
+            "description": description, "parameters": parameters}
+
+
+def form(required=(), **properties):
+    return {"type": "object", "required": list(required), "additionalProperties": False,
+            "properties": properties}
 
 
 def definitions(commands):
-    if not commands:
-        return {}
-    variants = [{
-        "type": "object", "required": ["name"], "additionalProperties": False,
-        "properties": {
-            "name": {"type": "string", "enum": [name], "description": spec.description},
-            "arguments": spec.interface.arguments,
-            "user_requested": {"type": "boolean", "description": "True only for an action the person requested."},
-        },
-    } for name, spec in commands.items()]
-    tools = {"run_behavior": {
-        "type": "function", "name": "run_behavior", "strict": False,
-        "description": "Run one robot behavior. Pass {} for empty arguments. Mark volunteered actions false.",
-        "parameters": {"type": "object", "anyOf": variants},
-    }}
-    if "follow_object" in commands or any(name in commands for name in MUSIC):
-        tools["cancel_run"] = {
-            "type": "function", "name": "cancel_run", "strict": False,
-            "description": ("On request, stop a follow, song or music search started in this conversation. "
-                            "Use its run_id and user_requested=true. An automatic follow can also be "
-                            "stopped using its alert run_id."),
-            "parameters": {"type": "object", "required": ["run_id"], "additionalProperties": False,
-                           "properties": {"run_id": {"type": "string"}, "user_requested": {"type": "boolean"}}},
-        }
+    run_id = {"type": "string", "minLength": 1}
+    tools = {
+        "list_active_runs": tool("list_active_runs", "List independent running or suspended tasks and their IDs.", form()),
+        "get_run": tool("get_run", "Check a task by ID. Results are available for delegated behaviors.",
+                        form(["run_id"], run_id=run_id)),
+        "cancel_run": tool("cancel_run", "Stop one independent task by run ID.",
+                           form(["run_id"], run_id=run_id)),
+    }
+    if commands:
+        variants = []
+        for name, spec in commands.items():
+            variants.append(form(
+                ["name"],
+                name={"type": "string", "enum": [name], "description": spec.description},
+                arguments=spec.interface.arguments,
+                wait_for_completion={"type": "boolean", "default": False,
+                                     "description": "Wait for the final result instead of returning the start receipt."},
+            ))
+        tools["run_behavior"] = tool("run_behavior", "Start one available behavior. Use {} for empty arguments.",
+                                     {"type": "object", "anyOf": variants})
     return tools
+
+
+@dataclass
+class Invocation:
+    ticket: Ticket
+    wait: bool
+    started: bool = False
 
 
 class BehaviorTools:
@@ -43,8 +57,9 @@ class BehaviorTools:
         self.identity = identity
         self.personality = personality
         self.ctx = ctx
-        self.definitions = definitions(ctx.commands())
-        self.batch = []
+        commands = ctx.commands()
+        self.command_names = tuple(sorted(commands))
+        self.definitions = definitions(commands)
         self.pending = {}
         self.seen = set()
         self.requests = Queue(maxsize=32)
@@ -91,84 +106,61 @@ class BehaviorTools:
         except Full:
             pass  # Do not block the controller for optional commentary.
 
-    def automatic_follow(self, run_id):
-        run = self.ctx.runtime.by_name("follow_object")
-        if (run and run.id == run_id and run.trigger == "event"
-                and run.origin.get("trigger_event") == "object_alert" and not run.cancel_reason):
-            return run
-
     def _submit(self, call):
         name = call["name"]
         if name not in self.definitions:
             raise ValueError("Unavailable robot tool")
         values = validate_payload(self.definitions[name]["parameters"], json.loads(call["arguments"]))
-        requested = values.get("user_requested", False)
-        if name == "cancel_run":
-            watched = self.watching.get(values["run_id"])
-            if watched:
-                ticket, _ = watched
-                behavior = ticket.receipt()["name"]
-                if behavior == "follow_object" or (requested and behavior in MUSIC):
-                    ticket.cancel()
-                    return ticket.receipt()
-            elif requested and "follow_object" in self.ctx.commands():
-                follow = self.automatic_follow(values["run_id"])
-                if follow:
-                    follow.cancel()
-                    return follow.receipt()
-            raise ValueError("Choose a follow or music run this conversation can stop")
-        if values["name"] in MUSIC and not requested:
-            raise ValueError("Music requires a direct request")
-        return self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=requested)
+        if name == "run_behavior":
+            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=True)
+            self.watching[call["call_id"]] = Invocation(ticket, values.get("wait_for_completion", False))
+            return None
+        if name == "list_active_runs":
+            runs = [self.summary(receipt) for receipt in self.ctx.active_runs()]
+            return {"status": "SUCCESS", "result": {"runs": runs}}
+        action = self.ctx.cancel_run if name == "cancel_run" else self.ctx.get_run
+        receipt = action(values["run_id"])
+        return self.summary(receipt)
 
-    @staticmethod
-    def summary(receipt):
-        keys = ("run_id", "name", "status", "reason", "detail", "result", "reused")
+    def summary(self, receipt):
+        keys = ("run_id", "name", "phase", "status", "reason", "trigger", "reused")
+        # Operator visibility does not expose non-delegated payloads such as camera frames.
+        if receipt.get("name") in self.command_names or "name" not in receipt:
+            keys += ("detail", "result", "cause")
         return {key: receipt[key] for key in keys if key in receipt}
 
     def service(self):
         outputs = []
-        for key, (ticket, call_id) in tuple(self.watching.items()):
-            receipt = ticket.receipt()
-            if receipt["status"] != "RUNNING":
-                self.watching.pop(key)
-                if receipt["name"] == "search_music":
-                    outputs.append((call_id, receipt))
-                else:
-                    self.commentary(dict(self.summary(receipt), call_id=call_id))
+        for call_id, invocation in tuple(self.watching.items()):
+            receipt = invocation.ticket.receipt()
+            if receipt is None:
+                continue
+            running = receipt["status"] == "RUNNING"
+            if running and invocation.started:
+                continue
+            if not running or (receipt.get("reused") and not invocation.wait):
+                del self.watching[call_id]
+            # Send exactly one tool result. The other update is a notice so
+            # a waiting caller can still inspect or stop work by its run ID.
+            if (running and invocation.wait) or (invocation.started and not invocation.wait):
+                self.commentary(dict(self.summary(receipt), call_id=call_id))
+            else:
+                outputs.append((call_id, self.summary(receipt)))
+            invocation.started = True
 
-        if not self.batch:
+        try:
+            calls = self.requests.get_nowait()
+        except Empty:
+            calls = ()
+        for call in calls:
             try:
-                calls = self.requests.get_nowait()
-            except Empty:
-                calls = []
-            for call in calls:
-                try:
-                    result = self._submit(call)
-                except (ValueError, TypeError, RecursionError) as exc:
-                    result = {"status": "FAILED", "detail": str(exc)}
-                self.batch.append((call["call_id"], result))
-
-        if self.batch:
-            outputs.extend(self._admitted())
-        if not outputs:
-            return
-        for call_id, receipt in outputs:
-            self.replies.put_nowait({"type": "response.item.create", "item": {
-                "type": "function_call_output", "call_id": call_id, "output": json.dumps(self.summary(receipt))}})
-        self.replies.put_nowait({"type": "response.create"})
-
-    def _admitted(self):
-        receipts = [result if isinstance(result, dict) else result.receipt() for _, result in self.batch]
-        if None in receipts:
-            return
-        for (call_id, result), receipt in zip(self.batch, receipts):
-            if not isinstance(result, dict) and receipt["status"] == "RUNNING" and not receipt.get("reused"):
-                self.watching[receipt["run_id"]] = (result, call_id)
-                # Wait for the track list before returning the search tool output.
-                # Watching the ticket leaves the queue free for a spoken stop.
-                if receipt["name"] == "search_music":
-                    self.commentary({"event": "search_music", "run_id": receipt["run_id"], "status": "RUNNING"})
-                    continue
-            yield call_id, receipt
-        self.batch.clear()
+                result = self._submit(call)
+            except (TypeError, ValueError) as exc:
+                result = {"status": "FAILED", "detail": str(exc)}
+            if result is not None:
+                outputs.append((call["call_id"], result))
+        if outputs:
+            for call_id, result in outputs:
+                self.replies.put_nowait({"type": "response.item.create", "item": {
+                    "type": "function_call_output", "call_id": call_id, "output": json.dumps(result)}})
+            self.replies.put_nowait({"type": "response.create"})

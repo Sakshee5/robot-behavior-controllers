@@ -24,12 +24,12 @@ Place one bottle in view. Open **Follow object**, select `bottle` and start foll
 
 You can ask Noodle to play a song or use **Play music** in the [local web dashboard](http://127.0.0.1:8765/). Both use the same [search and playback behaviors](api.md#music-requests).
 
-- **Play offline demo** generates the [example tune](getting-started.md#try-the-music-and-nod-example) locally. Uncheck **Sway when free** before starting for audio alone.
+- Leave **Sway when free** checked to let Noodle sway during playback. Uncheck it for audio alone.
 - **Search Audius** sends the song title and optional artist to [Audius](https://docs.audius.co/api/). Choose a recording by title and artist to start playback. Search leaves the speaker free, even if there is only one match. **Stop search** or closing the dialog cancels a pending search.
 
 ### Music by voice
 
-Try “Play Jenny by Steve Aoki and 3LAU” or “Play the offline demo without swaying.” For a song request, Noodle searches Audius, plays a clear match and asks which recording you mean if several fit. “Search for Jenny” asks for results only. You can then choose a track in conversation.
+Try “Play Jenny by Steve Aoki and 3LAU without swaying.” For a song request, Noodle searches Audius, plays a clear match and asks which recording you mean if several fit. “Search for Jenny” asks for results only. You can then choose a track in conversation.
 
 For music you requested in this conversation, say “Stop the music” to end playback or “Cancel the search” while waiting. You can always use **Stop** on the active run in Studio. The laptop microphone keeps sending audio to OpenAI and may pick up the song. Noodle can hear requests while playing, but its spoken replies are muted until playback ends.
 

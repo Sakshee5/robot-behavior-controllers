@@ -13,19 +13,92 @@ class BehaviorContext:
         self.runtime = runtime
         self.run = run
         self.clock = runtime.clock
+        self.wall_clock = runtime.wall_clock
+        self.data_dir = runtime.data_dir
+        self.profile_name = runtime.plan.config
+        self.name = run.spec.name
+        self.trigger = run.trigger
+        self.requested = run.requested
+        self.trigger_event = run.origin.get("trigger_event")
         self.model_factory = runtime.model_factory
+        self.results = {}
+        for argument, producer in run.spec.dependencies.results.items():
+            receipt = runtime.history.get(run.arguments[argument])
+            if not receipt or receipt["name"] != producer or receipt["status"] != "SUCCESS":
+                raise BehaviorFailure("result_unavailable", f"{argument} requires a successful {producer} run",
+                                      category=FailureCategory.DEPENDENCY)
+            self.results[argument] = deepcopy(receipt["result"])
 
     @property
     def accepting_requests(self):
         return self.runtime.ready
 
     @property
-    def reminders(self):
-        return self.runtime.reminders
+    def closing(self):
+        return self.runtime.closing
+
+    @property
+    def device_mode(self):
+        return self.runtime.rest.mode
+
+    @property
+    def booting_asleep(self):
+        return self.runtime.rest.booting_asleep
+
+    def set_rest_reason(self, reason):
+        if not self.run.spec.execution.controls_rest:
+            raise BehaviorFailure("not_rest_controller")
+        self.run.rest_reason = reason
 
     @property
     def sleep(self):
         return self.runtime.sleep
+
+    def record(self, event):
+        self.run.record(event)
+
+    def notify(self, payload):
+        self.runtime.notices.append(deepcopy(payload))
+        del self.runtime.notices[:-16]
+
+    def event_pending(self, event):
+        return self.runtime.events.pending(event)
+
+    def event_source(self, observation):
+        """Return the declaration only while the observed source is still running."""
+        source = self.runtime.active.get(observation.source_run_id)
+        if source and not source.cancel_reason and not source.paused and source.phase == Phase.RUNNING:
+            return source.spec
+        return None
+
+    def active_arguments(self, name):
+        run = self.runtime.by_name(name)
+        return deepcopy(run.arguments) if run else None
+
+    def _require_operator(self):
+        if not self.run.spec.communication.controls_runs or not self.runtime.requests.active(self.run):
+            raise ValueError("Expected an active service with run control")
+
+    def active_runs(self):
+        """Inspect independent tasks without exposing controller-owned run objects."""
+        self._require_operator()
+        return [run.receipt() for run in self.runtime.active.values() if not run.spec.launch and not run.parent]
+
+    def get_run(self, run_id):
+        self._require_operator()
+        try:
+            receipt = self.runtime.get(run_id)
+        except KeyError:
+            raise ValueError("Unknown run ID") from None
+        if receipt["parent_run_id"] or self.runtime.plan.entries[receipt["name"]].spec.launch:
+            raise ValueError("Choose an independent task")
+        return deepcopy(receipt)
+
+    def cancel_run(self, run_id):
+        receipt = self.get_run(run_id)
+        if receipt["phase"] == Phase.TERMINATED:
+            return receipt
+        return deepcopy(self.runtime.cancel(run_id))
 
     def observations(self):
         while self.run.inbox:
@@ -35,7 +108,7 @@ class BehaviorContext:
         entry = self.runtime.plan.entries.get(behavior)
         if entry is None:
             return ()
-        return tuple(key for key, access in entry.resources.required.items() if access == "write")
+        return entry.resources.required_writes()
 
     def free_period_for(self, behavior):
         """Return the uninterrupted interval when all required outputs were free."""
@@ -46,6 +119,11 @@ class BehaviorContext:
         latest = max(periods, key=lambda period: period.since)
         return replace(latest, generation=sum(p.generation for p in periods))
 
+    def outputs_free(self):
+        """Check the calling behavior's required writes before it acquires them."""
+        return all(self.runtime.resources.free_period(key) is not None
+                   for key in self.run.entry.resources.required_writes())
+
     def foreground_busy_for(self, behavior):
         """Check required outputs without counting optional or yielding work."""
         return any(self.runtime.resources.foreground_busy(key) for key in self._required_outputs(behavior))
@@ -54,7 +132,8 @@ class BehaviorContext:
         return self.runtime.requests.commands(self.run)
 
     def request(self, name, arguments, call_id, *, requested=False):
-        return self.runtime.requests.submit(self.run, name, arguments, call_id, requested)
+        """Automatic requests cannot exercise user-only interruption and loan privileges."""
+        return self.runtime.requests.submit(self.run, name, arguments, call_id, requested=requested)
 
     def available(self, name):
         """Whether a declared operation or stream has a compatible provider."""
@@ -83,6 +162,11 @@ class BehaviorContext:
 
     def latest(self, name):
         return self.runtime.sessions[self.run.entry.bindings[name].provider].latest(name)
+
+    @property
+    def lent_resources(self) -> frozenset[str]:
+        """Snapshot of this run's committed loans, excluding transfers in preparation."""
+        return self.runtime.resources.lent_resources(self.run)
 
     def has_optional(self, name):
         """Whether this run currently holds the entire optional operation."""

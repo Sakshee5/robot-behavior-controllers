@@ -147,6 +147,8 @@ function disclosure(cls, image, label, count, ...items) {
   return el("details", cls, summary, ...items);
 }
 
+const startLabel = t => t.event || (t.kind === "launch" ? "Controller startup" : "Explicit request");
+
 // Keep trigger sources separate from events received by an already running behavior.
 function triggers(s, parent, phase) {
   const paths = [];
@@ -166,7 +168,7 @@ function triggers(s, parent, phase) {
       }
     } else {
       paths.push(el("div", "source", icon(t.kind === "launch" ? "bolt" : "play"),
-        t.kind === "launch" ? "Controller startup" : "Explicit request"));
+        startLabel(t)));
       paths.at(-1).dataset.start = t.kind;
     }
   }
@@ -200,6 +202,8 @@ function attachBranches(s, child, request, acquire, run) {
   const inputs = s.interface.arguments?.required || [];
   if (inputs.length) request.card.lastChild.append(el("small", "", "Required input · " +
     inputs.map(k => s.interface.arguments.properties?.[k]?.title || readable(k)).join(", ")));
+  for (const [argument, producer] of pairs(s.dependencies.results))
+    request.card.lastChild.append(links("Successful run for " + argument, [producer]));
   const producers = ready(s);
   if (producers.length) branch(request, "left", "resource", "Must stay ready", producers.length,
     links("From request through execution", producers), note("If a dependency stops, this run fails."));
@@ -239,7 +243,7 @@ function attachBranches(s, child, request, acquire, run) {
 
   const capacity = {
     reject:"Decline a duplicate request.", reuse:"Reuse a matching active run.",
-    replace:"A new direct request can replace the old run.", queue:"Wait in line for a turn.",
+    replace:"A new user request can replace the old run.", queue:"Wait in line for a turn.",
   };
   const busy = disclosure("busy", "clock", "If busy", null,
     note("At the limit of " + s.concurrency.max_instances + " · " + capacity[s.concurrency.policy]));
@@ -324,7 +328,7 @@ function flow(s, path, child) {
   if (details.length) run.card.lastChild.append(disclosure("busy", "step", "Run details", null, ...details));
   const routes = attachBranches(s, child, request, acquire, run);
   const automaticInterrupt = Object.values(r.interrupts).some(rule => rule.automatic);
-  const restricted = el("small", "", "An event cannot borrow resources. It can interrupt only when allowed automatically.");
+  const restricted = el("small", "", "Events cannot borrow resources. They require automatic interruption permission.");
   restricted.hidden = true;
   if (routes.borrow || (routes.take && !automaticInterrupt)) acquire.card.lastChild.append(restricted);
   if (s.lifecycle.invariants.length) {
@@ -358,7 +362,7 @@ function flow(s, path, child) {
     switch (stage.id) {
       case "request":
         if (!child && starts.length > 1) {
-          for (const t of starts) choice(t.event || "Explicit request");
+          for (const t of starts) choice(startLabel(t));
         } else choice("Next");
         break;
       case "before":

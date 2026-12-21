@@ -51,6 +51,9 @@ class ResolvedResources:
     interrupts: dict[str, ResolvedInterrupt] = field(default_factory=dict)
     interruptible_by: dict[str, ResolvedInterrupt] = field(default_factory=dict)
 
+    def required_writes(self) -> set[str]:
+        return {key for key, mode in self.required.items() if mode == "write"}
+
     def conflicts_with(self, other: "ResolvedResources") -> list[str]:
         """Required overlaps that cannot be shared by two roots."""
         return sorted(key for key, mode in self.required.items()

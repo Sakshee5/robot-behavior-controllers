@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from unittest.mock import patch
 
+from behavior_controllers.deployment import plan_for
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.scheduling.reminders import Reminders
 from behavior_controllers.scheduling.sleep import SleepWindow
@@ -15,6 +16,18 @@ from helpers import OfflineTestCase, local_plan
 
 
 class ReminderTests(unittest.TestCase):
+    def test_scheduler_reopens_the_existing_profile_store(self):
+        plan, _ = plan_for("clock", ["scheduler", "set_reminder", "list_reminders"], [])
+        plan.config = "office"
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            with Runtime(plan, data_dir=root) as rt:
+                row = rt.start("set_reminder", {"message": "Tea", "schedule": {"type": "once", "after_s": 900}})
+                self.assertEqual(row["status"], "SUCCESS")
+                self.assertTrue((root / "office.reminders.json").exists())
+            with Runtime(plan, data_dir=root) as rt:
+                self.assertEqual(rt.start("list_reminders")["result"]["reminders"], [row["result"]])
+
     def test_persistence_daily_and_sleep_policy(self):
         now = datetime(2026, 12, 14, 22, 59).timestamp()
         with TemporaryDirectory() as folder:
@@ -201,8 +214,10 @@ class RestTests(OfflineTestCase):
         self.assertEqual(self.rt.notices[-1]["message"], "Water")
         point = self.rt.by_name("point_at_object")
         self.assertIsNotNone(point)
+        self.assertFalse(point.requested)
+        self.assertFalse(point.receipt()["requested"])
         self.rt.start("cancel_reminder", {"id": row["id"]})
-        self.assertFalse(self.rt.reminders.listing())
+        self.assertFalse(self.rt.ready_producer("scheduler").output.listing())
         self.rt.cancel(point.id)
         self.until_idle()
 

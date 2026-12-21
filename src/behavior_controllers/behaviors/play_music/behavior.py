@@ -18,13 +18,13 @@ from .handler import PlayMusic
 SPEC = Behavior(
     name="play_music",
     description="Play a requested recording through the speaker. Pass the search_music run_id as search_id and "
-    "the chosen track's id as track_id. Clarify ambiguous matches and never substitute a recording. "
-    "Set sway=false for stillness. Use demo=true only for a requested local demo.",
+    "the chosen track's id as track_id. Clarify ambiguous matches and never substitute a recording.",
     execution=Execution(handler=PlayMusic),
     interface=Interface(
         failures={
             **audius.PROVIDER_FAILURES,
             "music_decode_failed": "The recording could not be decoded.",
+            "result_unavailable": "Search again to get a current list of recordings.",
             "invalid_selection": "The selection does not match a retained search result.",
             "music_stalled": "Audio playback stopped making progress.",
             "playback_stopped": "The speaker stopped before playback finished.",
@@ -33,30 +33,20 @@ SPEC = Behavior(
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "sway": {"type": "boolean", "default": True},
-                "demo": {"const": True},
+                "sway": {
+                    "type": "boolean", "default": True, "x-requires-operation": "sway",
+                    "description": "Set false for stillness during playback.",
+                },
                 "search_id": {"type": "string", "maxLength": 64},
                 "track_id": {"type": "string", "pattern": audius.TRACK_ID},
             },
-            "oneOf": [
-                {
-                    "required": ["demo"],
-                    "not": {"anyOf": [{"required": ["search_id"]}, {"required": ["track_id"]}]},
-                },
-                {"required": ["search_id", "track_id"], "not": {"required": ["demo"]}},
-            ],
+            "required": ["search_id", "track_id"],
         },
     ),
     configuration=settings(stall_s=seconds(15)),
     dependencies=Dependencies(
+        results={"search_id": "search_music"},
         operations=(
-            operation(
-                "play_audio",
-                input=schemas.MONO_F32,
-                output=schemas.EMPTY,
-                access="write",
-                metadata=schemas.audio_metadata(max_rate=192000),
-            ),
             operation(
                 "stream_audio",
                 output=schemas.AUDIO_STREAM,
@@ -66,5 +56,5 @@ SPEC = Behavior(
             playback("sway", availability="optional", acquisition="optional"),
         )
     ),
-    presentation=Presentation(icon="music", group="Music"),
+    presentation=Presentation(icon="music", group="Music", form="track_picker"),
 )

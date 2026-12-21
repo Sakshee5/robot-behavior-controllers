@@ -150,7 +150,7 @@ def validate_state(operation, state):
     if (
         output == AUDIO_STREAM
         and operation.get("drainable")
-        and state["status"] in ("running", "completed")
+        and state["status"] in ("running", "completed", "cancelled")
     ):
         validate_payload(_DRAIN, state)
 

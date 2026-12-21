@@ -18,8 +18,9 @@ function field(parent, name, spec, required, initial) {
   }
   const choices = spec.enum || (spec.type === 'boolean' ? [true, false] : null);
   const numeric = ['number', 'integer'].includes(spec.type);
-  const json = !choices && !numeric && spec.type !== 'string';
-  const input = document.createElement(choices ? 'select' : json ? 'textarea' : 'input');
+  const lines = spec.type === 'array' && spec.items?.type === 'string';
+  const json = !choices && !numeric && !lines && spec.type !== 'string';
+  const input = document.createElement(choices ? 'select' : json || lines ? 'textarea' : 'input');
   input.required = required;
   input.setAttribute('aria-label', title);
   if (choices) {
@@ -33,13 +34,15 @@ function field(parent, name, spec, required, initial) {
       input.step = spec.type === 'integer' ? '1' : 'any';
       if (spec.minimum != null) input.min = spec.minimum;
       if (spec.maximum != null) input.max = spec.maximum;
+    } else if (lines) {
+      input.placeholder = 'One name per line';
     } else if (json) {
       input.placeholder = 'Enter JSON';
     } else {
       if (spec.minLength) input.minLength = spec.minLength;
       if (spec.maxLength) input.maxLength = spec.maxLength;
     }
-    if (initial !== undefined) input.value = json ? JSON.stringify(initial) : initial;
+    if (initial !== undefined) input.value = json ? JSON.stringify(initial) : lines ? initial.join('\n') : initial;
   }
   row.append(input);
   if (spec.description) {
@@ -52,6 +55,7 @@ function field(parent, name, spec, required, initial) {
     if (input.disabled || input.value === '') return undefined;
     if (choices) return choices[input.selectedIndex - 1];
     if (numeric) return input.valueAsNumber;
+    if (lines) return input.value.split('\n').map(line => line.trim()).filter(Boolean);
     if (json) {
       try { return JSON.parse(input.value); }
       catch { throw Error('Enter valid JSON for ' + title + '.'); }
@@ -117,14 +121,15 @@ function reminderFields(container, spec) {
           minimum:1, maximum:525600}, true, 120);
   };
   kind.onchange();
-  const readTarget = field(container, 'object', {...spec.interface.arguments.properties.cue.properties.object,
+  const cue = spec.interface.arguments.properties.cue;
+  const readTarget = cue && field(container, 'object', {...cue.properties.object,
     title:'Point briefly at'}, false);
   return () => {
     const type = readKind();
     const schedule = type === 'daily' ? {type, time:readTime()}
       : {type, [type === 'once' ? 'after_s' : 'every_s']:readTime() * 60};
     const args = {message:readMessage(), schedule};
-    if (readTarget()) args.cue = {type:'point_at_object', object:readTarget()};
+    if (readTarget?.()) args.cue = {type:cue.properties.type.const, object:readTarget()};
     return args;
   };
 }
@@ -138,8 +143,8 @@ export function configure(spec, run) {
   error.textContent = '';
   container.replaceChildren();
   let read;
-  if (spec.name === 'set_reminder') read = reminderFields(container, spec);
-  else if (spec.name === 'rest') {
+  if (spec.presentation?.form === 'reminder') read = reminderFields(container, spec);
+  else if (spec.presentation?.form === 'nap') {
     const minutes = field(container, 'minutes', {type:'integer', minimum:1, maximum:1440}, true, 15);
     read = () => ({mode:'nap', duration_s:minutes() * 60});
   } else read = fields(container, spec.interface.arguments, spec.interface.arguments.default ?? spec.interface.arguments.examples?.[0]);

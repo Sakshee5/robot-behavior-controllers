@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
                     "catalog_id": self.server.catalog_id,
                     "ready": rt.ready,
                     "mode": rt.rest.mode,
-                    "rest_reason": rt.rest.run.handler.mode if rt.rest.run else None,
+                    "rest_reason": rt.rest.run.rest_reason if rt.rest.run else None,
                     "sleep_enabled": rt.sleep.window.enabled,
                     "temporary_wake": rt.sleep.override_until is not None,
                     "reminder_notices": rt.notices,
@@ -137,14 +137,13 @@ class Handler(BaseHTTPRequestHandler):
                                 "source_run_id",
                                 "trigger_event",
                                 "call_id",
+                                "requested",
                                 "events",
                                 "event_ms",
                                 "started_at_unix",
                                 "failure_phase",
                                 "child_run_ids",
                                 "resources",
-                                "optional_held",
-                                "optional_errors",
                             )
                             if k in r
                         } | {"result_mime_type": r.get("result", {}).get("mime_type")}

@@ -45,8 +45,14 @@ class Dependencies:
     streams: tuple[DependencyCheck, ...] = ()
     services: tuple[DependencyCheck, ...] = ()
     checks: tuple[DependencyCheck, ...] = ()
+    # Required run ID argument -> enabled behavior that produced the result.
+    results: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
+        if not isinstance(self.results, dict) or not all(
+            isinstance(key, str) and key and isinstance(name, str) and name for key, name in self.results.items()
+        ):
+            raise ValueError("Expected a mapping of run ID arguments to result producers")
         groups = {"operations": "operations", "streams": "streams", "ready": "services"}
         for group in ("operations", "streams", "services", "checks"):
             for check in getattr(self, group):

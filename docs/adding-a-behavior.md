@@ -2,6 +2,16 @@
 
 Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a quick guide to choosing fields. The [behavior contract](behavior-contract.md) defines the execution phases and failure model. The [adapter guide](adapter-v1.md) lists the lamp's operation schemas and resources.
 
+## Start from a working template
+
+Copy [template/](../template/) into `src/behavior_controllers/behaviors/<your_name>/`. It has the same layout as the built-in behaviors.
+
+1. Edit [behavior.py](../template/behavior.py) to name the behavior and declare its triggers, arguments, adapter operations and lifecycle checks.
+2. Edit [handler.py](../template/handler.py) to drive the work. Replace `turn` and `shine` with your adapter operations. Remove any hooks and dependencies you don't need. The [handler contract](behavior-contract.md#handler-contract) gives their order and guarantees.
+3. Keep [`__init__.py`](../template/__init__.py) to export `SPEC`, register the package in the [catalog](../src/behavior_controllers/behaviors/__init__.py) and enable the new name in your profile.
+
+The template stays outside the shipped catalog. Its [tests](../tests/test_clockwork.py) run it against a small in-memory provider. For a separate catalog, use `plan_from_profile(deployment, providers, catalog=my_catalog)` and optionally supply a `checks` mapping of dependency kinds to validators.
+
 ## Decide where the work belongs
 
 | Question | If yes | Example |
@@ -12,7 +22,7 @@ Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a 
 
 One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.
 
-**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to [`voice_session.communication.delegates`](../src/behavior_controllers/behaviors/voice_session/behavior.py). For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
+**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to the `voice_session` targets under `delegations` in each [controller profile](../profiles/). Describe what the behavior does, when it finishes and what results the caller can use. For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
 
 ## Choose the smallest implementation
 
@@ -41,6 +51,10 @@ Import [the shared schemas](../behavior_adapter/README.md#shared-payload-schemas
 For a custom handler, use `playback("nod")` as a dependency or `playback("look_at", input=schemas.IMAGE_POINT)` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 
 Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(all_sessions("rest_control"),))` for a capability required on [every active provider](adapter-v1.md#requirements-checked-before-opening-a-session).
+
+If the caller selects something from an earlier run, declare the run ID in the argument schema as a required string. Add `results={"search_id": "search_music"}` to `Dependencies` and read `self.ctx.results["search_id"]` during `prepare()`. Validate the selected item there. For data produced within a single sequence use `Call.save_as` and `inputs`. For a continuously running producer use `ready` and `ctx.output()`. See [dependency choices](behavior-contract.md#which-dependency-belongs-where).
+
+Studio generates forms from the resolved argument schema. For the built-in specialized controls use `Presentation(form="track_picker")`, `form="nap"` or `form="reminder"`. The track picker gets its search action from `dependencies.results.search_id`. Each custom form expects the corresponding behavior's argument shape.
 
 ## Add a handler using the existing lifecycle
 
@@ -114,6 +128,8 @@ Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
 ### Handler rules
 
 Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a required operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and required handles and call the base method as needed. A start failure may leave initialization incomplete.
+
+If the profile lets a behavior lend outputs, implement `suspend(resources)` to stop the affected writes and `resume(resources)` to handle a return or rollback. The framework tracks loans. Read `self.ctx.lent_resources` each poll, as in the [template](../template/handler.py). An operation that needs all outputs can wait for the set to be empty. Independent operations can check their own keys and continue working during a partial loan.
 
 For live data, use `launch_service` from `schema.behavior`. For example, `launch_service(name="producer", handler=Producer, timeouts=Timeouts(ready_s=5), communication=Communication(provides="scene.v1"))` declares a live scene producer. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. A consumer declares `dependencies=Dependencies(services=(ready("producer", "scene.v1"),))` and reads `self.ctx.output("producer")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/handler.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
 
@@ -295,13 +311,23 @@ An emitted event starts an independent root on a controller dispatch pass. It do
 
 An ongoing handler can declare `communication=Communication(listens=(on_event("face_alert"),))` separately from its start triggers. Drain `self.ctx.observations()` in `poll()`, including during suspension. The inbox retains 64 recent observations. Each includes an event name, source, source run ID, capture time, payload and causal path. One matching observation is delivered per active run. Queued observations expire with the run.
 
-A launch service declares `communication.delegates` as an allowlist. `self.ctx.commands()` intersects it with enabled explicit behaviors. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id, requested=False)`. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. An equivalent reused run remains under the original caller's control. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
+A profile grants a launch service access to independent commands. The resolver checks both ends and exports the targets in `communication.delegates`. The service discovers them with `self.ctx.commands()`.
+
+```yaml
+delegations:
+  - source: voice_session
+    targets: [acknowledge, set_reminder]
+  - source: scheduler
+    targets: [point_at_object]
+```
+
+Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. This defaults to an automatic action. Pass `requested=True` only for a user request, such as a voice command. The controller checks the profile permission in either case. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
 
 ### Start a behavior after an idle period
 
 The [idle scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) starts at launch. It calls `ctx.free_period_for("idle_motion")` to track how long all required outputs have been free and emits `idle_motion_due` when the wait ends. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) declares `on_event("idle_motion_due", source="scheduler")` and checks that the same idle period is still active before moving.
 
-`ctx.free_period_for(name)` returns `None` if the behavior is absent, has no required outputs or any of those outputs is occupied. A release on any output changes the generation. `ctx.foreground_busy_for(name)` checks the same required write claims for foreground ownership, ignoring optional effects and yielding idle work. Both queries use the resolved behavior, so callers need no operation names or device keys.
+`ctx.free_period_for(name)` returns `None` if the behavior is absent, has no required outputs or any of those outputs is occupied. A release on any output changes the generation. `ctx.foreground_busy_for(name)` checks the same required write claims for foreground ownership, ignoring optional effects and yielding idle work. Both queries use the resolved behavior, so callers need no operation names or device keys. In a precondition, `ctx.outputs_free()` checks all the current behavior's required writes, including conflicts with optional effects. Teaching a place uses this to avoid disturbing any active drive.
 
 ## Extending the behavior contract itself
 

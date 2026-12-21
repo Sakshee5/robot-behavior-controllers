@@ -111,12 +111,37 @@ async function command(action, data) {
     $('scope').value = 'all';
     $('feed').scrollTop = 0;
     renderTrace();
-    if (run.result?.reminders) showReminders(run.result.reminders);
+    if (run.name === 'list_places' && run.result) showPlaces(run.result.names);
+    else if (run.name === 'remember_place' && run.result) notify('Saved ' + run.result.name);
+    else if (run.name === 'where_am_i' && run.result) {
+      const {pose, nearest, distance_m, at} = run.result;
+      const location = nearest ? (at ? 'At ' + nearest : distance_m.toFixed(2) + ' m from ' + nearest) : 'Robot';
+      notify(location + ' · X ' + pose.x.toFixed(2) + ' · Y ' + pose.y.toFixed(2) + ' · yaw ' + pose.yaw.toFixed(2));
+    }
+    else if (run.result?.reminders) showReminders(run.result.reminders);
     else if (run.result?.next_due) notify('Reminder set for ' + new Date(run.result.next_due).toLocaleString());
     else if (run.result?.mime_type === 'image/png') showFrame(run);
     else notify(behaviorTitle(run.name) + ' · ' + label(run.reason || (data.run_id ? 'stopping' : run.phase.toLowerCase())));
   } catch (error) { notify(error.message); }
   finally { pending.delete(key); }
+}
+
+function showPlaces(names) {
+  const list = $('saved-places');
+  list.replaceChildren();
+  if (!names.length) add(list,'p','No places saved on this map.');
+  for (const name of names) {
+    const row = add(list,'article');
+    add(row,'strong',name);
+    if (catalog.behaviors.go_to_place) {
+      const go = add(row,'button','Go to ' + name);
+      go.onclick = () => {
+        $('places').close();
+        command('run_behavior', {name:'go_to_place', arguments:{name}});
+      };
+    }
+  }
+  $('places').showModal();
 }
 
 $('wake').onclick = () => command('wake_up', {});
@@ -154,13 +179,12 @@ function showReminders(items) {
 }
 
 // Search is a cancellable run. Only a click on a result starts playback.
-let musicSearch;
+let musicSearch, musicPlayer;
 function stopSearch() {
   const request = musicSearch;
   musicSearch = null;
   $('music-search').querySelector('button').disabled = false;
   $('stop-search').hidden = true;
-  $('demo').hidden = false;
   if (request?.id) api('actions/cancel_run', {run_id:request.id}).catch(error => notify(error.message));
 }
 $('music').onclose = stopSearch;
@@ -170,9 +194,9 @@ $('stop-search').onclick = () => {
 };
 function playTrack(args) {
   $('music').close();
-  command('run_behavior', {name:'play_music', arguments:{...args, sway:$('sway').checked}});
+  if (musicPlayer.interface.arguments.properties.sway) args.sway = $('sway').checked;
+  command('run_behavior', {name:musicPlayer.name, arguments:args});
 }
-$('demo').onclick = () => playTrack({demo:true});
 $('music-search').onsubmit = async event => {
   event.preventDefault();
   const query = $('song').value.trim();
@@ -182,9 +206,8 @@ $('music-search').onsubmit = async event => {
   $('music-status').textContent = 'Searching Audius…';
   $('music-search').querySelector('button').disabled = true;
   $('stop-search').hidden = false;
-  $('demo').hidden = true;
   try {
-    let run = await api('actions/run_behavior', {name:'search_music', arguments:{query}});
+    let run = await api('actions/run_behavior', {name:musicPlayer.dependencies.results.search_id, arguments:{query}});
     request.id = run.run_id;
     if (request !== musicSearch) {
       if (run.status === 'RUNNING') await api('actions/cancel_run', {run_id:request.id});
@@ -219,9 +242,11 @@ $('music-search').onsubmit = async event => {
 
 function buildLibrary() {
   $('actions').replaceChildren();
-  const music = catalog.behaviors.play_music && catalog.behaviors.search_music;
+  const players = Object.values(catalog.behaviors).filter(s =>
+    s.presentation?.form === 'track_picker' && s.dependencies.results.search_id);
+  const searches = new Set(players.map(s => s.dependencies.results.search_id));
   const actions = Object.values(catalog.behaviors).filter(s =>
-    !(music && s.name === 'search_music') && s.activation.triggers.some(t => t.kind === 'explicit'));
+    !searches.has(s.name) && s.activation.triggers.some(t => t.kind === 'explicit'));
   $('count').textContent = actions.length;
   const groups = new Map();
   for (const spec of actions.sort((a,b) => a.name.localeCompare(b.name))) {
@@ -236,9 +261,11 @@ function buildLibrary() {
     row.dataset.name = spec.name;
     const run = args => command('run_behavior',{name:spec.name, arguments:args});
     const options = () => {
-      if (music && spec.name === 'play_music') {
+      if (players.includes(spec)) {
+        musicPlayer = spec;
+        $('sway').closest('label').hidden = !spec.interface.arguments.properties.sway;
         $('tracks').replaceChildren();
-        $('music-status').textContent = 'Search by title and artist, or try the offline tune.';
+        $('music-status').textContent = 'Search by title or artist, then choose a recording.';
         $('music').showModal();
       } else if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
         command('run_behavior', {name:'list_reminders', arguments:{}});
@@ -336,7 +363,10 @@ function renderRun(parent, run, expanded) {
     const lender = resources.borrowed_from[key];
     add(info,'code',key + ' · ' + mode + (lender ? ' · borrowed from ' + lender.name : '')).style.display = 'block';
   }
-  for (const [key, peer] of Object.entries(resources.lent_to)) add(info,'p',key + ' · lent to ' + peer.name);
+  for (const [key, peer] of Object.entries(resources.lent_to)) {
+    const lender = resources.borrowed_from[key];
+    add(info,'p',key + (lender ? ' · borrowed from ' + lender.name : '') + ' · lent to ' + peer.name);
+  }
   for (const op of declared.dependencies.operations)
     if (!op.resolved.available) add(info,'p',op.name + ' · unavailable on adapter');
   for (const [name, group] of Object.entries(declared.resources.optional)) {

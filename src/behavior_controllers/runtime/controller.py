@@ -10,7 +10,6 @@ from time import monotonic, sleep, time
 from behavior_adapter.schemas.validation import validate_payload
 from filelock import FileLock, Timeout
 
-from ..scheduling.reminders import Reminders
 from ..scheduling.sleep import SleepPolicy
 from ..schema.lifecycle import BehaviorFailure, Health, Phase
 from ..schema.lifecycle import FailureCategory as Category
@@ -28,7 +27,7 @@ from .rest import RestControl
 class Runtime:
     advance = staticmethod(advance)
 
-    def __init__(self, plan, model_factory, *, clock=monotonic, wall_clock=time, reminder_path=None, max_depth=16):
+    def __init__(self, plan, model_factory=None, *, clock=monotonic, wall_clock=time, data_dir=None, max_depth=16):
         self.plan = plan
         self.model_factory = model_factory
         self.clock = clock
@@ -46,8 +45,8 @@ class Runtime:
         self.closing = False
         self.rest = RestControl(self)
         self.sleep = SleepPolicy(plan.sleep, clock, wall_clock)
-        self.reminders = Reminders(wall_clock)
-        self.reminder_path = reminder_path
+        self.wall_clock = wall_clock
+        self.data_dir = data_dir
         self.notices = []
 
     def __enter__(self):
@@ -66,8 +65,6 @@ class Runtime:
                 except Exception as exc:
                     raise RuntimeError(f"{self.plan.robot} -> {key}: {exc}") from exc
             self.rest.configure()
-            if self.reminder_path and "scheduler" in self.plan.entries:
-                self.reminders = Reminders(self.reminders.clock, self.reminder_path)
             for entry in self.plan.entries.values():
                 if self.rest.booting_asleep:
                     break
@@ -187,7 +184,7 @@ class Runtime:
                 raise BehaviorFailure("max_depth_exceeded")
             if not parent and not run.spec.launch and self.rest.mode != "awake":
                 raise BehaviorFailure("robot_resting")
-            run.paused = run.spec.launch and name != "scheduler" and self.rest.booting_asleep
+            run.paused = self.rest.starts_paused(run)
             run.arguments = validate_payload(run.spec.interface.arguments, arguments, defaults=True)
             run.handler = (run.spec.execution.handler or BehaviorHandler)(BehaviorContext(self, run), run.spec)
             run.key = run.handler.prepare(run.arguments)
@@ -205,7 +202,7 @@ class Runtime:
                     not previous.parent
                     and previous.name == name
                     and previous.key == run.key
-                    and previous.phase in (Phase.RUNNING, Phase.SUSPENDED)
+                    and previous.live
                 ):
                     previous.record("reuse")
                     return previous
@@ -224,7 +221,7 @@ class Runtime:
             if other.name == run.name:
                 peers.append(other)
         if len(peers) < run.spec.concurrency.max_instances:
-            return run.name != "rest" or self.rest.drain(run)
+            return self.rest.admit(run)
         policy = run.spec.concurrency.policy
         if policy == "replace" and run.requested and not run.parent and not peers[0].parent:
             peers[0].cancel("replaced")
@@ -238,7 +235,7 @@ class Runtime:
         self._dispatch_background(yielding)
 
     def _advance_foreground(self):
-        if self.sleep.window.enabled and any(r.requested and r.name != "rest" for r in self.active.values()):
+        if self.sleep.window.enabled and any(r.requested and r is not self.rest.run for r in self.active.values()):
             self.sleep.activity()
         for run in list(self.active.values()):
             if run.parent is None and not run.paused:

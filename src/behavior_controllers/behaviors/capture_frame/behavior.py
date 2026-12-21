@@ -5,6 +5,7 @@ from ...schema.behavior import (
     Execution,
     Interface,
     Presentation,
+    Timeouts,
     seconds,
     settings,
 )
@@ -14,7 +15,8 @@ from .handler import Capture
 SPEC = Behavior(
     name="capture_frame",
     description="Return a fresh camera frame as a base64-encoded PNG. Reject stale frames.",
-    execution=Execution(type="immediate", handler=Capture),
+    execution=Execution(type="finite", handler=Capture),
+    timeouts=Timeouts(execution_s=5),
     interface=Interface(
         result=schemas.png_result(timestamped=False),
         failures={"stale_frame": "The captured frame exceeded the freshness limit."},

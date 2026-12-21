@@ -2,6 +2,7 @@
 import os
 import unittest
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -23,9 +24,10 @@ from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import configure, resolve
 from behavior_controllers.runtime.resource_manager import FreePeriod, ResourceManager
 from behavior_controllers.runtime.sdk_capability_handler import SDKCapabilityHandler
-from behavior_controllers.schema.behavior import Behavior, Execution
+from behavior_controllers.schema.behavior import Behavior, Execution, Interface
 from behavior_controllers.schema.composition import Call
 from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
+from behavior_controllers.schema.resources import ResolvedResources, ResourcePolicy
 
 PARK = Behavior(
     name="park",
@@ -53,7 +55,7 @@ def provider():
 
 class EnvironmentTests(unittest.TestCase):
     def test_cli_warms_detector_once_before_runtime_opens(self):
-        plan = Mock(robot="cart", config="office", entries={"detect_objects": None})
+        plan = Mock(robot="cart", config="office", entries={"perception": None})
         factory = Mock()
 
         def runtime(plan, load, **kwargs):
@@ -86,6 +88,11 @@ class EnvironmentTests(unittest.TestCase):
 
 
 class ProfileFormatTests(unittest.TestCase):
+    def test_shipped_profiles_cover_the_catalog(self):
+        profiles = Path(__file__).resolve().parents[1] / "profiles"
+        names = {name for path in profiles.glob("*/*.yaml") for name in profile(path).names}
+        self.assertEqual(names, set(CATALOG))
+
     def test_profile_requires_a_behavior_mapping_and_known_fields(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "cart" / "office.yaml"
@@ -163,7 +170,7 @@ class ProfileFormatTests(unittest.TestCase):
         self.assertIn("Atlas", planner["instructions"])
         for filename, prompt in (("interaction.md", wire["instructions"]), ("delegation.md", planner["instructions"])):
             self.assertIn((PERSONALITIES["playful"] / filename).read_text(encoding="utf8").strip(), prompt)
-        self.assertIn("Never promote a volunteered action", planner["instructions"])
+        self.assertIn("Use run_behavior for one action at a time", planner["instructions"])
         self.assertEqual(planner["tools"], list(tools.definitions.values()))
 
     def test_personality_can_use_only_the_shared_planner(self):
@@ -176,12 +183,14 @@ class ProfileFormatTests(unittest.TestCase):
 
     def test_behavior_queries_use_all_required_outputs_only(self):
         resources = ResourceManager(clock=lambda: 1.)
-        entry = Mock()
+        entry = Mock(resources=ResolvedResources(ResourcePolicy()))
         entry.resources.required = {"camera": "read", "x": "write", "y": "write"}
         entry.resources.optional = {"effect": {"led": "write"}}
         runtime = Mock(resources=resources)
         runtime.plan.entries = {"gesture": entry}
-        ctx = BehaviorContext(runtime, Mock())
+        run = Mock()
+        run.spec = PARK
+        ctx = BehaviorContext(runtime, run)
         owner = Mock()
         owner.entry.resources.required = {"camera": "write", "led": "write", "x": "write"}
         owner.spec.resources.policy.yield_to_optional = False
@@ -241,6 +250,20 @@ class ProfileFormatTests(unittest.TestCase):
         self.assertTrue(plan.sleep.enabled)
         self.assertEqual(plan.sleep.start, "22:15")
         device.open.assert_not_called()
+
+    def test_result_edges_reject_wrong_argument_shape_non_actions_and_cycles(self):
+        source = CATALOG["search_music"]
+        consumer = replace(source, name="consume", dependencies=Dependencies(results={"previous": source.name}))
+        with self.assertRaisesRegex(ValueError, "previous must be a required string"):
+            resolve("cart", ["consume", source.name], {"consume": consumer, source.name: source}, [])
+        interface = Interface(arguments={"type": "object", "properties": {"previous": {"type": "string"}},
+                                         "required": ["previous"], "additionalProperties": False})
+        consumer = replace(consumer, interface=interface, dependencies=Dependencies(results={"previous": "scheduler"}))
+        with self.assertRaisesRegex(ValueError, "enabled explicit producer"):
+            resolve("cart", ["consume", "scheduler"], {"consume": consumer, "scheduler": CATALOG["scheduler"]}, [])
+        consumer = replace(consumer, dependencies=Dependencies(results={"previous": "consume"}))
+        with self.assertRaisesRegex(ValueError, "Cyclic behavior dependencies"):
+            resolve("cart", ["consume"], {"consume": consumer}, [])
 
     def test_reminder_commands_require_scheduler_during_resolution(self):
         device = provider()

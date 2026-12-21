@@ -7,7 +7,5 @@ REMINDERS = ready("scheduler", REMINDER_SERVICE)
 
 class ReminderCommand(BehaviorHandler):
     def prepare(self, arguments):
-        if not self.ctx.run.requested:
-            raise ValueError("Only requested reminder actions are allowed")
         self.reminders = self.ctx.output("scheduler")
         self.arguments = arguments

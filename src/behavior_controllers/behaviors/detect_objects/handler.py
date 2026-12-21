@@ -32,12 +32,11 @@ class Detect(CameraWorker):
     def poll(self):
         super().poll()
         ctx = self.ctx
-        rt = ctx.runtime
         scene = self.output
-        if not ctx.accepting_requests or rt.rest.mode != "awake":
+        if not ctx.accepting_requests or ctx.device_mode != "awake":
             self.samples.clear()
             return
-        follow = rt.by_name("follow_object")
+        follow = ctx.active_arguments("follow_object")
         if scene.timestamp <= self.last_observed and follow is None:
             return
         now = ctx.clock()
@@ -53,9 +52,9 @@ class Detect(CameraWorker):
         self.last_observed = scene.timestamp
         # The face producer polls first. Leave this encounter eligible on the
         # next fresh frame if a greeting is pending or foreground motion is busy.
-        available = (follow is None and not rt.events.pending("face_alert")
+        available = (follow is None and not ctx.event_pending("face_alert")
                      and not ctx.foreground_busy_for("follow_object"))
         label = self.encounters.observe(scene, available=available,
-                                        following=follow.arguments["object"] if follow else None)
+                                        following=follow["object"] if follow else None)
         if label:
             ctx.emit("object_alert", {"object": label}, observed_at=scene.timestamp)

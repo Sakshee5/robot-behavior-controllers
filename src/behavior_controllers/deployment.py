@@ -1,48 +1,50 @@
 """Build a controller execution plan from a profile or a set of behavior names."""
 
-from pathlib import Path
-
 from behavior_adapter import connect, load_manifest
 
-from .behaviors import CATALOG
-from .behaviors.detect_objects.model import Yolo26
 from .profiles import Profile, profile, profile_path
 from .runtime.dependency_resolver import resolve
 
-DEFAULT_MODEL = Path("assets/models/yolo26s.onnx")
-GPU_MODEL = Path("assets/models/yolo26x.onnx")
 
-
-def build(path, *, model=None, robot_port=8764, manifest=None):
+def build(path, *, model=None, robot_port=8764, manifest=None, catalog=None, checks=None):
     deployment = profile(path)
     if robot_port is None or manifest is not None:
         source = manifest or profile_path(path).with_suffix(".manifest.json")
         providers = load_manifest(source, deployment.robot, deployment.config)
     else:
         providers = connect(deployment.robot, robot_port, config=deployment.config)
-    return plan_from_profile(deployment, providers, model)
+    return plan_from_profile(deployment, providers, model, catalog=catalog, checks=checks)
 
 
-def plan_from_profile(deployment: Profile, providers, model=None):
+def plan_from_profile(deployment: Profile, providers, model=None, *, catalog=None, checks=None):
     """Use the same profile settings for live and offline providers."""
     plan, factory = plan_for(
         deployment.robot, deployment.names, providers, model,
-        loans=deployment.loans, interrupts=deployment.interrupts, settings=deployment.settings,
+        delegations=deployment.delegations, loans=deployment.loans, interrupts=deployment.interrupts,
+        settings=deployment.settings, catalog=catalog, checks=checks,
     )
     plan.config = deployment.config
+    if deployment.sleep.enabled and not plan.supports_scheduled_rest():
+        raise ValueError("Scheduled sleep requires a rest controller triggered by a service active during rest")
     plan.sleep = deployment.sleep
     return plan, factory
 
 
-def plan_for(robot, names, providers, model=None, *, loans=(), interrupts=(), settings=None):
-    names = tuple(names)
-    cpu_fallback = None
-    if "detect_objects" in names and model is None:
-        model = GPU_MODEL if GPU_MODEL.is_file() else DEFAULT_MODEL
-        if model == GPU_MODEL and DEFAULT_MODEL.is_file():
-            cpu_fallback = DEFAULT_MODEL
-        if not model.is_file():
-            raise ValueError(f"Detection needs {model.as_posix()} or --model PATH. See README.md for setup.")
-    plan = resolve(robot, names, CATALOG, providers, {"model": lambda check: Path(model).is_file()},
-                   loans=loans, interrupts=interrupts, settings=settings)
-    return plan, lambda: Yolo26(model, cpu_fallback=cpu_fallback)
+def plan_for(robot, names, providers, model=None, *, delegations=(), loans=(), interrupts=(), settings=None,
+             catalog=None, checks=None):
+    """An explicit catalog is self-contained. Only the default path imports shipped behaviors."""
+    factory = None
+    if catalog is None:
+        from .behaviors import CATALOG, model_factory
+
+        catalog = CATALOG
+
+        def check_model(check):
+            nonlocal factory
+            factory = model_factory(check, model)
+            return True
+
+        checks = {"model": check_model, **(checks or {})}
+    plan = resolve(robot, names, catalog, providers, checks, delegations=delegations, loans=loans,
+                   interrupts=interrupts, settings=settings)
+    return plan, factory

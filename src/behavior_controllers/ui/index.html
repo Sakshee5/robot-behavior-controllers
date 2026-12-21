@@ -67,6 +67,10 @@
     <span class="hint" hidden></span>
   </template>
   <div id="message" role="status" hidden></div>
+  <dialog id="places" aria-labelledby="places-title">
+    <div class="bar"><h2 id="places-title">Saved places</h2><button aria-label="Close" data-close><i data-icon="close"></i></button></div>
+    <div id="saved-places"></div>
+  </dialog>
   <dialog id="reminders" aria-labelledby="reminder-title">
     <div class="bar"><h2 id="reminder-title">Reminders</h2><button aria-label="Close" data-close><i data-icon="close"></i></button></div>
     <div id="upcoming"></div>
@@ -83,7 +87,6 @@
     <div id="tracks"></div>
     <footer>
       <label><input id="sway" type="checkbox" checked> Sway when free</label>
-      <button id="demo">Play offline demo · 16s</button>
       <button id="stop-search" hidden>Stop search</button>
     </footer>
   </dialog>

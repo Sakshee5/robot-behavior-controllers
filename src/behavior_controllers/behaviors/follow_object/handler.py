@@ -59,26 +59,26 @@ class Follow(BehaviorHandler):
         return track is not None and self.ctx.clock() - track.seen <= self.configuration["lost_s"]
 
     def start(self):
-        self.lent = False
-        self.announce = self.ctx.run.origin.get("trigger_event") == "object_alert"
+        self.announce = self.ctx.trigger_event == "object_alert"
 
     def steer(self, point):
-        self.close()
+        self.stop_operation()
         self.operation = self.ctx.start("look_at", point)
         self.point = point
 
-    def lend(self, resources, enabled):
-        if enabled:
-            self.close()
-        self.lent = enabled
+    def suspend(self, resources):
+        self.stop_operation()
+
+    def resume(self, resources):
+        """The next poll steers from a fresh scene once motion is back."""
 
     def poll(self):
         scene, track = self.tracking
         del self.tracking  # Refresh on the next tick, including while motion is lent.
-        if self.lent:
+        if self.ctx.lent_resources:
             return
         if track.seen != scene.timestamp or self.ctx.clock() - track.seen > self.configuration["fresh_s"]:
-            self.close()
+            self.stop_operation()
             return
         point = scene.target(track)
         if self.operation is None:

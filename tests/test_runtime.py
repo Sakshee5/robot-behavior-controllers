@@ -26,7 +26,7 @@ from behavior_controllers.api import Server, studio_camera
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.detect_objects.model import COCO_LABELS, Yolo26
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
-from behavior_controllers.deployment import build, plan_for
+from behavior_controllers.deployment import build, plan_for, plan_from_profile
 from behavior_controllers.profiles import Profile, profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
@@ -41,7 +41,7 @@ from behavior_controllers.schema.triggers import (
     Trigger,
 )
 
-from helpers import LAPTOP, LaptopTestCase, OfflineTestCase, detector, local_plan, robot_adapter
+from helpers import LAPTOP, LaptopTestCase, OfflineTestCase, detector, local_plan, music_selection, robot_adapter
 
 
 class ProfileTests(OfflineTestCase):
@@ -80,7 +80,7 @@ class ProfileTests(OfflineTestCase):
     def test_default_detector_and_model_override(self):
         robot = "lamp_noodle"
         providers = [robot_adapter(robot)]
-        with patch.object(Path, "is_file", return_value=True), patch("behavior_controllers.deployment.Yolo26") as load:
+        with patch.object(Path, "is_file", return_value=True), patch("behavior_controllers.behaviors.detect_objects.model.Yolo26") as load:
             for override in (None, Path("custom.onnx")):
                 _, factory = plan_for(robot, ["detect_objects"], providers, model=override)
                 factory()
@@ -318,10 +318,12 @@ class ProfileTests(OfflineTestCase):
 
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
-            names = profile(LAPTOP).names
-            self.assertCountEqual(names, CATALOG)
-            a, _ = local_plan(names=names)
-            b, _ = local_plan(names=reversed(names))
+            deployment = profile(LAPTOP)
+            providers = [robot_adapter(deployment.robot)]
+            a, _ = plan_from_profile(deployment, providers, model=Path(__file__))
+            reverse = replace(deployment, names=tuple(reversed(deployment.names)))
+            b, _ = plan_from_profile(reverse, providers, model=Path(__file__))
+            self.assertCountEqual(a.entries, deployment.names)
             self.assertEqual(a.describe(), b.describe())
             json.dumps(a.describe())
             opened.assert_not_called()
@@ -345,10 +347,11 @@ class ProfileTests(OfflineTestCase):
             self.worker.start.assert_called_once()
             voice = rt.by_name("voice_session")
             self.assertEqual(rt.resources.snapshot()["audio.input"], {voice.id: "read"})
-            run = rt.start("play_music", {"demo": True})
+            selection = music_selection(self, rt, worker)
+            run = rt.start("play_music", selection)
             self.assertEqual(run["status"], "RUNNING", run)
-            speaker.play.assert_called_once()
-            worker.assert_not_called()
+            self.assertEqual(speaker.stream.call_count, 2)
+            self.assertEqual(worker.call_args.args[1], selection["track_id"])
             self.assertEqual(rt.cancel(run["run_id"])["status"], "CANCELLED")
 
     def test_laptop_start_permissions(self):

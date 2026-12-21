@@ -9,9 +9,9 @@ SPEC = launch_service(
     name="scheduler",
     description="Schedule idle shifts, sleep and reminders. Send due notices independently of optional pointing.",
     handler=Scheduler,
+    continue_during_rest=True,
     communication=Communication(
         provides=REMINDER_SERVICE,
-        delegates=("point_at_object",),
         emits={
             "idle_motion_due": IDLE_EVENT,
             "reminder_due": DUE,

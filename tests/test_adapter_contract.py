@@ -16,6 +16,8 @@ from behavior_controllers.deployment import plan_for
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.schema.dependencies import operation, stream
 
+from helpers import music_selection
+
 
 class ProviderContract:
     """Supply a simulated provider, a readable stream and a long-running operation."""
@@ -141,47 +143,44 @@ def device(name, resource, *, operations=None, streams=None, **features):
 class OptionalFeaturesTests(unittest.TestCase):
     def test_music_without_sway_only_acquires_the_speaker(self):
         speaker = device("sink", "speaker", operations={
-            "play_audio": {"input": schemas.MONO_F32, "output": schemas.EMPTY, "claims": {"speaker": "write"},
-                               "sample_rate": 8000},
             "stream_audio": {"input": schemas.EMPTY, "output": schemas.AUDIO_STREAM, "claims": {"speaker": "write"},
                                  "sample_rate": 8000, "drainable": True},
         })
         speaker.open.return_value = nullcontext(speaker)
-        speaker.start.return_value.poll.return_value = {"status": "running"}
-        plan, factory = plan_for("fixture", ["play_music"], [speaker])
+        speaker.start.return_value.poll.return_value = dict(status="running", available_frames=8000,
+                                                            rendered_frames=0, queued_frames=0)
+        plan, factory = plan_for("fixture", ["search_music", "play_music"], [speaker])
         music = plan.entries["play_music"].describe()
         sway = music["dependencies"]["operations"][-1]
         self.assertEqual(sway["name"], "sway")
         self.assertEqual(sway["resolved"], {"available": False, "provider": None, "claims": {}})
         self.assertEqual(music["resources"]["optional"], {})
         with Runtime(plan, factory) as runtime:
-            run = runtime.start("play_music", {"demo": True})
+            run = runtime.start("play_music", music_selection(self, runtime))
             runtime.tick()
             self.assertEqual(run["resources"]["held"], {"speaker": "write"})
             self.assertEqual(runtime.get(run["run_id"])["status"], "RUNNING")
             speaker.start.assert_called_once()
-            self.assertEqual(speaker.start.call_args.args[0], "play_audio")
+            self.assertEqual(speaker.start.call_args.args[0], "stream_audio")
         broken = device("motor", "axis", operations={
             "sway": {"input": schemas.EMPTY, "output": "wrong", "claims": {"axis": "write"}}})
         with self.assertRaisesRegex(ValueError, "sway: incompatible"):
-            plan_for("fixture", ["play_music"], [speaker, broken])
+            plan_for("fixture", ["search_music", "play_music"], [speaker, broken])
 
     def test_music_requires_a_drainable_speaker_and_valid_rates_without_opening(self):
-        clip = {"input": schemas.MONO_F32, "output": schemas.EMPTY, "claims": {"speaker": "write"},
-                "sample_rate": 48000}
         stream = {"input": schemas.EMPTY, "output": schemas.AUDIO_STREAM, "claims": {"speaker": "write"},
                   "sample_rate": 48000, "drainable": True}
         sway = {"input": schemas.EMPTY, "output": schemas.PLAYBACK, "claims": {"axis": "write"}}
-        providers = [device("sink", "speaker", operations={"play_audio": clip, "stream_audio": stream}),
+        providers = [device("sink", "speaker", operations={"stream_audio": stream}),
                      device("motor", "axis", operations={"sway": sway})]
-        plan_for("fixture", ["play_music"], providers)
+        plan_for("fixture", ["search_music", "play_music"], providers)
         for desc, field, value in ((stream, "drainable", False), (stream, "drainable", None),
-                                   (stream, "sample_rate", 0), (clip, "sample_rate", 192001)):
+                                   (stream, "sample_rate", 0), (stream, "sample_rate", 192001)):
             old = desc.pop(field)
             if value is not None:
                 desc[field] = value
             with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, field):
-                plan_for("fixture", ["play_music"], providers)
+                plan_for("fixture", ["search_music", "play_music"], providers)
             desc[field] = old
         for provider in providers:
             provider.open.assert_not_called()
@@ -236,6 +235,33 @@ class OptionalFeaturesTests(unittest.TestCase):
         plan, _ = plan_for("fixture", ["set_light"], [provider])
         self.assertEqual(plan.entries["set_light"].spec.interface.arguments, light["parameters"])
         provider.open.assert_not_called()
+
+    def test_capture_can_wait_for_a_fresh_frame_and_times_out_if_stalled(self):
+        camera = device("camera", "lens", operations={"capture_frame": {
+            "input": schemas.EMPTY, "output": schemas.TIMESTAMPED_PNG, "claims": {"lens": "read"},
+        }})
+        session = Mock()
+        camera.open.return_value = nullcontext(session)
+        delayed, stalled = Mock(), Mock()
+        session.start.side_effect = [delayed, stalled]
+        snapshot = {"mime_type": "image/png", "data_base64": "aA==", "aspect": 1.0}
+        delayed.poll.side_effect = [
+            {"status": "running"}, {"status": "completed", "result": dict(snapshot, timestamp=11)},
+        ]
+        stalled.poll.return_value = {"status": "running"}
+        now = 10
+        with Runtime(*plan_for("fixture", ["capture_frame"], [camera]), clock=lambda: now) as rt:
+            first = rt.start("capture_frame")
+            self.assertEqual(first["phase"], "RUNNING")
+            now = 11
+            rt.tick()
+            self.assertEqual(rt.get(first["run_id"])["result"], snapshot)
+            second = rt.start("capture_frame")
+            now += 5
+            rt.tick()
+            self.assertEqual(rt.get(second["run_id"])["reason"], "execution_timeout")
+            stalled.cancel.assert_called_once_with()
+            self.assertFalse(rt.resources.snapshot()["lens"])
 
     def test_capture_consumes_the_result_once(self):
         camera = device("camera", "lens", operations={"capture_frame": {

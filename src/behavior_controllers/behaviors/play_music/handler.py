@@ -1,7 +1,7 @@
 from ...runtime.handler import BehaviorHandler
 from ...schema.lifecycle import BehaviorFailure
 from . import audius
-from .player import StreamPlayer, demo_samples
+from .player import StreamPlayer
 from .worker import Worker
 
 
@@ -33,45 +33,40 @@ class SearchMusic(MusicHandler):
 
 
 class PlayMusic(MusicHandler):
-    player = None
-
     def prepare(self, arguments):
-        self.sway = arguments["sway"] and self.ctx.available("sway")
-        self.track_id = arguments.get("track_id")
-        if self.track_id is None:
-            return
-        # Only accept selections from this runtime's bounded history.
-        receipt = self.ctx.runtime.history.get(arguments["search_id"])
-        if not (
-            receipt
-            and receipt["name"] == "search_music"
-            and receipt["status"] == "SUCCESS"
-            and any(t["id"] == self.track_id for t in receipt["result"]["tracks"])
-        ):
+        self.sway = arguments.get("sway", False)
+        self.track_id = arguments["track_id"]
+        tracks = self.ctx.results["search_id"]["tracks"]
+        if not any(t["id"] == self.track_id for t in tracks):
             raise BehaviorFailure("invalid_selection", "Search again and choose an available track")
 
     def start(self):
-        if self.track_id is None:
-            rate = self.ctx.interface("play_audio")["sample_rate"]
-            samples = demo_samples(rate)
-            # The clip handle has no progress counter. Allow its full duration plus stall tolerance.
-            self.demo_deadline = self.ctx.clock() + len(samples) / rate + self.configuration["stall_s"]
-            self.operation = self.ctx.start("play_audio", {"samples": samples})
-        else:
-            rate = self.ctx.interface("stream_audio")["sample_rate"]
-            self.worker = Worker(audius.stream, self.track_id, rate)
-            self.operation = self.ctx.start("stream_audio", {})
-            self.player = StreamPlayer(
-                self.operation, self.worker, rate, self.ctx.clock, self.configuration["stall_s"]
-            )
+        rate = self.ctx.interface("stream_audio")["sample_rate"]
+        self.worker = Worker(audius.stream, self.track_id, rate)
+        self.player = StreamPlayer(self.worker, rate, self.ctx.clock, self.configuration["stall_s"])
+
+    def suspend(self, resources):
+        if self.operation is not None:
+            stream = self.operation
+            # Stop only the device. The bounded decoder queue can stay paused.
+            self.stop_operation()
+            try:
+                self.player.checkpoint(stream.poll())
+            except Exception as exc:
+                raise BehaviorFailure("relinquish_failed", str(exc)) from exc
+
+    def resume(self, resources):
+        """The next poll reopens the checkpointed stream once all outputs return."""
 
     def poll(self):
-        if self.player:
-            state = self.player.poll()
-        else:
-            state = "finished" if self.ctx.finished(self.operation) else "playing"
-            if state == "playing" and self.ctx.clock() >= self.demo_deadline:
-                raise BehaviorFailure("music_stalled")
+        if self.ctx.lent_resources:
+            if self.ctx.has_optional("sway"):
+                self.ctx.stop_optional("sway")
+            return
+        if self.operation is None:
+            self.operation = self.ctx.start("stream_audio", {})
+            self.player.open()
+        state = self.player.poll(self.operation)
         if state == "finished":
             return {}
         if state == "playing" and self.sway:

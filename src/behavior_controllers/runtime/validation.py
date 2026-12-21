@@ -1,5 +1,6 @@
 """Reject invalid contracts before opening provider sessions."""
 
+import inspect
 import json
 import math
 from dataclasses import fields, is_dataclass
@@ -152,6 +153,21 @@ def child_names(step, catalog, scope=None, *, in_sequence=False):
             scope[child.save_as] = catalog[child.name].interface.result
 
 
+def validate_hooks(handler, hooks):
+    """Check the controller's actual call shapes before any session opens."""
+    for name, arity in hooks.items():
+        hook = getattr(handler, name, None)
+        if (not callable(hook) or inspect.iscoroutinefunction(hook)
+                or inspect.isgeneratorfunction(hook) or inspect.isasyncgenfunction(hook)):
+            raise ValueError(f"{handler.__name__}.{name} must be a synchronous method")
+        # Class and static methods are already bound on the class.
+        implicit = not isinstance(inspect.getattr_static(handler, name), (staticmethod, classmethod))
+        try:
+            inspect.signature(hook).bind(*([None] * (arity + implicit)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid {handler.__name__}.{name} hook: {exc}") from exc
+
+
 def validate_spec(spec, catalog):
     execution, lifecycle = spec.execution, spec.lifecycle
     communication, concurrency = spec.communication, spec.concurrency
@@ -168,8 +184,24 @@ def validate_spec(spec, catalog):
         raise ValueError("Specify exactly one handler or composition")
     if execution.type == "immediate" and execution.composition is not None:
         raise ValueError("Use a finite or ongoing execution type for compositions")
-    if execution.handler and not issubclass(execution.handler, BehaviorHandler):
-        raise ValueError("Expected a BehaviorHandler")
+    if execution.handler is not None:
+        if not isinstance(execution.handler, type) or not issubclass(execution.handler, BehaviorHandler):
+            raise ValueError("Expected a BehaviorHandler")
+        if inspect.isabstract(execution.handler):
+            raise ValueError("Cannot instantiate an abstract behavior handler")
+        validate_hooks(execution.handler, {
+            "__init__": 2, "prepare": 1, "refresh": 0, "start": 0, "poll": 0, "ready": 0, "close": 0,
+        })
+    if type(execution.controls_rest) is not bool or type(execution.continue_during_rest) is not bool:
+        raise ValueError("Expected boolean rest policies")
+    if execution.continue_during_rest and not spec.launch:
+        raise ValueError("Only launch services can continue during rest")
+    if execution.controls_rest:
+        if (spec.launch or CHILD in spec.activation.triggers or execution.type == "immediate"
+                or concurrency.policy != "reject" or concurrency.max_instances != 1):
+            raise ValueError("Rest control requires a single non-launch root that rejects duplicates")
+        if not any(c.kind == "all_sessions" and c.name == "rest_control" for c in spec.dependencies.checks):
+            raise ValueError("Rest control requires all_sessions('rest_control')")
     if concurrency.policy not in ("reject", "reuse", "replace", "queue"):
         raise ValueError("Invalid concurrency policy")
     if type(concurrency.max_instances) is not int or concurrency.max_instances < 1:
@@ -193,11 +225,8 @@ def validate_spec(spec, catalog):
         raise ValueError("Only finite root handlers without children may yield to optional operations")
     operations = set()
     for check in spec.dependencies:
-        if check.availability not in ("required", "optional") or check.acquisition not in (
-            "required",
-            "optional",
-        ):
-            raise ValueError("availability and acquisition must be required or optional")
+        if check.availability not in ("required", "optional") or check.acquisition not in ("required", "optional"):
+            raise ValueError("Invalid availability or acquisition")
         if check.availability == "optional" and check.kind != "operations":
             raise ValueError("Only operations can have optional availability")
         if check.kind == "operations":
@@ -256,12 +285,8 @@ def validate_spec(spec, catalog):
         validate_payload(spec.interface.arguments, {}, defaults=True)
     elif timeouts.ready_s is not None or communication.provides:
         raise ValueError("Live producers and readiness require launch")
-    if communication.delegates and (
-        not spec.launch
-        or len(set(communication.delegates)) != len(communication.delegates)
-        or not all(isinstance(n, str) and n for n in communication.delegates)
-    ):
-        raise ValueError("Expected distinct delegated behavior names on a launch service")
+    if type(communication.controls_runs) is not bool or (communication.controls_runs and not spec.launch):
+        raise ValueError("Only launch services can declare controls_runs=True")
     if communication.listens and (not execution.handler or execution.type != "ongoing"):
         raise ValueError("Active listeners require an ongoing handler")
     for index, listener in enumerate(communication.listens):

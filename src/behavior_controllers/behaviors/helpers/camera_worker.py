@@ -13,7 +13,7 @@ class CameraWorker(BehaviorHandler):
     def start(self):
         self.stop = Event()
         self.error = None
-        self.thread = Thread(target=self._sample, daemon=True, name=self.ctx.run.name)
+        self.thread = Thread(target=self._sample, daemon=True, name=self.ctx.name)
         self.thread.start()
 
     def _sample(self):

@@ -8,21 +8,37 @@ from unittest.mock import Mock
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
-from behavior_controllers.schema.behavior import Activation, Behavior, Execution, settings
+from behavior_controllers.schema.behavior import (
+    Activation,
+    Behavior,
+    Execution,
+    settings,
+)
 from behavior_controllers.schema.composition import Call, parallel
 from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
-from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy, Resources
+from behavior_controllers.schema.resources import (
+    Interrupt,
+    Loan,
+    ResourcePolicy,
+    Resources,
+)
 from behavior_controllers.schema.triggers import CHILD, EXPLICIT
 
 
 class Writer(BehaviorHandler):
     def start(self):
+        self.loan_views = []
         self.operation = self.ctx.start(self.ctx.run.name, {})
 
-    def lend(self, resources, enabled):
-        self.ctx.runtime.transfers.append((self.ctx.run.name, resources, enabled))
-        if enabled and self.ctx.run.name == "broken":
+    def suspend(self, resources):
+        self.loan_views.append(("suspend", resources, self.ctx.lent_resources))
+        self.ctx.runtime.transfers.append((self.ctx.run.name, resources, True))
+        if self.ctx.run.name == "broken":
             raise RuntimeError("cannot pause")
+
+    def resume(self, resources):
+        self.loan_views.append(("resume", resources, self.ctx.lent_resources))
+        self.ctx.runtime.transfers.append((self.ctx.run.name, resources, False))
 
 
 def writer(name, *keys, triggers=(EXPLICIT,), **policy):
@@ -75,7 +91,7 @@ class ResourceTests(unittest.TestCase):
             ((first,), (Loan("first", "first"),), "distinct enabled roots"),
             ((first, other), (loan, loan), "duplicate loan"),
             ((first, writer("other", "b")), (loan,), "no shared write"),
-            ((replace(first, execution=replace(first.execution, handler=BehaviorHandler)), other), (loan,), "must implement lend"),
+            ((replace(first, execution=replace(first.execution, handler=BehaviorHandler)), other), (loan,), "must implement suspend"),
             ((first, replace(other, activation=Activation(triggers=(CHILD,)))), (loan,), "distinct enabled roots"),
         ):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
@@ -135,6 +151,103 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(rt.resources.snapshot(), original)
         self.assertEqual(rt.get(first["run_id"])["phase"], "RUNNING")
 
+    def test_cancel_suspended_lender_preserves_the_current_writer(self):
+        for cancelled in ("voice", "song"):
+            with self.subTest(cancelled=cancelled):
+                rt = self.runtime(writer("voice", "a"), writer("song", "a"), writer("clip", "a"),
+                                  loans=(Loan("voice", "song"), Loan("song", "clip")))
+                ids = {name: rt.start(name)["run_id"] for name in ("voice", "song", "clip")}
+                contexts = {name: rt.by_name(name).handler.ctx for name in ids}
+                self.assertEqual(contexts["voice"].lent_resources, {"a"})
+                self.assertEqual(contexts["song"].lent_resources, {"a"})
+                self.assertFalse(contexts["clip"].lent_resources)
+                rt.cancel(ids[cancelled])
+                self.assertFalse(contexts[cancelled].lent_resources)
+                remaining = "voice" if cancelled == "song" else "song"
+                self.assertEqual(rt.resources.snapshot()["a"], {ids["clip"]: "write"})
+                self.assertEqual(rt.get(ids[remaining])["phase"], "SUSPENDED")
+                self.assertEqual(contexts[remaining].lent_resources, {"a"})
+                self.assertEqual(rt.get(ids["clip"])["resources"]["borrowed_from"]["a"]["name"], remaining)
+                rt.cancel(ids["clip"])
+                self.assertEqual(rt.resources.snapshot()["a"], {ids[remaining]: "write"})
+                self.assertEqual(rt.get(ids[remaining])["phase"], "RUNNING")
+                self.assertFalse(rt.resources.loans)
+                self.assertEqual(rt.transfers, [("voice", {"a"}, True), ("song", {"a"}, True),
+                                                (remaining, {"a"}, False)])
+                rt.close()
+
+    def test_lender_stays_suspended_until_all_outputs_return(self):
+        rt = self.runtime(writer("both", "a", "b"), writer("left", "a"), writer("right", "b"),
+                          loans=(Loan("both", "left"), Loan("both", "right")))
+        both, left, right = (rt.start(name)["run_id"] for name in ("both", "left", "right"))
+        handler = rt.by_name("both").handler
+        snapshot = handler.ctx.lent_resources
+        self.assertIsInstance(snapshot, frozenset)
+        self.assertEqual(snapshot, {"a", "b"})
+        rt.cancel(left)
+        self.assertEqual(handler.ctx.lent_resources, {"b"})
+        self.assertEqual(handler.ctx.lent_resources, set(rt.get(both)["resources"]["lent_to"]))
+        self.assertEqual(rt.get(both)["phase"], "SUSPENDED")
+        self.assertEqual(rt.get(both)["resources"]["held"], {"a": "write"})
+        rt.cancel(right)
+        self.assertEqual(rt.get(both)["phase"], "RUNNING")
+        self.assertFalse(handler.ctx.lent_resources)
+        self.assertEqual(snapshot, {"a", "b"})
+        self.assertEqual(handler.loan_views, [
+            ("suspend", {"a"}, set()),
+            ("suspend", {"b"}, {"a"}),
+            ("resume", {"a"}, {"b"}),
+            ("resume", {"b"}, set()),
+        ])
+
+    def test_rollback_preserves_another_output_lent_by_the_same_run(self):
+        rt = self.runtime(
+            writer("both", "a", "b"), writer("left", "a"), writer("broken", "c"), writer("pair", "b", "c"),
+            loans=(Loan("both", "left"), Loan("both", "pair"), Loan("broken", "pair")),
+        )
+        both, left, _ = (rt.start(name)["run_id"] for name in ("both", "left", "broken"))
+        handler = rt.by_name("both").handler
+        before = rt.resources.snapshot()
+        self.assertEqual(rt.start("pair")["reason"], "loan_failed")
+        self.assertEqual(rt.resources.snapshot(), before)
+        self.assertEqual(handler.loan_views[-2:], [
+            ("suspend", {"b"}, {"a"}),
+            ("resume", {"b"}, {"a"}),
+        ])
+        self.assertFalse(rt.by_name("broken").handler.ctx.lent_resources)
+        self.assertEqual(handler.ctx.lent_resources, {"a"})
+        self.assertEqual(rt.get(both)["phase"], "SUSPENDED")
+        rt.cancel(left)
+        self.assertFalse(handler.ctx.lent_resources)
+        self.assertEqual(rt.get(both)["phase"], "RUNNING")
+
+    def test_unconfirmed_nested_stop_does_not_restart_either_lender(self):
+        rt = self.runtime(writer("voice", "a"), writer("song", "a"), writer("clip", "a"),
+                          loans=(Loan("voice", "song"), Loan("song", "clip")))
+        rt.start("voice")
+        rt.start("song")
+        clip = rt.start("clip")
+        handle = rt.by_name("clip").handler.operation = Mock()
+        handle.cancel.side_effect = TimeoutError("cannot stop")
+        rt.cancel(clip["run_id"])
+        rt.tick()
+        self.assertTrue(rt.fault)
+        self.assertEqual(rt.resources.unsafe_outputs, {"a"})
+        self.assertFalse(rt.resources.loans)
+        self.assertEqual(rt.transfers, [("voice", {"a"}, True), ("song", {"a"}, True)])
+
+    def test_rollback_preserves_existing_loan(self):
+        rt = self.runtime(writer("voice", "a"), writer("song", "a"), writer("broken", "b"),
+                          writer("clip", "a", "b"),
+                          loans=(Loan("voice", "song"), Loan("song", "clip"), Loan("broken", "clip")))
+        voice, song, _ = (rt.start(name)["run_id"] for name in ("voice", "song", "broken"))
+        self.assertEqual(rt.start("clip")["reason"], "loan_failed")
+        self.assertEqual(rt.transfers[-1], ("song", {"a"}, False))
+        self.assertEqual(rt.get(song)["resources"]["borrowed_from"]["a"]["run_id"], voice)
+        self.assertEqual(rt.resources.snapshot()["a"], {song: "write"})
+        rt.cancel(song)
+        self.assertEqual(rt.get(voice)["phase"], "RUNNING")
+
     def test_rollback_on_second_lender_failure(self):
         rt = self.runtime(
             writer("first", "a"),
@@ -148,6 +261,23 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(rt.start("dance")["reason"], "loan_failed")
         self.assertEqual(rt.resources.snapshot(), original)
         self.assertFalse(rt.resources.loans)
+        self.assertEqual(rt.transfers[-1], ("first", {"a"}, False))
+
+    def test_unconfirmed_loan_stop_rolls_back_only_the_independent_lender(self):
+        rt = self.runtime(writer("first", "a"), writer("second", "b"), writer("dance", "a", "b"),
+                          loans=(Loan("first", "dance"), Loan("second", "dance")))
+        rt.start("first")
+        rt.start("second")
+        second = rt.by_name("second").handler
+        second.operation = Mock()
+        second.operation.cancel.side_effect = [TimeoutError("unconfirmed"), None]
+        second.suspend = Mock(side_effect=lambda keys: second.close())
+        second.resume = Mock()
+        self.assertEqual(rt.start("dance")["reason"], "loan_failed")
+        self.assertFalse(rt.ready)
+        self.assertEqual(rt.resources.unsafe_outputs, {"b"})
+        second.suspend.assert_called_once_with(frozenset({"b"}))
+        second.resume.assert_not_called()
         self.assertEqual(rt.transfers[-1], ("first", {"a"}, False))
 
     def test_delegation_across_generations_and_cancel(self):

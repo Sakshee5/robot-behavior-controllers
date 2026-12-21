@@ -36,12 +36,12 @@ def main():
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))
             return
-        if "detect_objects" in plan.entries:
+        if factory is not None:
             # CUDA initialization can block camera workers past their freshness deadline.
             factory = cache(factory)
             factory()
-        reminders = Path.home() / ".behavior_controllers" / plan.robot / f"{plan.config}.reminders.json"
-        with Runtime(plan, factory, reminder_path=reminders) as runtime:
+        data_dir = Path.home() / ".behavior_controllers" / plan.robot
+        with Runtime(plan, factory, data_dir=data_dir) as runtime:
             print(f"READY {plan.robot} | {', '.join(plan.entries)}", flush=True)
             if args.command == "serve":
                 from .api import serve

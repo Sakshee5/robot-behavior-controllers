@@ -16,9 +16,11 @@ from ..scheduling.sleep import SleepWindow
 from ..schema.behavior import Behavior, Configuration
 from ..schema.resources import ResolvedInterrupt, ResolvedResources
 from ..schema.triggers import CHILD, EXPLICIT
+from .handler import Lender
 from .validation import (
     child_names,
     describe,
+    validate_hooks,
     validate_spec,
 )
 
@@ -57,6 +59,7 @@ class Binding:
 class ResolvedBehavior:
     spec: Behavior
     resources: ResolvedResources = field(init=False)
+    delegates: list[str] = field(default_factory=list)
     bindings: dict[str, Binding] = field(default_factory=dict)
     services: set[str] = field(default_factory=set)
     children: set[str] = field(default_factory=set)
@@ -68,13 +71,15 @@ class ResolvedBehavior:
         """Keep the authored groups and attach resolution to each interface."""
         data = {"schema_version": SCHEMA_VERSION, **describe(self.spec)}
         data["resources"] = asdict(self.resources)
+        data["communication"]["delegates"] = list(self.delegates)
         try:
             validate_payload(self.spec.interface.arguments, {}, defaults=True)
         except (TypeError, ValueError):
             data["interface"]["accepts_empty"] = False
         else:
             data["interface"]["accepts_empty"] = True
-        for group, dependencies in data["dependencies"].items():
+        for group in ("operations", "streams", "services", "checks"):
+            dependencies = data["dependencies"][group]
             for dependency in dependencies:
                 if group != "checks":
                     del dependency["kind"]
@@ -101,6 +106,23 @@ class ExecutionPlan:
     visualizations: list[dict] = field(default_factory=list)
     config: str | None = None
     sleep: SleepWindow = field(default_factory=SleepWindow)
+
+    @property
+    def rest_controller(self):
+        return next((entry.spec for entry in self.entries.values() if entry.spec.execution.controls_rest), None)
+
+    def supports_scheduled_rest(self):
+        controller = self.rest_controller
+        if controller is None:
+            return False
+        for entry in self.entries.values():
+            if not entry.spec.execution.continue_during_rest:
+                continue
+            for trigger in controller.activation.triggers:
+                if (trigger.kind == "event" and trigger.source in ("", entry.spec.name)
+                        and trigger.event in entry.spec.communication.emits):
+                    return True
+        return False
 
     @property
     def required_providers(self):
@@ -132,10 +154,10 @@ def resolve_loans(entries, loans):
             raise ValueError(f"{prefix}: duplicate loan")
         if lender.spec.resources.policy.yield_to_optional or borrower.spec.resources.policy.yield_to_optional:
             raise ValueError(f"{prefix}: a yielding behavior cannot participate in loans")
-        if lender.spec.execution.handler is None or not callable(getattr(lender.spec.execution.handler, "lend", None)):
-            raise ValueError(f"{prefix}: lender must implement lend(resources, enabled)")
-        shared = {key for key, mode in lender.resources.required.items()
-                  if mode == borrower.resources.required.get(key) == "write"}
+        if not issubclass(lender.spec.execution.handler or object, Lender):
+            raise ValueError(f"{prefix}: lender must implement suspend(resources) and resume(resources)")
+        validate_hooks(lender.spec.execution.handler, {"suspend": 1, "resume": 1})
+        shared = lender.resources.required_writes() & borrower.resources.required_writes()
         if not shared:
             raise ValueError(f"{prefix}: no shared write claim")
         # A suspended lender may exit before its borrower. Even a conditional
@@ -171,7 +193,67 @@ def resolve_interrupts(entries, rules):
         owner.resources.interruptible_by[rule.requester] = permission
 
 
-def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=(), settings=None):
+def validate_results(spec, entries):
+    """Result references are separate from live services and child calls."""
+    schema = spec.interface.arguments
+    for argument, producer in spec.dependencies.results.items():
+        prop = schema.get("properties", {}).get(argument)
+        if (not isinstance(prop, dict) or prop.get("type") != "string"
+                or argument not in schema.get("required", ())):
+            raise ValueError(f"{spec.name}: {argument} must be a required string for a previous result")
+        if producer not in entries or EXPLICIT not in entries[producer].spec.activation.triggers:
+            raise ValueError(f"{spec.name} -> {producer}: result requires an enabled explicit producer")
+
+
+def validate_launch_claims(entries):
+    """A launch service holds its required claims throughout normal operation."""
+    for owner, service in entries.items():
+        if not service.spec.launch:
+            continue
+        for name, entry in entries.items():
+            triggers = entry.spec.activation.triggers
+            if owner == name or triggers == (CHILD,):
+                continue
+            conflicts = set(entry.resources.conflicts_with(service.resources))
+            if EXPLICIT in triggers:
+                conflicts.difference_update(entry.resources.borrows_from.get(owner, ()))
+            if conflicts:
+                raise ValueError(f"{name} -> {owner}: launch service holds {sorted(conflicts)} "
+                                 "without a usable loan")
+
+
+def resolve_arguments(entry, entries):
+    """Expose an optional argument only if its operation or delegate is available."""
+    spec = entry.spec
+    schema = spec.interface.arguments
+    fields = schema.get("properties", {})
+    resolved = {}
+    for name, prop in fields.items():
+        if not isinstance(prop, dict) or not ("x-requires-operation" in prop or "x-requires-delegate" in prop):
+            resolved[name] = prop
+            continue
+        if name in schema.get("required", ()):
+            raise ValueError(f"{spec.name}: required argument {name} cannot be conditional")
+        prop = prop.copy()
+        if "x-requires-operation" in prop:
+            operation = prop.pop("x-requires-operation")
+            if operation not in {check.name for check in spec.dependencies.operations}:
+                raise ValueError(f"{spec.name}: undeclared operation {operation}")
+            if operation not in entry.bindings:
+                continue
+        if "x-requires-delegate" in prop:
+            service, action = prop.pop("x-requires-delegate")
+            if service not in entry.services:
+                raise ValueError(f"{spec.name}: undeclared service {service}")
+            if action not in entries[service].delegates:
+                continue
+        resolved[name] = prop
+    if fields != resolved:
+        arguments = {**schema, "properties": resolved}
+        entry.spec = replace(spec, interface=replace(spec.interface, arguments=arguments))
+
+
+def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loans=(), interrupts=(), settings=None):
     names = set(names)
     if settings is None:
         settings = {}
@@ -267,18 +349,25 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     errors.append(f"{prefix}: failed {check.kind} check")
     if errors:
         raise ValueError("\n".join(errors))
-    # Keep the catalog allowlist intact. The resolved plan, tools and exports
-    # should all describe the same callable subset for this deployment.
-    explicit = {name for name, entry in entries.items() if EXPLICIT in entry.spec.activation.triggers}
+    # Resolve permissions before exposing arguments that depend on a delegate.
+    for source, target in delegations:
+        caller, action = entries.get(source), entries.get(target)
+        prefix = f"Delegation {source} -> {target}"
+        if caller is None or not caller.spec.launch or caller is action:
+            raise ValueError(f"{prefix}: expected a distinct enabled launch service as source")
+        if action is None or EXPLICIT not in action.spec.activation.triggers:
+            raise ValueError(f"{prefix}: expected an enabled explicit target")
+        if target in caller.delegates:
+            raise ValueError(f"{prefix}: duplicate delegation")
+        caller.delegates.append(target)
     for entry in entries.values():
-        communication = entry.spec.communication
-        if communication.delegates:
-            enabled = tuple(name for name in communication.delegates if name in explicit)
-            entry.spec = replace(entry.spec, communication=replace(communication, delegates=enabled))
+        resolve_arguments(entry, entries)
+        validate_results(entry.spec, entries)
     try:
         order = tuple(
             TopologicalSorter(
-                {n: sorted(e.services | e.children) for n, e in entries.items()}
+                {n: sorted(e.services | e.children | set(e.spec.dependencies.results.values()))
+                 for n, e in entries.items()}
             ).static_order()
         )
     except CycleError as exc:
@@ -300,7 +389,24 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
             seen.update(claims)
     resolve_loans(entries, loans)
     resolve_interrupts(entries, interrupts)
+    validate_launch_claims(entries)
     plan = ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)
+    rest_controllers = sum(entry.spec.execution.controls_rest for entry in entries.values())
+    if rest_controllers > 1:
+        raise ValueError("Only one behavior can control device rest")
+    for entry in entries.values():
+        execution = entry.spec.execution
+        # Device rest closes and restarts a service handler. A composition can
+        # leave a child operating the device while its parent is paused.
+        if (rest_controllers and entry.spec.launch and not execution.continue_during_rest
+                and execution.composition is not None):
+            raise ValueError(f"{entry.spec.name}: a launch composition cannot pause for device rest")
+        if execution.continue_during_rest and entry.resources.required:
+            raise ValueError(f"{entry.spec.name}: continuing during rest requires a device-free service")
+        if execution.controls_rest or execution.continue_during_rest:
+            for service in entry.services:
+                if not entries[service].spec.execution.continue_during_rest:
+                    raise ValueError(f"{entry.spec.name}: dependency {service} pauses during rest")
     for name, capability in session_checks:
         required = plan.required_providers
         if not required:

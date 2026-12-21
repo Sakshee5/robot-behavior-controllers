@@ -52,7 +52,9 @@ SPEC = Behavior(
         services=(TRACKS,),
         operations=(playback("look_at", input=schemas.IMAGE_POINT),),
     ),
-    communication=Communication(emits={"object_follow_started": OBJECT_ARGS}),
+    communication=Communication(emits={"object_follow_started": {
+        **OBJECT_ARGS, "description": "Tracking has started. Acknowledge the shared focus once if appropriate.",
+    }}),
     concurrency=Concurrency(policy="reuse"),
     lifecycle=Lifecycle(
         preconditions=(

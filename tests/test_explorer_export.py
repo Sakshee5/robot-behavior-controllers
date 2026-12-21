@@ -80,9 +80,11 @@ class ExplorerExportTests(unittest.TestCase):
                         "presentation",
                     })
                     self.assertEqual(spec, {key: entry[key] for key in spec}, name)
-                    self.assertEqual(set(spec["dependencies"]), {"operations", "streams", "services", "checks"})
+                    self.assertEqual(set(spec["dependencies"]), {"operations", "streams", "services", "checks", "results"})
                 music = deployed["play_music"]
                 self.assertEqual(music["execution"]["handler"], "PlayMusic")
+                self.assertEqual(music["dependencies"]["results"], {"search_id": "search_music"})
+                self.assertIn("prior results", music["features"])
                 operations = {op["name"]: op for op in music["dependencies"]["operations"]}
                 self.assertEqual(operations["sway"]["resolved"], {
                     "available": True, "provider": "robot", "claims": {"lamp.motion": "write"},

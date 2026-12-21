@@ -15,17 +15,17 @@ class VoiceSession(BehaviorHandler):
         self.speaker = self.ctx.interface("stream_audio")
         if not self.microphone.get("ordered"):
             raise BehaviorFailure("ordered_audio_required")
-        self.lent = False
-        self.pending_face = None
-        self.pending_object = None
-        self.reminders = deque(maxlen=64)
-        self.just_woke = self.ctx.runtime.rest.mode == "waking"
+        self.pending_notices = {}
+        self.messages = deque(maxlen=64)
+        self.just_woke = self.ctx.device_mode == "waking"
         self.retries = 0
         self.connect()
 
     def connect(self):
         self.cursor = None
-        self.audio = VoiceAudio(self.microphone["sample_rate"], self.speaker["sample_rate"], enabled=not self.lent)
+        self.audio = VoiceAudio(
+            self.microphone["sample_rate"], self.speaker["sample_rate"], enabled=not self.ctx.lent_resources
+        )
         self.tools = BehaviorTools(self.ctx, self.configuration["identity"], self.configuration["personality"])
         self.worker = LiveWorker(self.audio, self.tools)
         self.worker.start()
@@ -33,25 +33,25 @@ class VoiceSession(BehaviorHandler):
     def ready(self):
         return self.worker.connected.is_set() and self.cursor is not None
 
-    def lend(self, resources, enabled):
-        if resources.intersection(self.speaker["claims"]):
-            self.audio.set_playback(not enabled)
-            if enabled:
-                super().close()  # Cancel and discard queued speech before transfer.
-            self.lent = enabled
+    def suspend(self, resources):
+        self.audio.set_playback(False)
+        self.stop_operation()  # Cancel and discard queued speech before transfer.
+
+    def resume(self, resources):
+        if not self.ctx.lent_resources:
+            self.audio.set_playback(True)
 
     def poll(self):
         for observation in self.ctx.observations():
-            if observation.event == "reminder_due":
-                self.reminders.append(observation.payload)
-            if observation.event == "face_alert":
-                self.pending_face = observation.observed_at
-            if observation.event == "object_follow_started" and observation.source == "follow_object":
-                self.pending_object = observation
+            if "message" in observation.payload:
+                # Spoken messages survive a speaker loan. Transient observations coalesce.
+                self.messages.append((observation.event, observation.payload["message"]))
+            else:
+                self.pending_notices[observation.source, observation.event] = observation
         if not self.worker.active():
             if self.ctx.accepting_requests and self.retries < self.configuration["reconnects"]:
                 self.retries += 1
-                super().close()
+                self.stop_operation()
                 self.connect()
                 return
             raise BehaviorFailure("voice_disconnected", str(self.worker.error or "Session ended"))
@@ -60,7 +60,8 @@ class VoiceSession(BehaviorHandler):
 
         self.cursor, blocks = self.ctx.read_since("audio.input", self.cursor)
         self.audio.receive(blocks)
-        if not self.lent:
+        speaker_available = not self.ctx.lent_resources
+        if speaker_available:
             if self.operation is None:
                 self.operation = self.ctx.start("stream_audio", {})
             if self.ctx.finished(self.operation):
@@ -72,23 +73,24 @@ class VoiceSession(BehaviorHandler):
         if self.tools.speech.is_set():
             self.tools.speech.clear()
             self.ctx.sleep.activity()
-        if self.just_woke and self.ctx.runtime.rest.mode == "awake":
+        if self.just_woke and self.ctx.device_mode == "awake":
             self.tools.commentary({"event": "woke_up"})
             self.just_woke = False
-        if not self.lent and self.reminders:
-            self.tools.commentary({"event": "reminder_due", "message": self.reminders.popleft()["message"]})
-        if self.pending_face is not None:
-            if 0 <= self.ctx.clock() - self.pending_face <= self.configuration["max_face_age_s"]:
-                self.tools.commentary({"event": "face_alert", "speaker_available": not self.lent})
-            self.pending_face = None
-        if self.pending_object is not None:
-            notice, self.pending_object = self.pending_object, None
-            follow = self.tools.automatic_follow(notice.source_run_id)
-            if (follow and follow.phase == "RUNNING"
-                    and 0 <= self.ctx.clock() - notice.observed_at <= self.configuration["max_object_age_s"]):
-                self.tools.commentary({"event": "object_alert", "object": notice.payload["object"],
-                                       "behavior": follow.name, "run_id": follow.id, "status": "started",
-                                       "speaker_available": not self.lent})
+        if speaker_available and self.messages:
+            event, message = self.messages.popleft()
+            self.tools.commentary({"event": event, "message": message})
+        for notice in self.pending_notices.values():
+            source = self.ctx.event_source(notice)
+            if (not source
+                    or not 0 <= self.ctx.clock() - notice.observed_at <= self.configuration["max_notice_age_s"]):
+                continue
+            schema = source.communication.emits[notice.event]
+            data = {"event": notice.event, "speaker_available": speaker_available,
+                    "description": schema.get("description", source.description), "payload": notice.payload}
+            if not source.launch:
+                data.update(behavior=source.name, run_id=notice.source_run_id)
+            self.tools.commentary(data)
+        self.pending_notices.clear()
         if self.ctx.accepting_requests:
             self.tools.service()
 
@@ -100,4 +102,5 @@ class VoiceSession(BehaviorHandler):
                 self.worker.close()
                 # Drop buffered audio, pending tool calls and the old conversation.
                 self.worker = self.tools = self.audio = None
-                self.reminders.clear()
+                self.messages.clear()
+                self.pending_notices.clear()

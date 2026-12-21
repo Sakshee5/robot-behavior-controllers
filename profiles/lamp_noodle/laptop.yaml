@@ -40,6 +40,35 @@ behaviors:
   - stand
   - voice_session
 
+delegations:
+  - source: voice_session
+    targets:
+      - rest
+      - set_reminder
+      - list_reminders
+      - cancel_reminder
+      - point_at_object
+      - acknowledge
+      - blink
+      - curious
+      - dance_gangnam
+      - dance_stayin_alive
+      - dance_uptown_funk
+      - droop
+      - excited
+      - follow_object
+      - greet_person
+      - neutral
+      - pulse
+      - set_light
+      - shy
+      - spin
+      - stand
+      - search_music
+      - play_music
+  - source: scheduler
+    targets: [point_at_object]
+
 loans:
   - lender: follow_object
     borrower: &gestures [acknowledge, curious, excited, greet_person, shy, spin]
@@ -49,6 +78,8 @@ loans:
     borrower: *dances
   - lender: voice_session
     borrower: play_music
+  - lender: play_music
+    borrower: *dances
 
 interrupts:
   - requester: *gestures
