@@ -41,7 +41,7 @@ from behavior_controllers.schema.triggers import (
     Trigger,
 )
 
-from helpers import LAPTOP, LaptopTestCase, OfflineTestCase, detector, local_plan, robot_adapter
+from helpers import LAPTOP, LaptopTestCase, OfflineTestCase, detector, local_plan, music_selection, robot_adapter
 
 
 class ProfileTests(OfflineTestCase):
@@ -345,10 +345,11 @@ class ProfileTests(OfflineTestCase):
             self.worker.start.assert_called_once()
             voice = rt.by_name("voice_session")
             self.assertEqual(rt.resources.snapshot()["audio.input"], {voice.id: "read"})
-            run = rt.start("play_music", {"demo": True})
+            selection = music_selection(self, rt, worker)
+            run = rt.start("play_music", selection)
             self.assertEqual(run["status"], "RUNNING", run)
             self.assertEqual(speaker.stream.call_count, 2)
-            worker.assert_not_called()
+            self.assertEqual(worker.call_args.args[1], selection["track_id"])
             self.assertEqual(rt.cancel(run["run_id"])["status"], "CANCELLED")
 
     def test_laptop_start_permissions(self):

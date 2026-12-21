@@ -1,4 +1,4 @@
-"""Exercise both music paths with no devices, network calls or API keys."""
+"""Exercise music search and streaming with no devices, network calls or API keys."""
 
 import io
 import json
@@ -19,7 +19,7 @@ from behavior_controllers.behaviors.play_music.player import StreamPlayer
 from behavior_controllers.behaviors.play_music.worker import Worker
 from behavior_controllers.schema.lifecycle import BehaviorFailure
 
-from helpers import LaptopTestCase
+from helpers import LaptopTestCase, music_selection
 
 TRACK = {"id": "abc", "title": "Clouds", "artist": "Mira"}
 BEHAVIOR = "behavior_controllers.behaviors.play_music.handler"
@@ -148,14 +148,18 @@ class MusicTests(LaptopTestCase):
         self.rt.tick()
         self.assertFalse(self.rt.fault, self.rt.fault)
 
-    def demo(self, **options):
-        run = self.rt.start("play_music", dict(demo=True, **options))
+    def play(self, **options):
+        self.selection = music_selection(self, self.rt)
+        run = self.rt.start("play_music", {**self.selection, **options})
         self.assertEqual(run["status"], "RUNNING", run)
         self.assertTrue(self.voice.handler.lent)
+        # Sway starts only once the speaker reports playback progress.
+        self.audio.poll.return_value.update(rendered_frames=1, queued_frames=4799)
+        self.sample(0)
         return run["run_id"]
 
-    def test_demo_uses_the_same_stall_timeout_as_streamed_tracks(self):
-        key = self.demo(sway=False)
+    def test_stall_timeout_after_playback_starts(self):
+        key = self.play(sway=False)
         self.sample(14)
         self.assertEqual(self.rt.get(key)["status"], "RUNNING")
         self.sample(1)
@@ -163,13 +167,13 @@ class MusicTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.lent)
 
     def test_automatic_handoffs_preserve_audio_and_mic(self):
-        key = self.demo()
+        key = self.play()
         self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         resources = self.rt.get(key)["resources"]
         self.assertEqual(resources["held"], {"audio.output": "write", "lamp.motion": "write"})
         self.assertEqual(resources["borrowed_from"]["audio.output"]["run_id"], self.voice.id)
         self.assertEqual(self.rt.get(self.voice.id)["resources"]["lent_to"]["audio.output"]["run_id"], key)
-        self.assertEqual(self.rt.start("play_music", {"demo": True})["reason"], "already_running")
+        self.assertEqual(self.rt.start("play_music", self.selection)["reason"], "already_running")
         self.rt.start("set_light", {"brightness": .42})
         self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         self.voice.handler.audio.take_input()
@@ -208,7 +212,7 @@ class MusicTests(LaptopTestCase):
         self.assertEqual(self.speaker.stream.call_count, 3)
 
     def test_dance_borrows_music_then_music_returns_to_voice(self):
-        key = self.demo()
+        key = self.play()
         chunk = self.audio.append.call_args.args[0]
         self.audio.cancel.side_effect = lambda: self.audio.poll.return_value.update(
             status="cancelled", rendered_frames=1337)
@@ -223,6 +227,8 @@ class MusicTests(LaptopTestCase):
         self.rt.cancel(dance["run_id"])
         self.sample(.1)
         np.testing.assert_array_equal(stream.append.call_args.args[0][:100], chunk[1337:1437])
+        stream.poll.return_value.update(rendered_frames=1, queued_frames=len(chunk) - 1338)
+        self.sample(.1)
         self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
         self.assertTrue(self.voice.handler.lent)
         self.rt.cancel(key)
@@ -231,7 +237,7 @@ class MusicTests(LaptopTestCase):
     def test_busy_motion_and_stop(self):
         self.sample(.1, Box("bottle", .3, .4, .2, .2))
         follow = self.rt.start("follow_object", {"object": "bottle"})
-        key = self.demo()
+        key = self.play()
         self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
         self.rt.cancel(follow["run_id"])
         self.sample(.1)
@@ -244,7 +250,7 @@ class MusicTests(LaptopTestCase):
 
     def test_optional_failure_suppressed_until_end(self):
         with patch.object(self.robot.capabilities["sway"], "start", side_effect=ValueError("busy")) as start:
-            key = self.demo()
+            key = self.play()
             self.sample(.1)
             self.sample(.1)
             start.assert_called_once()
@@ -252,7 +258,7 @@ class MusicTests(LaptopTestCase):
         self.audio.cancel.assert_not_called()
 
     def test_unconfirmed_stop_never_returns_speaker(self):
-        key = self.demo(sway=False)
+        key = self.play(sway=False)
         self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
         self.audio.cancel.side_effect = RuntimeError("stuck speaker")
         self.rt.cancel(key)
@@ -262,7 +268,7 @@ class MusicTests(LaptopTestCase):
         self.assertEqual(self.speaker.stream.call_count, 2)
 
     def test_rest_stops_music(self):
-        key = self.demo()
+        key = self.play()
         self.rt.start("rest", {"duration_s": 2})
         self.rt.tick()
         self.assertEqual(self.rt.get(key)["status"], "CANCELLED")
@@ -270,7 +276,7 @@ class MusicTests(LaptopTestCase):
         self.audio.cancel.assert_called_once()
 
     def test_shutdown_stops_music(self):
-        self.demo()
+        self.play()
         self.rt.close()
         self.audio.cancel.assert_called_once()
         self.assertFalse(self.rt.resources.loans)
@@ -279,6 +285,12 @@ class MusicTests(LaptopTestCase):
     def test_unknown_selection_leaves_voice_alone(self):
         bad = self.rt.start("play_music", {"search_id": "bad", "track_id": "abc"})
         self.assertEqual(bad["reason"], "invalid_selection")
+        self.assertFalse(self.voice.handler.lent)
+
+    def test_playback_requires_both_selection_ids(self):
+        for args in ({}, {"track_id": "abc"}, {"search_id": "search"}, {"demo": True}):
+            with self.subTest(args=args):
+                self.assertEqual(self.rt.start("play_music", args)["category"], "VALIDATION_FAILURE")
         self.assertFalse(self.voice.handler.lent)
 
     @patch(BEHAVIOR + ".Worker")

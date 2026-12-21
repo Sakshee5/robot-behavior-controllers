@@ -98,6 +98,6 @@ Send these requests to `POST /api/v1/actions/run_behavior`. Search and playback 
 1. Send `{"name":"search_music","arguments":{"query":"Clouds Mira"}}`. Poll `GET /api/v1/runs/{run_id}` until the search finishes. A successful response contains up to eight public, playable recordings in `result.tracks`.
 2. After the user chooses a recording, send `{"name":"play_music","arguments":{"search_id":"search-run-id","track_id":"abc"}}`. Replace `search-run-id` with the successful search’s `run_id` and `abc` with the chosen entry’s `id`. If the result has expired, search again.
 
-For the local demo, send `{"name":"play_music","arguments":{"demo":true,"sway":false}}`. The optional `sway` argument defaults to `true` for both playback modes.
+On robots that support sway, `sway` defaults to `true`. Include `"sway":false` alongside both IDs for audio alone.
 
 For the dashboard and voice equivalents, see [Music in Behavior Studio](behavior-studio.md#music).

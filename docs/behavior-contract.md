@@ -112,7 +112,7 @@ Deadlines are cooperative. The work budget starts at creation and includes admis
 
 `timeouts.execution_s` includes admission and setup. Short lamp playbacks and greetings allow 20 seconds, including the default five-second acquisition budget. Idle motion lasts at most ten seconds and also has a 20-second limit. Pointing allows 45 seconds to cover admission, aiming and a hold of up to 30 seconds. Dances keep their 60-second budget. Search has 15 seconds. Exit steps have separate budgets.
 
-A single timeout would cut off valid long requests for up to 1,000 repetitions. Acknowledge, blink and pulse use `configuration.values.cycle_timeout_s` (15 seconds by default) for each pending SDK operation. Music streaming checks for a stall of `configuration.values.stall_s` (15 seconds by default) because recording lengths vary. The same stall check applies to the demo and restarts when a speaker loan ends. Rest follows the requested nap duration or sleep window. Ongoing services use readiness and health checks.
+A single timeout would cut off valid long requests for up to 1,000 repetitions. Acknowledge, blink and pulse use `configuration.values.cycle_timeout_s` (15 seconds by default) for each pending SDK operation. Music streaming checks for a stall of `configuration.values.stall_s` (15 seconds by default) because recording lengths vary. The stall timer restarts when a speaker loan ends. Rest follows the requested nap duration or sleep window. Ongoing services use readiness and health checks.
 
 ## Profiles
 
@@ -175,7 +175,7 @@ resources:
   interruptible_by: {}
 ```
 
-Read `dependencies.operations` to see which calls produced these claims. Each operation and stream has a `resolved` section containing `available`, `provider` and `claims`. When the adapter omits `sway`, its declaration remains visible with `available: false`, a null provider and empty claims. The `resources.optional` map is then empty. Both the local demo and streamed tracks use the same `stream_audio` operation.
+Read `dependencies.operations` to see which calls produced these claims. Each operation and stream has a `resolved` section containing `available`, `provider` and `claims`. When the adapter omits `sway`, its declaration remains visible with `available: false`, a null provider and empty claims. The `resources.optional` map is then empty. Playback still uses `stream_audio`.
 
 A **loan** temporarily transfers an exclusive write to a permitted borrower at startup or during deferred acquisition. The lender and borrower see the same resource names under `lends_to` and `borrows_from`. An **interruption** cancels the entire conflicting owner. Both sides see the conflicting resources and `automatic` flag under `interrupts` and `interruptible_by`. Stopping an optional effect releases only that effect. Its handler can ask again later.
 
@@ -227,9 +227,7 @@ See [resource tests](../tests/test_resources.py) for loans, rollback, interrupti
 
 ### Claims acquired during execution
 
-Declare a required write operation with `acquisition="deferred"` on a finite root handler when an output is needed only in a later phase. Its claims must be disjoint from the other groups. Resolution checks the adapter and loan permissions up front. The first `ctx.start` for that operation tries to acquire its whole group immediately. A busy group fails the attempt. Successful acquisition lasts until root release. For example, delivery can use the microphone-independent speaker loan at arrival while keeping the base reserved.
-
-In the [companion profile](../profiles/turtlebot3/companion.yaml), delivery borrows motion from patrol for the trip. At arrival it borrows the speaker from whoever holds it, either voice or music. During music the stack is `voice_session → play_music → deliver_message`. On release, patrol and music resume independently. Cancelling music during the announcement sends the speaker directly back to voice when playback ends.
+Declare a required write operation with `acquisition="deferred"` on a finite root handler when an output is needed only in a later phase. Its claims must be disjoint from the other groups. Resolution checks the adapter and loan permissions up front. The first `ctx.start` for that operation tries to acquire its whole group immediately. A busy group fails the attempt. Successful acquisition lasts until root release.
 
 ### Optional operations
 

@@ -16,6 +16,8 @@ from behavior_controllers.deployment import plan_for
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.schema.dependencies import operation, stream
 
+from helpers import music_selection
+
 
 class ProviderContract:
     """Supply a simulated provider, a readable stream and a long-running operation."""
@@ -147,14 +149,14 @@ class OptionalFeaturesTests(unittest.TestCase):
         speaker.open.return_value = nullcontext(speaker)
         speaker.start.return_value.poll.return_value = dict(status="running", available_frames=8000,
                                                             rendered_frames=0, queued_frames=0)
-        plan, factory = plan_for("fixture", ["play_music"], [speaker])
+        plan, factory = plan_for("fixture", ["search_music", "play_music"], [speaker])
         music = plan.entries["play_music"].describe()
         sway = music["dependencies"]["operations"][-1]
         self.assertEqual(sway["name"], "sway")
         self.assertEqual(sway["resolved"], {"available": False, "provider": None, "claims": {}})
         self.assertEqual(music["resources"]["optional"], {})
         with Runtime(plan, factory) as runtime:
-            run = runtime.start("play_music", {"demo": True})
+            run = runtime.start("play_music", music_selection(self, runtime))
             runtime.tick()
             self.assertEqual(run["resources"]["held"], {"speaker": "write"})
             self.assertEqual(runtime.get(run["run_id"])["status"], "RUNNING")

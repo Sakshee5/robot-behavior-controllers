@@ -5,18 +5,6 @@ import numpy as np
 from ...schema.lifecycle import BehaviorFailure
 
 
-def demo_samples(rate):
-    """An original, quiet 16-second phrase with soft attacks and releases."""
-    t = np.arange(max(1, rate // 2), dtype=np.float32) / rate
-    envelope = .09 * np.minimum(t * 50, 1) * np.exp(-6 * t) * np.minimum((.5 - t) * 40, 1)
-    notes = (0, 4, 7, 11, 9, 7, 4, 2, -3, 0, 4, 7, 5, 4, 2, 0)
-    phrase = []
-    for semitones in notes:
-        phase = 2 * np.pi * 261.63 * 2 ** (semitones / 12) * t
-        phrase.append(envelope * (np.sin(phase) + .22 * np.sin(2 * phase)))
-    return np.tile(np.concatenate(phrase), 2).astype(np.float32)
-
-
 class StreamPlayer:
     """Keep samples until the adapter counts them as rendered, including across loans."""
 
@@ -25,8 +13,8 @@ class StreamPlayer:
         self.target = max(1, rate // 2)
         self.clock = clock
         self.stall_s = stall_s
-        self.eof = worker is None
-        self.buffer = demo_samples(rate) if self.eof else np.empty(0, np.float32)
+        self.eof = False
+        self.buffer = np.empty(0, np.float32)
 
     def open(self):
         # Device counters and the stall timer start over with each new handle.
@@ -81,5 +69,5 @@ class StreamPlayer:
                 operation.finish()
                 self.sealed = True
 
-        playing = self.worker is None or self.rendered and (state["queued_frames"] or advanced or self.sealed)
+        playing = self.rendered and (state["queued_frames"] or advanced or self.sealed)
         return "playing" if playing else "buffering"

@@ -8,7 +8,6 @@ behaviors:
   - return_home
   - visit_places
   - patrol
-  - deliver_message
   - voice_session
   - search_music
   - play_music
@@ -42,13 +41,10 @@ delegations:
       - go_to_place
       - return_home
       - visit_places
-      - deliver_message
       - patrol
 
 loans:
   - lender: voice_session
-    borrower: [play_music, deliver_message]
-  - lender: play_music
-    borrower: deliver_message
+    borrower: play_music
   - lender: patrol
-    borrower: [navigate_to, go_to_place, return_home, visit_places, deliver_message]
+    borrower: [navigate_to, go_to_place, return_home, visit_places]

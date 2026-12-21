@@ -19,7 +19,7 @@ from behavior_controllers.behaviors.voice_session.audio import VoiceAudio
 from behavior_controllers.behaviors.voice_session.live import LiveWorker, converse, session_start
 from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
 
-from helpers import LaptopTestCase, detector
+from helpers import LaptopTestCase, detector, music_selection
 
 BOOK = Box("book", .4, .5, .2, .2)
 SECOND_BOOK = Box("book", .8, .5, .2, .2)
@@ -202,8 +202,9 @@ class LaptopTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.lent)
         self.assertIsNone(self.rt.by_name("play_music"))
 
-    def test_voice_stops_studio_music(self):
-        song = self.rt.start("play_music", {"demo": True})
+    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
+    def test_voice_stops_studio_music(self, worker):
+        song = self.rt.start("play_music", music_selection(self, self.rt, worker))
         stop = {"run_id": song["run_id"]}
         self.assertEqual(self.call("stop", stop, name="cancel_run")["status"], "CANCELLED")
 
@@ -219,9 +220,9 @@ class LaptopTests(LaptopTestCase):
                 self.assertEqual(by_name[name]["name"]["description"], spec.description)
                 self.assertEqual(by_name[name]["arguments"], spec.interface.arguments)
 
-    def test_voice_can_play_and_stop_demo_by_id(self):
-        demo = {"name": "play_music", "arguments": {"demo": True}}
-        song = self.call("demo", demo)
+    def test_voice_can_play_and_stop_track_by_id(self):
+        play = {"name": "play_music", "arguments": music_selection(self, self.rt)}
+        song = self.call("song", play)
         self.assertEqual(song["status"], "RUNNING", song)
         self.call("stop", {"run_id": song["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")

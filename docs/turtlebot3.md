@@ -32,13 +32,13 @@ The voice planner can call the behaviors below through `run_behavior`. The compa
 | Task | Behaviors |
 | --- | --- |
 | Teach and locate | `remember_place`, `list_places`, `where_am_i` |
-| Travel | `go_to_place`, `return_home`, `visit_places`, `patrol`, `deliver_message` |
+| Travel | `go_to_place`, `return_home`, `visit_places`, `patrol` |
 | Music | `search_music`, `play_music` |
 | Reminders | `set_reminder`, `list_reminders`, `cancel_reminder` |
 
 Voice can use `list_active_runs` and `get_run` to identify tasks. Voice can stop any independent task through `cancel_run`, including a Studio trip. Studio also offers **Stop**.
 
-1. Choose **Play music** and **Play offline demo**. The tune is local. Voice keeps the microphone and lends the speaker to music. Use **Stop** in Studio to end a Studio run early. To test voice control, say “Play the offline music demo” and then “Stop the music.”
+1. Choose **Play music**, search Audius by song title and select a recording. Voice keeps the microphone and lends the speaker to music. Use **Stop** in Studio to end playback. To test voice control, request a song by title and artist, then say “Stop the music.”
 2. Try “Remind me in two minutes to stretch” and “What reminders do I have?” You can also create, list and cancel reminders in Studio. A reminder due during music appears in Studio and waits for the speaker before the voice session can announce it.
 3. Run **Navigate to** during playback. Motion uses a separate resource. Raw map coordinates are available through Studio and the controller API. Voice uses saved names.
 
@@ -55,11 +55,11 @@ Use **Navigate to** in Studio to move the simulated robot to an open point. Wait
 | “Go home. Then go to my desk.” | Home starts at the verified loopback spawn on this map. A named trip finishes after Nav2 succeeds and the robot stops near the target. |
 | “Visit my desk and home in order.” | The controller checks the whole route before moving. Enter one name per line in Studio. |
 | “Patrol home and my desk twice.” | This runs two rounds. Leave **Rounds** blank in Studio to patrol until cancelled. Dwell time defaults to two seconds per stop. |
-| “Go to my desk and say ‘Dinner is ready’.” | Delivery pauses patrol, drives to the named place and plays the message once. Patrol resumes at the pending waypoint when the base is released. |
-| “Cancel patrol.” | Voice can cancel patrol while music or a delivery continues. |
+| “Go to my desk and say ‘Dinner is ready’.” | The planner waits for **Go to place** to succeed. The voice session then says “Dinner is ready.” |
+| “Cancel patrol.” | Voice can cancel patrol while music or a separate trip continues. |
 | “Stop moving.” | The planner checks active and suspended trips, including Studio runs. It can stop a suspended patrol before cancelling a trip so motion stays stopped. |
 
-**Delivery** uses local eSpeak NG on the controller host. Install `espeak-ng` in Ubuntu if absent. Speech plays through the system speaker at the simulated destination. Success confirms playback only. Music continues on the drive, pauses for the announcement and resumes from the last frame the adapter reported playing. Voice retains microphone access throughout. If the current speaker owner cannot lend it, delivery fails immediately at arrival.
+**Speaking after arrival** is part of the live conversation. The trip result confirms arrival only. Music can mute the reply, and an active patrol can resume before the robot speaks. Stop music and patrol first if you want the robot to stay at the destination and speak.
 
 **Patrol** lends the base to other requested trips, including raw coordinates and returns home. It resumes automatically on release, including after a cancelled detour. To stay at the destination, stop patrol. Cancelling a suspended patrol leaves the detour running.
 

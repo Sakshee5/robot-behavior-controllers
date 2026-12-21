@@ -185,7 +185,6 @@ function stopSearch() {
   musicSearch = null;
   $('music-search').querySelector('button').disabled = false;
   $('stop-search').hidden = true;
-  $('demo').hidden = false;
   if (request?.id) api('actions/cancel_run', {run_id:request.id}).catch(error => notify(error.message));
 }
 $('music').onclose = stopSearch;
@@ -198,7 +197,6 @@ function playTrack(args) {
   if (catalog.behaviors.play_music.interface.arguments.properties.sway) args.sway = $('sway').checked;
   command('run_behavior', {name:'play_music', arguments:args});
 }
-$('demo').onclick = () => playTrack({demo:true});
 $('music-search').onsubmit = async event => {
   event.preventDefault();
   const query = $('song').value.trim();
@@ -208,7 +206,6 @@ $('music-search').onsubmit = async event => {
   $('music-status').textContent = 'Searching Audius…';
   $('music-search').querySelector('button').disabled = true;
   $('stop-search').hidden = false;
-  $('demo').hidden = true;
   try {
     let run = await api('actions/run_behavior', {name:'search_music', arguments:{query}});
     request.id = run.run_id;
@@ -265,7 +262,7 @@ function buildLibrary() {
       if (music && spec.name === 'play_music') {
         $('sway').closest('label').hidden = !spec.interface.arguments.properties.sway;
         $('tracks').replaceChildren();
-        $('music-status').textContent = 'Search by title and artist, or try the offline tune.';
+        $('music-status').textContent = 'Search by title or artist, then choose a recording.';
         $('music').showModal();
       } else if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
         command('run_behavior', {name:'list_reminders', arguments:{}});

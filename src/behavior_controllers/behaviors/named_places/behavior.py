@@ -1,18 +1,14 @@
 """Public place commands share a map service and one navigation operation."""
 
-from behavior_adapter import schemas
-
 from ...schema.behavior import Behavior, Communication, Execution, Interface, Presentation, Timeouts, launch_service, settings
-from ...schema.dependencies import Dependencies, operation, ready, stream
+from ...schema.dependencies import Dependencies, ready, stream
 from ..navigate_to.behavior import DRIVE
 from .places import HOME, NAME, NUMBER, PLACE, POSE, ListPlaces, Locate, NamedPlaces, Remember, form
-from .route import Delivery, Home, Patrol, Route, Visit
+from .route import Home, Patrol, Route, Visit
 
 GROUP = Presentation(group="Navigation", icon="target")
 SERVICE = "named-places.v1"
 PLACES = (ready("named_places", SERVICE),)
-SPEAK = operation("play_audio", input=schemas.MONO_F32, output=schemas.EMPTY, access="write",
-                  metadata=schemas.audio_metadata(max_rate=192000), acquisition="deferred")
 BOOL = {"type": "boolean"}
 NAMES = {"type": "array", "items": NAME}
 STOPS = {**NAMES, "minItems": 1, "maxItems": 32, "description": "Saved place names in visiting order."}
@@ -25,10 +21,10 @@ def command(name, handler, description, arguments, result, *, presentation=GROUP
                     presentation=presentation)
 
 
-def trip(name, handler, description, arguments, *, operations=DRIVE, result=ARRIVAL):
+def trip(name, handler, description, arguments):
     return Behavior(name=name, description=description, execution=Execution(handler=handler),
-                    dependencies=Dependencies(operations=operations, services=PLACES),
-                    interface=Interface(arguments=arguments, result=result, failures={
+                    dependencies=Dependencies(operations=DRIVE, services=PLACES),
+                    interface=Interface(arguments=arguments, result=ARRIVAL, failures={
                         "unknown_place": "Ask which saved place to use or offer to teach it.",
                         "localization_unavailable": "A fresh map pose is required.",
                         "map_changed": "The map or simulation changed during the trip.",
@@ -65,9 +61,4 @@ SPECS = (
                                        "description": "Leave blank to patrol until cancelled."},
                  dwell_s={"type": "number", "title": "Dwell time (seconds)",
                           "minimum": 0, "maximum": 300, "default": 2}), "required": ["places"]}),
-    trip("deliver_message", Delivery, "On request drive to a saved destination and play the exact supplied words "
-         "once through the system speaker. Patrol pauses for the trip and music for playback. "
-         "Both resume on release. Playback cannot confirm hearing.",
-         form(destination=NAME, message={"type": "string", "pattern": r"\S", "maxLength": 240}),
-         operations=(*DRIVE, SPEAK), result=form(**ARRIVAL["properties"], played={"const": True})),
 )

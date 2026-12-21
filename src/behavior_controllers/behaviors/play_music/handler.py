@@ -37,9 +37,7 @@ class PlayMusic(MusicHandler):
 
     def prepare(self, arguments):
         self.sway = arguments.get("sway", False)
-        self.track_id = arguments.get("track_id")
-        if self.track_id is None:
-            return
+        self.track_id = arguments["track_id"]
         # Only accept selections from this runtime's bounded history.
         receipt = self.ctx.runtime.history.get(arguments["search_id"])
         if not (
@@ -52,8 +50,7 @@ class PlayMusic(MusicHandler):
 
     def start(self):
         rate = self.ctx.interface("stream_audio")["sample_rate"]
-        if self.track_id is not None:
-            self.worker = Worker(audius.stream, self.track_id, rate)
+        self.worker = Worker(audius.stream, self.track_id, rate)
         self.player = StreamPlayer(self.worker, rate, self.ctx.clock, self.configuration["stall_s"])
 
     def suspend(self, resources):

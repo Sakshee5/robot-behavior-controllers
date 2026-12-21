@@ -16,7 +16,7 @@ That’s what makes it possible to add a gesture without changing the music play
 
 ## Try TurtleBot3 in Behavior Studio
 
-[Drive a simulated TurtleBot3](docs/turtlebot3.md) with ROS 2 Nav2 and a live map. The companion includes voice, music and reminders. Launching it streams microphone audio to OpenAI. [Teach saved locations](docs/turtlebot3.md#teach-a-place-and-take-a-trip) by voice, send the robot on a patrol or deliver a spoken message along the way.
+[Drive a simulated TurtleBot3](docs/turtlebot3.md) with ROS 2 Nav2 and a live map. The companion includes voice, music and reminders. Launching it streams microphone audio to OpenAI. [Teach saved locations](docs/turtlebot3.md#teach-a-place-and-take-a-trip) by voice, send the robot on patrol or ask it to say something when it reaches a saved place.
 
 ## Try the SO-101 arm
 
@@ -80,7 +80,7 @@ Pick one robot at a time. In **terminal 1**, open the indicated folder and start
 
 Open [Behavior Studio](http://127.0.0.1:8765/) or [Explorer](http://127.0.0.1:8765/explorer). If you chose Noodle's quiet profile, use `lamp_noodle/quiet` in both commands.
 
-For a Noodle demo, choose **Play music**, leave **Sway when free** checked and select **Play offline demo**. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the tune continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.
+Choose **Play music**, search Audius for a song and select a recording with **Sway when free** checked. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the song continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.
 
 Press Ctrl+C in the controller terminal first, then in the SDK terminal.
 

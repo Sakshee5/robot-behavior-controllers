@@ -159,7 +159,7 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 
 ### Music playback
 
-The [music handler](../src/behavior_controllers/behaviors/play_music/handler.py) uses `stream_audio` for the local demo and selected tracks. The controller runs Audius requests and decoding in a [worker process](../src/behavior_controllers/behaviors/play_music/worker.py) so Stop can interrupt a blocked read. The SDK receives mono float32 samples at the advertised rate. The controller keeps credentials and signed URLs out of receipts and strips the API key on redirects.
+The [music handler](../src/behavior_controllers/behaviors/play_music/handler.py) uses `stream_audio` for the selected recording. The controller runs Audius requests and decoding in a [worker process](../src/behavior_controllers/behaviors/play_music/worker.py) so Stop can interrupt a blocked read. The SDK receives mono float32 samples at the advertised rate. The controller keeps credentials and signed URLs out of receipts and strips the API key on redirects.
 
 The [stream player](../src/behavior_controllers/behaviors/play_music/player.py) uses `available_frames` and `queued_frames` to buffer up to half a second of audio. Count only actual samples in `rendered_frames`, excluding silence inserted when the buffer runs dry. For streamed tracks, sway starts after the first samples render and pauses during rebuffering. After 15 seconds without progress, playback fails with `music_stalled`.
 

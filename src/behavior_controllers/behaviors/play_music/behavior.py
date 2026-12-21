@@ -18,8 +18,7 @@ from .handler import PlayMusic
 SPEC = Behavior(
     name="play_music",
     description="Play a requested recording through the speaker. Pass the search_music run_id as search_id and "
-    "the chosen track's id as track_id. Clarify ambiguous matches and never substitute a recording. "
-    "Use demo=true only for a requested local demo.",
+    "the chosen track's id as track_id. Clarify ambiguous matches and never substitute a recording.",
     execution=Execution(handler=PlayMusic),
     interface=Interface(
         failures={
@@ -37,17 +36,10 @@ SPEC = Behavior(
                     "type": "boolean", "default": True, "x-requires-operation": "sway",
                     "description": "Set false for stillness during playback.",
                 },
-                "demo": {"const": True},
                 "search_id": {"type": "string", "maxLength": 64},
                 "track_id": {"type": "string", "pattern": audius.TRACK_ID},
             },
-            "oneOf": [
-                {
-                    "required": ["demo"],
-                    "not": {"anyOf": [{"required": ["search_id"]}, {"required": ["track_id"]}]},
-                },
-                {"required": ["search_id", "track_id"], "not": {"required": ["demo"]}},
-            ],
+            "required": ["search_id", "track_id"],
         },
     ),
     configuration=settings(stall_s=seconds(15)),

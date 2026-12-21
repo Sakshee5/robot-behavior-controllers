@@ -16,6 +16,8 @@ from behavior_controllers.deployment import build, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 
+from helpers import music_selection
+
 ROOT = Path(__file__).resolve().parents[1] / "profiles"
 COMPANION = ROOT / "turtlebot3/companion.yaml"
 
@@ -47,7 +49,7 @@ class CompanionTests(unittest.TestCase):
         laptop.read_since.return_value = (1, (samples,))
         plan, _ = plan_from_profile(profile(COMPANION), list(providers.values()))
         plan.robot = "companion_fixture"
-        wall = 1000
+        wall = 1_800_000_000  # Avoid pre-1970 local time on Windows.
         with patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker"), \
                 Runtime(plan, None, wall_clock=lambda: wall) as rt:
             voice = rt.by_name("voice_session")
@@ -55,7 +57,7 @@ class CompanionTests(unittest.TestCase):
             self.assertEqual(set(voice.handler.ctx.commands()), {
                 "play_music", "search_music", "set_reminder", "list_reminders", "cancel_reminder",
                 "remember_place", "list_places", "where_am_i", "go_to_place", "return_home",
-                "visit_places", "patrol", "deliver_message",
+                "visit_places", "patrol",
             })
             self.assertEqual(set(tools.definitions), {"run_behavior", "list_active_runs", "get_run", "cancel_run"})
             self.assertNotIn('"cue"', json.dumps(tools.definitions))
@@ -77,7 +79,7 @@ class CompanionTests(unittest.TestCase):
             self.assertEqual(rt.reminders.listing()[0]["message"], "Water")
             motion = rt.start("navigate_to", {"x": -1, "y": -.5})
             tools.requests.put([{"name": "run_behavior", "call_id": "song", "arguments": json.dumps({
-                "name": "play_music", "arguments": {"demo": True},
+                "name": "play_music", "arguments": music_selection(self, rt),
             })}])
             for _ in range(3):
                 rt.tick()

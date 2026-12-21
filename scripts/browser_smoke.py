@@ -79,10 +79,10 @@ def check_explorer(page, plan):
     borrow.locator("summary").click()
     borrow.get_by_role("link", name="Follow object").click()
     expect(explorer.locator("#intro h1")).to_contain_text("Follow object")
-    expect(explorer.locator(".source")).to_have_count(2)
+    follow = plan.entries["follow_object"].spec
+    expect(explorer.locator(".source")).to_have_count(len(follow.activation.triggers))
     expect(explorer.locator(".source").last).to_contain_text("Detect objects")
     expect(explorer.locator(".source .event")).to_have_text("object_alert")
-    follow = plan.entries["follow_object"].spec
     expect(explorer.locator("#intro p")).to_have_text(follow.description)
     expect(explorer.locator(".before")).to_contain_text(follow.interface.failures["stale_detections"])
     expect(explorer.locator(".guard")).to_contain_text(follow.interface.failures["target_lost"])
@@ -178,15 +178,25 @@ def check_music_search(page):
         page.get_by_role("button", name="Search Audius").click()
         expect(page.locator("#tracks button")).to_have_count(2)
         stream.assert_not_called()
-        worker.return_value.read.return_value = None
-        stream.return_value.poll.return_value = dict(status="running", result={}, rendered_frames=0,
-                                                    queued_frames=0, available_frames=48000)
+        worker.return_value.read.side_effect = [("samples", np.zeros(4800, np.float32)), ("end", None)]
+        sink = stream.return_value
+        state = dict(status="running", result={}, rendered_frames=0, queued_frames=0, available_frames=48000)
+        sink.poll.return_value = state
+        sink.append.side_effect = lambda samples: state.update(rendered_frames=1, queued_frames=len(samples) - 1)
         page.locator("#tracks button").filter(has_text="Kai").click()
         expect(page.locator("#runs")).to_contain_text("Play music")
         assert worker.call_args.args[1] == "def"
+        motion = page.frame_locator("iframe").locator("#motion")
+        expect(motion).to_have_text("sway")
+        page.locator('#actions [data-name="acknowledge"] .launch').click()
+        expect(motion).to_have_text("nod")
+        expect(motion).to_have_text("sway", timeout=12000)
+        stream.assert_called_once()
+        sink.cancel.assert_not_called()
         page.locator("#runs .entry").filter(has_text="Play music").get_by_role("button", name="Stop").click()
         expect(page.locator("#runs")).not_to_contain_text("Play music")
-        stream.return_value.cancel.assert_called_once()
+        expect(page.locator("#recent")).to_contain_text("Cancelled")
+        sink.cancel.assert_called_once()
 
 
 def main():
@@ -251,7 +261,7 @@ def main():
                 plan, _ = build("lamp_noodle/laptop", robot_port=host.server_address[1], model=Path(__file__))
                 from behavior_controllers.scheduling.sleep import SleepWindow
                 plan.sleep = SleepWindow()  # Deterministic even when run at night.
-                with patch.object(Speaker, "play") as play, Runtime(plan, lambda: model) as rt, \
+                with Runtime(plan, lambda: model) as rt, \
                         Server(rt, 0) as http, running(http):
                     with page.expect_response(url + "state", timeout=15000):
                         page.goto(f"http://127.0.0.1:{http.server_port}/")
@@ -310,21 +320,7 @@ def main():
                     expect(page.locator("#health")).to_have_text("Ready", timeout=10000)
                     expect(sim.locator("#preview")).to_be_visible()
 
-                    play.return_value.poll.return_value = {"status": "running", "result": {}}
                     expect(page.locator('#actions [data-name="search_music"]')).to_have_count(0)
-                    page.locator('#actions [data-name="play_music"] .launch').click()
-                    page.locator("#demo").click()
-                    expect(sim.locator("#motion")).to_have_text("sway")
-                    page.locator('#actions [data-name="acknowledge"] .launch').click()
-                    expect(sim.locator("#motion")).to_have_text("nod")
-                    expect(sim.locator("#motion")).to_have_text("sway", timeout=12000)
-                    play.assert_called_once()
-                    play.return_value.cancel.assert_not_called()
-                    song = page.locator("#runs .entry").filter(has_text="Play music")
-                    song.get_by_role("button", name="Stop").click()
-                    expect(page.locator("#recent")).to_contain_text("Cancelled")
-                    play.return_value.cancel.assert_called_once()
-                    expect(page.locator("#runs")).not_to_contain_text("Play music")
                     check_music_search(page)
                     assert not errors, errors
                     browser.close()

@@ -1,10 +1,7 @@
 """One outstanding navigation handle per route. Lending never advances the cursor."""
 
-from concurrent.futures import ThreadPoolExecutor
-
 from ...schema.lifecycle import BehaviorFailure
 from .places import PlaceCommand, distance
-from .speech import render
 
 
 class Route(PlaceCommand):
@@ -104,53 +101,3 @@ class Patrol(Visit):
     def resume(self, resources):
         # The next tick revalidates localization and replans to the same waypoint.
         self.lent = False
-
-
-class Delivery(Route):
-    worker = None
-    arrival = None
-
-    def destinations(self):
-        return [self.arguments["destination"]]
-
-    def step(self):
-        if self.arrival is None:
-            result = super().step()
-            if result is None:
-                return
-            self.arrival = result
-            self.ctx.run.record("arrived")
-            self.worker = ThreadPoolExecutor(max_workers=1)
-            rate = self.ctx.interface("play_audio")["sample_rate"]
-            self.speech = self.worker.submit(render, self.arguments["message"], rate)
-            self.deadline = self.ctx.clock() + 75
-            return
-        pose, stationary = self.current()
-        if not stationary or distance(pose, self.targets[0]["pose"]) > self.places.configuration["at_m"]:
-            raise BehaviorFailure("arrival_lost")
-        if self.ctx.clock() >= self.deadline:
-            raise BehaviorFailure("announcement_timeout")
-        if self.operation is None:
-            if not self.speech.done():
-                return
-            try:
-                samples = self.speech.result()
-            except Exception as exc:
-                raise BehaviorFailure("announcement_synthesis_failed", f"Arrived, could not generate speech: {exc}") from exc
-            try:
-                self.operation = self.ctx.start("play_audio", {"samples": samples})
-            except BehaviorFailure as exc:
-                if exc.reason != "resource_busy":
-                    raise
-                raise BehaviorFailure("announcement_unavailable", "Arrived, but the speaker was busy. No message played.") from exc
-            except Exception as exc:
-                raise BehaviorFailure("announcement_unavailable", f"Arrived, could not start playback: {exc}") from exc
-            return
-        if self.ctx.finished(self.operation):
-            self.operation = None
-            return {**self.arrival, "played": True}
-
-    def close(self):
-        if self.worker:
-            self.worker.shutdown(wait=False, cancel_futures=True)
-        super().close()
