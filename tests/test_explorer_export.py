@@ -1,6 +1,7 @@
 """Check the offline reference without starting robot services."""
 
 import json
+import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -25,6 +26,23 @@ class ExplorerExportTests(unittest.TestCase):
                 exporter.main()
         self.assertEqual(exit.exception.code, 2)
         self.assertIn("profile", error.getvalue())
+
+    def test_default_exports_keep_separate_pages_for_each_robot(self):
+        root = Path.cwd()
+        with TemporaryDirectory() as folder:
+            try:
+                os.chdir(folder)
+                for target in ("lamp_noodle/laptop", "so101/laptop", "turtlebot3/companion"):
+                    path = root / "profiles" / f"{target}.yaml"
+                    argv = ["export", str(path), "--model", __file__]
+                    with patch.object(sys, "argv", argv), redirect_stdout(StringIO()):
+                        exporter.main()
+                self.assertCountEqual(
+                    [page.name for page in Path("build").glob("*.html")],
+                    ["lamp_noodle-explorer.html", "so101-explorer.html", "turtlebot3-explorer.html"],
+                )
+            finally:
+                os.chdir(root)
 
     def test_offline_export_uses_only_the_profile_manifest(self):
         device = Mock()
