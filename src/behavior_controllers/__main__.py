@@ -36,7 +36,7 @@ def main():
         if args.command == "check":
             print(json.dumps(plan.describe(), indent=2))
             return
-        if "detect_objects" in plan.entries:
+        if factory is not None:
             # CUDA initialization can block camera workers past their freshness deadline.
             factory = cache(factory)
             factory()

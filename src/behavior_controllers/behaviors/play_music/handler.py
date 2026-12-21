@@ -38,14 +38,8 @@ class PlayMusic(MusicHandler):
     def prepare(self, arguments):
         self.sway = arguments.get("sway", False)
         self.track_id = arguments["track_id"]
-        # Only accept selections from this runtime's bounded history.
-        receipt = self.ctx.runtime.history.get(arguments["search_id"])
-        if not (
-            receipt
-            and receipt["name"] == "search_music"
-            and receipt["status"] == "SUCCESS"
-            and any(t["id"] == self.track_id for t in receipt["result"]["tracks"])
-        ):
+        tracks = self.ctx.results["search_id"]["tracks"]
+        if not any(t["id"] == self.track_id for t in tracks):
             raise BehaviorFailure("invalid_selection", "Search again and choose an available track")
 
     def start(self):

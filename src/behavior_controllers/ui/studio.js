@@ -179,7 +179,7 @@ function showReminders(items) {
 }
 
 // Search is a cancellable run. Only a click on a result starts playback.
-let musicSearch;
+let musicSearch, musicPlayer;
 function stopSearch() {
   const request = musicSearch;
   musicSearch = null;
@@ -194,8 +194,8 @@ $('stop-search').onclick = () => {
 };
 function playTrack(args) {
   $('music').close();
-  if (catalog.behaviors.play_music.interface.arguments.properties.sway) args.sway = $('sway').checked;
-  command('run_behavior', {name:'play_music', arguments:args});
+  if (musicPlayer.interface.arguments.properties.sway) args.sway = $('sway').checked;
+  command('run_behavior', {name:musicPlayer.name, arguments:args});
 }
 $('music-search').onsubmit = async event => {
   event.preventDefault();
@@ -207,7 +207,7 @@ $('music-search').onsubmit = async event => {
   $('music-search').querySelector('button').disabled = true;
   $('stop-search').hidden = false;
   try {
-    let run = await api('actions/run_behavior', {name:'search_music', arguments:{query}});
+    let run = await api('actions/run_behavior', {name:musicPlayer.dependencies.results.search_id, arguments:{query}});
     request.id = run.run_id;
     if (request !== musicSearch) {
       if (run.status === 'RUNNING') await api('actions/cancel_run', {run_id:request.id});
@@ -242,9 +242,11 @@ $('music-search').onsubmit = async event => {
 
 function buildLibrary() {
   $('actions').replaceChildren();
-  const music = catalog.behaviors.play_music && catalog.behaviors.search_music;
+  const players = Object.values(catalog.behaviors).filter(s =>
+    s.presentation?.form === 'track_picker' && s.dependencies.results.search_id);
+  const searches = new Set(players.map(s => s.dependencies.results.search_id));
   const actions = Object.values(catalog.behaviors).filter(s =>
-    !(music && s.name === 'search_music') && s.activation.triggers.some(t => t.kind === 'explicit'));
+    !searches.has(s.name) && s.activation.triggers.some(t => t.kind === 'explicit'));
   $('count').textContent = actions.length;
   const groups = new Map();
   for (const spec of actions.sort((a,b) => a.name.localeCompare(b.name))) {
@@ -259,7 +261,8 @@ function buildLibrary() {
     row.dataset.name = spec.name;
     const run = args => command('run_behavior',{name:spec.name, arguments:args});
     const options = () => {
-      if (music && spec.name === 'play_music') {
+      if (players.includes(spec)) {
+        musicPlayer = spec;
         $('sway').closest('label').hidden = !spec.interface.arguments.properties.sway;
         $('tracks').replaceChildren();
         $('music-status').textContent = 'Search by title or artist, then choose a recording.';
@@ -366,10 +369,6 @@ function renderRun(parent, run, expanded) {
   }
   for (const op of declared.dependencies.operations)
     if (!op.resolved.available) add(info,'p',op.name + ' · unavailable on adapter');
-  for (const [name, group] of Object.entries(declared.resources.deferred)) {
-    if (run.status === 'RUNNING' && Object.keys(group).some(key => !resources.held[key] && !resources.lent_to[key]))
-      add(info,'p','Deferred · ' + name);
-  }
   for (const [name, group] of Object.entries(declared.resources.optional)) {
     const held = resources.optional_held.includes(name);
     add(info,'p','Optional · ' + name + (held ? ' · held' : ' · unheld'));

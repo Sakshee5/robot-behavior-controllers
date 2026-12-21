@@ -12,7 +12,13 @@ from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
-from behavior_controllers.schema.behavior import Activation, Behavior, Execution, Timeouts, launch_service
+from behavior_controllers.schema.behavior import (
+    Activation,
+    Behavior,
+    Execution,
+    Timeouts,
+    launch_service,
+)
 from behavior_controllers.schema.triggers import CHILD
 
 
@@ -101,6 +107,7 @@ class DelegationTests(unittest.TestCase):
             early = call("early", name="count_bins")["early"]
             self.assertEqual(early["status"], "RUNNING")
             self.assertEqual(early["trigger"], "delegated")
+            self.assertTrue(rt.get(early["run_id"])["requested"])
             bad_stop = call("bad-stop", "cancel_run", run_id=early["run_id"], unexpected=True)
             self.assertEqual(bad_stop["bad-stop"]["status"], "FAILED")
             self.assertEqual(rt.get(early["run_id"])["status"], "RUNNING")

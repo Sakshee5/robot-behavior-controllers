@@ -33,6 +33,8 @@ def features(spec):
     used.update(t.kind for t in spec.activation.triggers)
     for group in (spec.lifecycle, spec.communication):
         used.update(field for field, value in vars(group).items() if value)
+    if spec.dependencies.results:
+        used.add("prior results")
     if spec.configuration.values:
         used.add("configuration")
     if spec.resources.policy.wait:

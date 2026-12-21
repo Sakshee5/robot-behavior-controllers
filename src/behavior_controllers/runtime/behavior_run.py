@@ -42,7 +42,7 @@ class BehaviorRun:
 
     @property
     def requested(self):
-        return self.trigger in ("explicit", "delegated")
+        return self.trigger == "explicit" or (self.trigger == "delegated" and self.origin.get("requested", False))
 
     @property
     def in_exit(self):

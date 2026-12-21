@@ -1,5 +1,6 @@
 """Build a controller execution plan from a profile or a set of behavior names."""
 
+from functools import partial
 from pathlib import Path
 
 from behavior_adapter import connect, load_manifest
@@ -36,14 +37,21 @@ def plan_from_profile(deployment: Profile, providers, model=None):
 
 
 def plan_for(robot, names, providers, model=None, *, delegations=(), loans=(), interrupts=(), settings=None):
-    names = tuple(names)
-    cpu_fallback = None
-    if "detect_objects" in names and model is None:
-        model = GPU_MODEL if GPU_MODEL.is_file() else DEFAULT_MODEL
-        if model == GPU_MODEL and DEFAULT_MODEL.is_file():
-            cpu_fallback = DEFAULT_MODEL
-        if not model.is_file():
-            raise ValueError(f"Detection needs {model.as_posix()} or --model PATH. See README.md for setup.")
-    plan = resolve(robot, names, CATALOG, providers, {"model": lambda check: Path(model).is_file()},
+    factory = None
+
+    def check_model(check):
+        nonlocal factory
+        path = model
+        cpu_fallback = None
+        if path is None:
+            path = GPU_MODEL if GPU_MODEL.is_file() else DEFAULT_MODEL
+            if path == GPU_MODEL and DEFAULT_MODEL.is_file():
+                cpu_fallback = DEFAULT_MODEL
+        if not Path(path).is_file():
+            raise ValueError(f"{check.name} needs {path} or --model PATH. See README.md for setup.")
+        factory = partial(Yolo26, path, cpu_fallback=cpu_fallback)
+        return True
+
+    plan = resolve(robot, names, CATALOG, providers, {"model": check_model},
                    delegations=delegations, loans=loans, interrupts=interrupts, settings=settings)
-    return plan, lambda: Yolo26(model, cpu_fallback=cpu_fallback)
+    return plan, factory

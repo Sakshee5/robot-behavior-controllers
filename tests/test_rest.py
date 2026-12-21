@@ -201,6 +201,8 @@ class RestTests(OfflineTestCase):
         self.assertEqual(self.rt.notices[-1]["message"], "Water")
         point = self.rt.by_name("point_at_object")
         self.assertIsNotNone(point)
+        self.assertFalse(point.requested)
+        self.assertFalse(point.receipt()["requested"])
         self.rt.start("cancel_reminder", {"id": row["id"]})
         self.assertFalse(self.rt.reminders.listing())
         self.rt.cancel(point.id)

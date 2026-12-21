@@ -15,9 +15,6 @@ def resource_matrix(plan):
     for name, entry in sorted(plan.entries.items()):
         resources = entry.resources
         access = {key: f"required {mode}" for key, mode in resources.required.items()}
-        for operation, claims in resources.deferred.items():
-            for key, mode in claims.items():
-                access[key] = f"deferred {mode} ({operation})"
         for operation, claims in resources.optional.items():
             for key, mode in claims.items():
                 access[key] = f"optional {mode} ({operation})"

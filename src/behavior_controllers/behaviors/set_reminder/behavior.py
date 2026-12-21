@@ -15,7 +15,7 @@ SPEC = Behavior(
             "schedule": SCHEDULE,
             "cue": {
                 **CUE,
-                "x-requires-delegate": ["scheduler", "point_at_object"],
+                "x-requires-delegate": [REMINDERS.name, CUE["properties"]["type"]["const"]],
                 "description": (
                     "Point only at delivery, if one fresh match and motion are available. Honor a requested "
                     "target or infer one supported object when it clearly helps with the task. The object "
@@ -26,5 +26,5 @@ SPEC = Behavior(
         result=PUBLIC_RECORD,
     ),
     dependencies=Dependencies(services=(REMINDERS,)),
-    presentation=Presentation(group="Reminders"),
+    presentation=Presentation(group="Reminders", form="reminder"),
 )

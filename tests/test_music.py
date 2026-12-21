@@ -284,7 +284,19 @@ class MusicTests(LaptopTestCase):
 
     def test_unknown_selection_leaves_voice_alone(self):
         bad = self.rt.start("play_music", {"search_id": "bad", "track_id": "abc"})
-        self.assertEqual(bad["reason"], "invalid_selection")
+        self.assertEqual(bad["reason"], "result_unavailable")
+        self.assertFalse(self.voice.handler.lent)
+
+    def test_selection_requires_the_correct_producer_and_track(self):
+        other = self.rt.start("list_reminders", {})
+        self.assertEqual(other["status"], "SUCCESS")
+        wrong = self.rt.start("play_music", {"search_id": other["run_id"], "track_id": "abc"})
+        self.assertEqual(wrong["reason"], "result_unavailable")
+        selection = music_selection(self, self.rt)
+        mismatch = self.rt.start("play_music", {**selection, "track_id": "xyz"})
+        self.assertEqual(mismatch["reason"], "invalid_selection")
+        self.rt.history.pop(selection["search_id"])
+        self.assertEqual(self.rt.start("play_music", selection)["reason"], "result_unavailable")
         self.assertFalse(self.voice.handler.lent)
 
     def test_playback_requires_both_selection_ids(self):

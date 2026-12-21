@@ -129,7 +129,7 @@ function reminderFields(container, spec) {
     const schedule = type === 'daily' ? {type, time:readTime()}
       : {type, [type === 'once' ? 'after_s' : 'every_s']:readTime() * 60};
     const args = {message:readMessage(), schedule};
-    if (readTarget?.()) args.cue = {type:'point_at_object', object:readTarget()};
+    if (readTarget?.()) args.cue = {type:cue.properties.type.const, object:readTarget()};
     return args;
   };
 }
@@ -143,8 +143,8 @@ export function configure(spec, run) {
   error.textContent = '';
   container.replaceChildren();
   let read;
-  if (spec.name === 'set_reminder') read = reminderFields(container, spec);
-  else if (spec.name === 'rest') {
+  if (spec.presentation?.form === 'reminder') read = reminderFields(container, spec);
+  else if (spec.presentation?.form === 'nap') {
     const minutes = field(container, 'minutes', {type:'integer', minimum:1, maximum:1440}, true, 15);
     read = () => ({mode:'nap', duration_s:minutes() * 60});
   } else read = fields(container, spec.interface.arguments, spec.interface.arguments.default ?? spec.interface.arguments.examples?.[0]);

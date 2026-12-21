@@ -137,6 +137,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "source_run_id",
                                 "trigger_event",
                                 "call_id",
+                                "requested",
                                 "events",
                                 "event_ms",
                                 "started_at_unix",

@@ -49,12 +49,16 @@ $music.resources | ConvertTo-Json -Depth 8
 
 The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior) lists requirements and permissions. A receipt reports `resources.held` (root reservations or a child grant), `borrowed_from` and `lent_to` keyed by resource with the other run's name and ID, plus `optional_held` and `optional_errors`. Each loan reports its immediate neighbor. A suspended run can show both `borrowed_from` and `lent_to` for the same output while the last borrower holds it. Completed runs have released ownership.
 
+For `trigger: delegated`, `requested` distinguishes a user command from an automatic service request. Both carry `source_run_id` and `call_id`. For `play_music`, send a retained successful `search_music` run ID as `search_id` and a matching `track_id`. Repeat the search if the reference has expired.
+
 ### Migrating catalog clients
 
 Read `schema_version` on `GET /api/v1/actions` or on an individual resolved behavior. Version `2` is the first explicitly versioned catalog. Older catalogs omit this field. The HTTP route version and the adapter manifest version are independent. `catalog_id` still identifies a running controller instance.
 
 | Version 2 field | Meaning |
 |---|---|
+| `dependencies.results` | Map of required run ID arguments to the behaviors that produced their results. |
+| `presentation.form` | Optional specialized Studio control. Clients can still use the argument schema. |
 | `configuration.values` | Effective settings, previously directly under `configuration`. |
 | `configuration.schema` | Allowed settings, types, bounds and declared defaults. |
 | `interface.result`, `interface.failures` | Success payload schema and a dictionary of domain-specific reasons. Generic runtime failures remain possible. Read `reason` and `category` on a failed receipt. |
@@ -69,7 +73,7 @@ The fields under `behaviors.<name>` now match the [grouped declaration](behavior
 | `execution`, `composition` | `execution.type`, `execution.composition`. `execution.handler` gives the class name for Python handlers. |
 | `triggers` | `activation.triggers` |
 | `arguments`, `result_schema`, `accepts_empty` | `interface.arguments`, `interface.result`, `interface.accepts_empty` |
-| `dependencies`, `ports`, `unavailable_operations` | `dependencies.operations`, `dependencies.streams`, `dependencies.services`, `dependencies.checks`. Read `resolved.provider`, `resolved.claims` and `resolved.available` on each operation or stream. |
+| `dependencies`, `ports`, `unavailable_operations` | `dependencies.operations`, `dependencies.streams`, `dependencies.services`, `dependencies.results`, `dependencies.checks`. Read `resolved.provider`, `resolved.claims` and `resolved.available` on each operation or stream. |
 | `provides`, `emits`, `listens`, `delegates` | The same field names under `communication` |
 | `claims`, `optional_claims` | `resources.required`, `resources.optional`. The policy and directional permissions also live under `resources`. |
 | `concurrency_policy`, `max_instances` | `concurrency.policy`, `concurrency.max_instances` |

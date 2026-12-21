@@ -42,6 +42,10 @@ For a custom handler, use `playback("nod")` as a dependency or `playback("look_a
 
 Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(all_sessions("rest_control"),))` for a capability required on [every active provider](adapter-v1.md#requirements-checked-before-opening-a-session).
 
+If the caller selects something from an earlier run, declare the run ID in the argument schema as a required string. Add `results={"search_id": "search_music"}` to `Dependencies` and read `self.ctx.results["search_id"]` during `prepare()`. Validate the selected item there. For data produced within a single sequence use `Call.save_as` and `inputs`. For a continuously running producer use `ready` and `ctx.output()`. See [dependency choices](behavior-contract.md#which-dependency-belongs-where).
+
+Studio generates forms from the resolved argument schema. For the built-in specialized controls use `Presentation(form="track_picker")`, `form="nap"` or `form="reminder"`. The track picker gets its search action from `dependencies.results.search_id`. Each custom form expects the corresponding behavior's argument shape.
+
 ## Add a handler using the existing lifecycle
 
 Keep the declaration in `behavior.py`. Pass `Behavior` and its [field groups](behavior-contract.md#field-groups) keyword arguments so each setting has a name. Put custom handler classes in `handler.py` beside it, or import a shared handler from `helpers/`. For a family of behaviors, each registered name has one declaration. Keep deployment permissions in the profile. The [resolved YAML](behavior-contract.md#reading-a-resolved-behavior) is generated from these sources.
@@ -305,13 +309,13 @@ delegations:
     targets: [point_at_object]
 ```
 
-Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
+Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. This defaults to an automatic action. Pass `requested=True` only for a user request, such as a voice command. The controller checks the profile permission in either case. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
 
 ### Start a behavior after an idle period
 
 The [idle scheduler](../src/behavior_controllers/behaviors/scheduler/behavior.py) starts at launch. It calls `ctx.free_period_for("idle_motion")` to track how long all required outputs have been free and emits `idle_motion_due` when the wait ends. [Idle motion](../src/behavior_controllers/behaviors/idle_motion/behavior.py) declares `on_event("idle_motion_due", source="scheduler")` and checks that the same idle period is still active before moving.
 
-`ctx.free_period_for(name)` returns `None` if the behavior is absent, has no required outputs or any of those outputs is occupied. A release on any output changes the generation. `ctx.foreground_busy_for(name)` checks the same required write claims for foreground ownership, ignoring optional effects and yielding idle work. Both queries use the resolved behavior, so callers need no operation names or device keys.
+`ctx.free_period_for(name)` returns `None` if the behavior is absent, has no required outputs or any of those outputs is occupied. A release on any output changes the generation. `ctx.foreground_busy_for(name)` checks the same required write claims for foreground ownership, ignoring optional effects and yielding idle work. Both queries use the resolved behavior, so callers need no operation names or device keys. In a precondition, `ctx.outputs_free()` checks all the current behavior's required writes, including conflicts with optional effects. Teaching a place uses this to avoid disturbing any active drive.
 
 ## Extending the behavior contract itself
 

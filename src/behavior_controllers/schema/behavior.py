@@ -98,6 +98,7 @@ class Presentation:
     title: str | None = None
     icon: str | None = None
     group: str | None = None
+    form: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

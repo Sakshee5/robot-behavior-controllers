@@ -14,6 +14,13 @@ class BehaviorContext:
         self.run = run
         self.clock = runtime.clock
         self.model_factory = runtime.model_factory
+        self.results = {}
+        for argument, producer in run.spec.dependencies.results.items():
+            receipt = runtime.history.get(run.arguments[argument])
+            if not receipt or receipt["name"] != producer or receipt["status"] != "SUCCESS":
+                raise BehaviorFailure("result_unavailable", f"{argument} requires a successful {producer} run",
+                                      category=FailureCategory.DEPENDENCY)
+            self.results[argument] = deepcopy(receipt["result"])
 
     @property
     def accepting_requests(self):
@@ -35,7 +42,7 @@ class BehaviorContext:
         entry = self.runtime.plan.entries.get(behavior)
         if entry is None:
             return ()
-        return tuple(key for key, access in entry.resources.required.items() if access == "write")
+        return entry.resources.required_writes()
 
     def free_period_for(self, behavior):
         """Return the uninterrupted interval when all required outputs were free."""
@@ -46,6 +53,11 @@ class BehaviorContext:
         latest = max(periods, key=lambda period: period.since)
         return replace(latest, generation=sum(p.generation for p in periods))
 
+    def outputs_free(self):
+        """Check the calling behavior's required writes before it acquires them."""
+        return all(self.runtime.resources.free_period(key) is not None
+                   for key in self.run.entry.resources.required_writes())
+
     def foreground_busy_for(self, behavior):
         """Check required outputs without counting optional or yielding work."""
         return any(self.runtime.resources.foreground_busy(key) for key in self._required_outputs(behavior))
@@ -53,8 +65,9 @@ class BehaviorContext:
     def commands(self):
         return self.runtime.requests.commands(self.run)
 
-    def request(self, name, arguments, call_id):
-        return self.runtime.requests.submit(self.run, name, arguments, call_id)
+    def request(self, name, arguments, call_id, *, requested=False):
+        """Automatic requests cannot exercise user-only interruption and loan privileges."""
+        return self.runtime.requests.submit(self.run, name, arguments, call_id, requested=requested)
 
     def available(self, name):
         """Whether a declared operation or stream has a compatible provider."""
@@ -126,11 +139,6 @@ class BehaviorContext:
             raise BehaviorFailure("controller_fault", self.runtime.fault, category=FailureCategory.DEPENDENCY)
         binding = self.run.entry.bindings[name]
         key, claims = binding.provider, binding.claims
-        if name in self.run.entry.resources.deferred and not all(
-            self.runtime.resources.permits(self.run, resource, mode) for resource, mode in claims.items()
-        ):
-            self.runtime.resources.acquire(self.run, deferred=name)
-            self.run.record(f"acquired:{name}")
         for resource, mode in claims.items():
             if resource in self.runtime.resources.unsafe_outputs:
                 raise BehaviorFailure("unsafe_output", resource, category=FailureCategory.RESOURCE)

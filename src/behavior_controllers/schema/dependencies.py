@@ -4,7 +4,6 @@ from typing import Literal
 from behavior_adapter import schemas
 
 Requirement = Literal["required", "optional"]
-Acquisition = Literal["required", "optional", "deferred"]
 
 
 @dataclass(frozen=True)
@@ -16,11 +15,11 @@ class DependencyCheck:
     access: str = ""
     metadata: dict | None = field(default=None, hash=False)
     availability: Requirement = "required"
-    acquisition: Acquisition = "required"
+    acquisition: Requirement = "required"
 
 
 def operation(name, *, output, access, input=schemas.EMPTY, metadata=None,
-              availability: Requirement = "required", acquisition: Acquisition = "required"):
+              availability: Requirement = "required", acquisition: Requirement = "required"):
     """Availability checks the interface at resolution. Acquisition reserves its resources at runtime."""
     return DependencyCheck("operations", name, output, input, access, metadata, availability, acquisition)
 
@@ -46,8 +45,14 @@ class Dependencies:
     streams: tuple[DependencyCheck, ...] = ()
     services: tuple[DependencyCheck, ...] = ()
     checks: tuple[DependencyCheck, ...] = ()
+    # Required run ID argument -> enabled behavior that produced the result.
+    results: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
+        if not isinstance(self.results, dict) or not all(
+            isinstance(key, str) and key and isinstance(name, str) and name for key, name in self.results.items()
+        ):
+            raise ValueError("Expected a mapping of run ID arguments to result producers")
         groups = {"operations": "operations", "streams": "streams", "ready": "services"}
         for group in ("operations", "streams", "services", "checks"):
             for check in getattr(self, group):

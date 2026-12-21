@@ -43,5 +43,5 @@ SPEC = Behavior(
         cleanup=when(Condition("waking", lambda h: not h.ctx.runtime.closing), Call("neutral")),
     ),
     timeouts=Timeouts(acquisition_s=15, cleanup_s=60),
-    presentation=Presentation(title="Take a nap", group="Rest"),
+    presentation=Presentation(title="Take a nap", group="Rest", form="nap"),
 )

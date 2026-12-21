@@ -19,15 +19,31 @@ Pass all fields by keyword, including `name`. Every behavior declares `name` and
 | `activation.triggers` | Defaults to `(EXPLICIT,)`. Declare child calls and events explicitly. Launch services use `(LAUNCH,)` alone. |
 | `interface` | JSON schemas for `arguments` and the final `result`. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. `failures` explains behavior-specific reason codes. |
 | `configuration` | `schema` holds constraints and defaults. `values` holds validated settings for this deployment. See [profile settings](adding-a-behavior.md#validate-settings-and-override-them). |
-| `dependencies` | Group SDK calls in `operations`, readable feeds in `streams`, live producers in `services`, and shared-session or deployment checks in `checks`. See [optional operations](#optional-operations). |
+| `dependencies` | Group SDK calls in `operations`, readable feeds in `streams`, live producers in `services`, previous runs in `results`, and shared-session or deployment checks in `checks`. See [optional operations](#optional-operations). |
 | `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. The resolved `delegates` list comes from the controller profile. |
 | `resources.policy` | Choose whether to wait for busy resources and whether to yield to optional effects. Resolution adds claims and permissions. |
 | `concurrency` | `policy` handles duplicate starts. `max_instances` limits simultaneous runs of the same behavior. Defaults are `reject` and one instance. |
 | `lifecycle` | `preconditions`, `invariants` and `postconditions` are tuples of named predicates. `setup`, `cleanup` and `recovery` can call child behaviors with either main implementation. |
 | `timeouts` | `ready_s` bounds startup. `execution_s` measures from run creation and defaults to no deadline. `acquisition_s`, `cleanup_s` and `recovery_s` default to five seconds each. |
-| `presentation` | Optional `title`, `icon` and `group` for Studio and Explorer. |
+| `presentation` | Optional `title`, `icon` and `group` for Studio and Explorer. `form` selects a specialized Studio input form. |
 
-The resolver checks operation and stream schema IDs and access, along with the output of `ready` launch services. Custom checks such as `model` use evaluators passed to `resolve`. Every behavior must have a catalog declaration. The resolver follows calls to registered child-only behaviors even when omitted from the profile. Public behaviors and launch dependencies must appear in the profile. The resolver rejects missing children, invalid schemas and cycles in the child and readiness graph. Consumers check the producer's `ready()` on each work tick, including admission and suspension, and when reading `ctx.output()`. A missing, stopped or unready producer or a readiness exception fails the consumer with `dependency_failed`. Keep readiness checks fast and side-effect free. The controller can accept new consumers after readiness returns if the producer is still running and the controller is healthy.
+The resolver checks operation and stream schema IDs and access, along with the output of `ready` launch services. Custom checks such as `model` use evaluators passed to `resolve`. Every behavior must have a catalog declaration. The resolver follows calls to registered child-only behaviors even when omitted from the profile. Public behaviors and launch dependencies must appear in the profile. The resolver rejects missing children, invalid schemas and cycles involving children, readiness or prior results. Consumers check the producer's `ready()` on each work tick, including admission and suspension, and when reading `ctx.output()`. A missing, stopped or unready producer or a readiness exception fails the consumer with `dependency_failed`. Keep readiness checks fast and side-effect free. The controller can accept new consumers after readiness returns if the producer is still running and the controller is healthy.
+
+### Which dependency belongs where?
+
+| What the behavior needs | Declare | Example |
+|---|---|---|
+| A callable adapter capability | `operations` | `navigate_to` binds the drive operation. The adapter supplies the resource names. |
+| A sensor feed | `streams` | `named_places` reads `base.pose`. |
+| A running producer | `services` | `follow_object` needs `detect_objects`. Named trips need `named_places`. Reminder commands need `scheduler`. |
+| A successful earlier invocation | `results` | `play_music` takes the run ID of a completed `search_music` call. |
+| A deployment requirement | `checks` | The object detector requires a local model file. |
+
+Enable public producers in the profile. Resolution verifies the graph before opening devices. Startup launches only services in dependency order. A service being ready means it can answer requests. A fresh pose or a unique visible target is still a task-specific requirement.
+
+A result dependency maps a required string argument to an enabled explicit behavior. For example, `Dependencies(results={"search_id": "search_music"})` requires the caller to supply a successful search run ID. During validation the controller copies its result into `ctx.results["search_id"]`. The run must still be in this controller's bounded history. A missing, failed, running, expired or wrong-producer reference fails with `result_unavailable` before any loan or interruption. Playback checks the selected track separately and returns `invalid_selection` for a mismatch. The controller never starts a search implicitly.
+
+Use a child `Call` for work owned by the parent. Use delegation to request an independent root, and events to announce observations. A profile loan determines whether one root can temporarily use another root's output.
 
 ### Optional arguments that depend on the deployment
 
@@ -164,7 +180,6 @@ resources:
   optional:
     sway:
       lamp.motion: write
-  deferred: {}
   lends_to:
     dance_gangnam: [audio.output]
     dance_stayin_alive: [audio.output]
@@ -177,7 +192,7 @@ resources:
 
 Read `dependencies.operations` to see which calls produced these claims. Each operation and stream has a `resolved` section containing `available`, `provider` and `claims`. When the adapter omits `sway`, its declaration remains visible with `available: false`, a null provider and empty claims. The `resources.optional` map is then empty. Playback still uses `stream_audio`.
 
-A **loan** temporarily transfers an exclusive write to a permitted borrower at startup or during deferred acquisition. The lender and borrower see the same resource names under `lends_to` and `borrows_from`. An **interruption** cancels the entire conflicting owner. Both sides see the conflicting resources and `automatic` flag under `interrupts` and `interruptible_by`. Stopping an optional effect releases only that effect. Its handler can ask again later.
+A **loan** temporarily transfers an exclusive write to a permitted borrower during admission. The lender and borrower see the same resource names under `lends_to` and `borrows_from`. An **interruption** cancels the entire conflicting owner. Both sides see the conflicting resources and `automatic` flag under `interrupts` and `interruptible_by`. Stopping an optional effect releases only that effect. Its handler can ask again later.
 
 ## Resource ownership and concurrency
 
@@ -199,6 +214,8 @@ interrupts:
     owner: [blink, pulse]
 ```
 
+Launch services keep required claims for the lifetime of a profile. The resolver rejects a root whose required claims conflict with a launch service unless a usable loan covers those conflicts. It includes child claims and ignores optional effects. For example, each profile with voice and music needs a speaker loan from `voice_session` to `play_music`.
+
 Both endpoints of a loan must be distinct enabled roots with at least one common write claim. The lender must implement `suspend(resources)` and `resume(resources)`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection.
 
 With providers already available, load the profile and pass it to the same plan builder used by the CLI and offline Explorer. This preserves the profile name, sleep settings, loans and interruption rules.
@@ -214,20 +231,16 @@ The adapter manifest determines reads and writes. The resolver reserves the unio
 
 - Multiple reads can coexist. A write excludes other claims. A child can only use its parent's grant. Simultaneous sibling writes fail with `delegation_conflict`.
 - The default conflict response is `resource_busy`. Set `ResourcePolicy(wait=True)` to wait up to the acquisition deadline.
-- Only active handler owners with no current children can lend writes they hold. A deferred write becomes eligible once acquired. A profile loan is rejected if a shared write is needed by any cleanup or recovery path of the lender, even through a nested or conditional child. This lets the lender exit while the borrower continues. Setup finishes before lending is possible.
+- Only active handler owners with no current children can lend writes they hold. A profile loan is rejected if a shared write is needed by any cleanup or recovery path of the lender, even through a nested or conditional child. This lets the lender exit while the borrower continues. Setup finishes before lending is possible.
 - Every lender must implement `suspend(resources)` and `resume(resources)`. Each receives a frozen set of affected keys. In `suspend`, save progress and stop the affected handles synchronously. Use `self.stop_operation()` for the primary handle. The handler continues receiving ticks for independent work. Starting operations or changing optional demand during transfer fails with `resource_transfer`.
 - The manager checks all claims before preparing any loans. On failure it calls `resume` on attempted lenders in reverse order. Make this safe after partial preparation. A failed rollback faults the controller.
-- Each output has its own stack. Only the current writer can lend it, and each step needs a profile permission. A loan that would create a cycle across outputs fails with `loan_cycle`. A borrower can hold several loans. The manager returns each output to its nearest active lender on clean release, including after cancellation or failure. A cancelled lender drops out of the stack without stopping the current writer.
+- Each output has its own stack. Only the current writer can lend it, and each step needs a profile permission. A borrower can hold several loans. The manager returns each output to its nearest active lender on clean release, including after cancellation or failure. A cancelled lender drops out of the stack without stopping the current writer.
 - `resume` receives just the returned keys. A handler lending several outputs independently must track which are still away. Its phase returns to `RUNNING` once all are back. Failed, stopping and closed lenders receive no callback. A controller fault prevents resumption and cancels remaining lenders.
 - A profile interruption cancels the whole conflicting root and waits for release. Launch owners, self-pairs, private children, duplicate pairs, nonconflicting pairs and a simultaneous loan and interruption in the same direction fail resolution. Explorer derives both ends from the rule. This supersedes Python interruption lists and numeric priority.
-- Studio and delegated starts can use loans, replacement and interruptions. Events need `automatic: true` for profile interruptions. They cannot borrow or replace. Optional grants have their own rules below.
+- User requests from Studio, the API or a service acting for the user can borrow, replace and interrupt. Events and automatic delegations cannot borrow or replace. They need `automatic: true` for profile interruptions. Optional grants have their own rules below.
 - The instance limit defaults to one. `reject` refuses duplicates, `reuse` shares an equivalent active root as identified by `prepare`, `replace` cancels an older root, and `queue` waits in arrival order. Set `max_instances` above one to admit more runs when their claims allow it. Child runs never adopt an unrelated run. Child-only declarations can reject or queue duplicates and cannot set root resource policies. A behavior that also accepts root starts can use those policies for its root runs. Launch services are singletons and cannot accept duplicate starts or be interrupted.
 
 See [resource tests](../tests/test_resources.py) for loans, rollback, interruption and delegation.
-
-### Claims acquired during execution
-
-Declare a required write operation with `acquisition="deferred"` on a finite root handler when an output is needed only in a later phase. Its claims must be disjoint from the other groups. Resolution checks the adapter and loan permissions up front. The first `ctx.start` for that operation tries to acquire its whole group immediately. A busy group fails the attempt. Successful acquisition lasts until root release.
 
 ### Optional operations
 

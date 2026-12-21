@@ -3,16 +3,17 @@
 import json
 import unittest
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+
+from helpers import music_selection
 
 from behavior_adapter import load_manifest
 from behavior_controllers.deployment import plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
-
-from helpers import music_selection
 
 PROFILE = Path(__file__).resolve().parents[1] / "profiles/turtlebot3/companion.yaml"
 
@@ -158,6 +159,82 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.start("list_places")["result"]["names"], ["DESK", "home"])
         self.pose["map_id"] = "different"
         self.assertEqual(self.start("list_places")["result"]["names"], [])
+
+    def test_teaching_checks_drive_without_a_public_coordinate_action(self):
+        self.rt.close()
+        original = profile(PROFILE)
+        deployment = replace(original, names=("named_places", "remember_place", "go_to_place"),
+                             settings={"named_places": original.settings["named_places"]}, loans=(), delegations=())
+        self.plan, _ = plan_from_profile(deployment, [self.nav])
+        self.plan.robot = "named_places_fixture"
+        self.rt = Runtime(self.plan, None, clock=lambda: self.now, data_dir=self.root)
+        self.rt.__enter__()
+        self.assertEqual(self.plan.entries["remember_place"].resources.required, {"base.motion": "write"})
+        self.teach()
+        trip = self.start("go_to_place", name="Desk")
+        self.assertEqual(trip["status"], "RUNNING")
+        self.assertEqual(self.start("remember_place", name="early")["reason"], "base_moving")
+        self.handle.cancel.assert_not_called()
+        self.arrive()
+        self.assertEqual(self.start("remember_place", name="after")["status"], "SUCCESS")
+
+    def test_pose_only_adapter_can_teach_and_named_trips_require_the_service(self):
+        original = profile(PROFILE)
+        trip = replace(original, names=("go_to_place",), settings={}, loans=(), delegations=())
+        with self.assertRaisesRegex(ValueError, "go_to_place -> named_places: missing from profile"):
+            plan_from_profile(trip, [self.nav])
+        self.rt.close()
+        self.nav.describe.return_value = {**self.nav.describe(), "operations": {}}
+        teaching = replace(trip, names=("named_places", "remember_place"))
+        self.plan, _ = plan_from_profile(teaching, [self.nav])
+        self.plan.robot = "named_places_fixture"
+        self.rt = Runtime(self.plan, None, clock=lambda: self.now, data_dir=self.root)
+        self.rt.__enter__()
+        self.assertEqual(self.plan.entries["remember_place"].resources.required, {})
+        self.teach()
+        self.nav.start.assert_not_called()
+
+    def test_dwell_requires_stationary_pose_at_the_stop(self):
+        for change in ({"stationary": False}, {"x": 9}):
+            with self.subTest(change=change):
+                self.pose.update(stationary=True, x=-2)
+                run = self.start("patrol", places=["home"], rounds=1, dwell_s=2)
+                self.arrive()
+                self.pose.update(change)
+                self.now += 2
+                self.rt.tick()
+                result = self.rt.get(run["run_id"])
+                self.assertEqual(result["reason"], "arrival_unconfirmed")
+                self.assertEqual(result["cause"]["failed_stop"], "home")
+
+    def test_per_leg_timeout_and_ongoing_patrol(self):
+        self.assertEqual(self.plan.entries["patrol"].spec.execution.type, "ongoing")
+        self.rt.close()
+        original = profile(PROFILE)
+        settings = {**original.settings, "visit_places": {"leg_timeout_s": 4}}
+        self.plan, _ = plan_from_profile(replace(original, settings=settings), [self.nav, self.audio])
+        self.plan.robot = "named_places_fixture"
+        self.runtime()
+        run = self.start("visit_places", places=["home", "home"])
+        self.now += 3
+        self.arrive()
+        self.rt.tick()
+        self.now += 3
+        self.rt.tick()
+        self.assertEqual(self.rt.get(run["run_id"])["status"], "RUNNING")
+        self.now += 1
+        self.rt.tick()
+        self.assertEqual(self.rt.get(run["run_id"])["reason"], "navigation_timeout")
+
+    def test_automatic_delegation_cannot_borrow_motion(self):
+        patrol = self.start("patrol", places=["home"])
+        ctx = self.rt.by_name("voice_session").handler.ctx
+        ticket = ctx.request("return_home", {}, "notice")
+        self.rt.tick()
+        self.assertEqual(ticket.receipt()["reason"], "resource_busy")
+        self.assertFalse(ticket.receipt()["requested"])
+        self.assertEqual(self.rt.get(patrol["run_id"])["phase"], "RUNNING")
+        self.handle.cancel.assert_not_called()
 
     def test_route_validation_and_loan(self):
         self.teach()

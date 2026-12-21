@@ -7,8 +7,8 @@ from ..schema.lifecycle import Phase
 
 
 class Ticket:
-    def __init__(self, source, call_id):
-        self._origin = {"source_run_id": source.id, "call_id": call_id}
+    def __init__(self, source, call_id, requested):
+        self._origin = {"source_run_id": source.id, "call_id": call_id, "requested": requested}
         self._run = None
         self.error = None
 
@@ -35,16 +35,16 @@ class Requests:
         return (self.runtime.ready and not source.cancel_reason and not source.paused
                 and source.phase in (Phase.RUNNING, Phase.SUSPENDED))
 
-    def submit(self, source, name, arguments, call_id):
+    def submit(self, source, name, arguments, call_id, *, requested):
         if name not in source.entry.delegates:
             raise ValueError(f"Unavailable delegated behavior: {name}")
-        if not isinstance(call_id, str) or not 0 < len(call_id) <= 256:
+        if type(requested) is not bool or not isinstance(call_id, str) or not 0 < len(call_id) <= 256:
             raise ValueError("Invalid request origin")
         if not self.active(source):
             raise ValueError("Inactive requester")
         if len(self.pending) >= 64:
             raise ValueError("Request queue full")
-        ticket = Ticket(source, call_id)
+        ticket = Ticket(source, call_id, requested)
         self.pending.append((source, name, deepcopy(arguments), ticket))
         return ticket
 

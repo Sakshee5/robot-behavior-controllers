@@ -3,12 +3,15 @@
 import json
 import unittest
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
 import numpy as np
+from helpers import music_selection
+
 from behavior_adapter import load_manifest
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors.voice_session.live import session_start
@@ -16,13 +19,26 @@ from behavior_controllers.deployment import build, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 
-from helpers import music_selection
-
 ROOT = Path(__file__).resolve().parents[1] / "profiles"
 COMPANION = ROOT / "turtlebot3/companion.yaml"
 
 
 class CompanionTests(unittest.TestCase):
+    def test_profiles_require_search_and_an_accessible_speaker(self):
+        for name in ("lamp_noodle/laptop", "so101/laptop", "turtlebot3/companion"):
+            deployment = profile(ROOT / f"{name}.yaml")
+            providers = load_manifest(ROOT / f"{name}.manifest.json", deployment.robot, deployment.config)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "play_music -> search_music"):
+                without_search = replace(
+                    deployment,
+                    names=tuple(n for n in deployment.names if n != "search_music"),
+                    delegations=tuple(d for d in deployment.delegations if d[1] != "search_music"),
+                )
+                plan_from_profile(without_search, providers, model=Path(__file__))
+            loans = tuple(loan for loan in deployment.loans if loan.borrower != "play_music")
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "play_music -> voice_session.*audio.output"):
+                plan_from_profile(replace(deployment, loans=loans), providers, model=Path(__file__))
+
     def test_forms_follow_each_deployment(self):
         for name, gestures in (("turtlebot3/companion", False), ("lamp_noodle/laptop", True),
                                ("so101/laptop", True), ("turtlebot3/companion", False)):

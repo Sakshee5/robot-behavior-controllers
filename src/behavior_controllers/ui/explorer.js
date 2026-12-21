@@ -202,6 +202,8 @@ function attachBranches(s, child, request, acquire, run) {
   const inputs = s.interface.arguments?.required || [];
   if (inputs.length) request.card.lastChild.append(el("small", "", "Required input · " +
     inputs.map(k => s.interface.arguments.properties?.[k]?.title || readable(k)).join(", ")));
+  for (const [argument, producer] of pairs(s.dependencies.results))
+    request.card.lastChild.append(links("Successful run for " + argument, [producer]));
   const producers = ready(s);
   if (producers.length) branch(request, "left", "resource", "Must stay ready", producers.length,
     links("From request through execution", producers), note("If a dependency stops, this run fails."));
@@ -241,7 +243,7 @@ function attachBranches(s, child, request, acquire, run) {
 
   const capacity = {
     reject:"Decline a duplicate request.", reuse:"Reuse a matching active run.",
-    replace:"A new explicit or delegated request can replace the old run.", queue:"Wait in line for a turn.",
+    replace:"A new user request can replace the old run.", queue:"Wait in line for a turn.",
   };
   const busy = disclosure("busy", "clock", "If busy", null,
     note("At the limit of " + s.concurrency.max_instances + " · " + capacity[s.concurrency.policy]));
@@ -266,8 +268,6 @@ function attachBranches(s, child, request, acquire, run) {
     ["Pause use of the output", "Keep monitoring", "Resume on return if still active"]);
   rule("stop", run, "left", "stop", "Interrupted by", r.interruptible_by,
     ["End this run", "Cleanup", "Release resources"]);
-  for (const name of keys(r.deferred))
-    run.card.lastChild.append(el("small", "", "Acquire on first use · " + name));
   if (r.policy.yield_to_optional) run.card.lastChild.append(el("small", "", "Also yields to optional effects."));
   return routes;
 }

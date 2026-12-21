@@ -8,11 +8,20 @@ from unittest.mock import Mock
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
-from behavior_controllers.schema.behavior import Activation, Behavior, Execution, settings
+from behavior_controllers.schema.behavior import (
+    Activation,
+    Behavior,
+    Execution,
+    settings,
+)
 from behavior_controllers.schema.composition import Call, parallel
 from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
-from behavior_controllers.schema.lifecycle import BehaviorFailure
-from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy, Resources
+from behavior_controllers.schema.resources import (
+    Interrupt,
+    Loan,
+    ResourcePolicy,
+    Resources,
+)
 from behavior_controllers.schema.triggers import CHILD, EXPLICIT
 
 
@@ -168,38 +177,6 @@ class ResourceTests(unittest.TestCase):
         rt.cancel(right)
         self.assertEqual(rt.get(both)["phase"], "RUNNING")
         self.assertEqual(rt.transfers[-2:], [("both", {"a"}, False), ("both", {"b"}, False)])
-
-    @staticmethod
-    def deferred_writer():
-        first = writer("first", "a")
-        extra = DependencyCheck("operations", "extra", "out", "in", "write", acquisition="deferred")
-        return replace(first, execution=Execution(type="finite", handler=Writer),
-                       dependencies=Dependencies(operations=first.dependencies.operations + (extra,)))
-
-    def test_deferred_write_can_be_borrowed_then_lent_while_held(self):
-        rt = self.runtime(self.deferred_writer(), writer("extra", "b"), writer("clip", "b"),
-                          loans=(Loan("extra", "first"), Loan("first", "clip")))
-        original = rt.start("extra")["run_id"]
-        first = rt.start("first")["run_id"]
-        self.assertEqual(rt.start("clip")["reason"], "resource_busy")
-        rt.by_name("first").handler.ctx.start("extra", {})
-        clip = rt.start("clip")["run_id"]
-        self.assertEqual(rt.resources.snapshot()["b"], {clip: "write"})
-        self.assertEqual(rt.get(first)["resources"]["held"], {"a": "write"})
-        rt.cancel(clip)
-        self.assertEqual(rt.resources.snapshot()["b"], {first: "write"})
-        rt.cancel(first)
-        self.assertEqual(rt.resources.snapshot()["b"], {original: "write"})
-
-    def test_deferred_loan_cannot_create_a_cycle(self):
-        rt = self.runtime(self.deferred_writer(), writer("second", "a", "b"), writer("extra", "b"),
-                          loans=(Loan("first", "second"), Loan("second", "first")))
-        rt.start("first")
-        second = rt.start("second")
-        with self.assertRaisesRegex(BehaviorFailure, "loan_cycle"):
-            rt.by_name("first").handler.ctx.start("extra", {})
-        self.assertEqual(rt.transfers, [("first", {"a"}, True)])
-        self.assertEqual(rt.resources.snapshot()["b"], {second["run_id"]: "write"})
 
     def test_unconfirmed_nested_stop_does_not_restart_either_lender(self):
         rt = self.runtime(writer("voice", "a"), writer("song", "a"), writer("clip", "a"),

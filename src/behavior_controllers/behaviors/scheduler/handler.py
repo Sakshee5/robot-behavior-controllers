@@ -22,9 +22,10 @@ class Scheduler(BehaviorHandler):
             ctx.emit("reminder_due", notice)
             rt.notices.append(dict(notice, occurred_at=self.output.clock()))
             del rt.notices[:-16]
-            if "cue" in notice and "point_at_object" in ctx.commands():
-                cue = notice["cue"]
-                ctx.request("point_at_object", {"object": cue["object"], "duration_s": cue.get("duration_s", 3)},
-                            notice["id"])
+            if "cue" in notice:
+                arguments = notice["cue"].copy()
+                target = arguments.pop("type")
+                if target in ctx.commands():
+                    ctx.request(target, arguments, notice["id"])
         if awake:
             self.idle.tick(ctx)

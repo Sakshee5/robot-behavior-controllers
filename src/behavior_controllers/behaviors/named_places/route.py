@@ -1,7 +1,8 @@
 """One outstanding navigation handle per route. Lending never advances the cursor."""
 
 from ...schema.lifecycle import BehaviorFailure
-from .places import PlaceCommand, distance
+from ..navigate_to.behavior import DRIVE
+from .places import PlaceCommand
 
 
 class Route(PlaceCommand):
@@ -11,7 +12,7 @@ class Route(PlaceCommand):
     def prepare(self, arguments):
         super().prepare(arguments)
         self.places.observe()
-        self.identity = self.places.map_id, self.places.epoch
+        self.identity = self.places.identity
         self.targets = [self.places.lookup(name) for name in self.destinations()]
         self.index = self.laps = 0
         self.deadline = self.dwell_until = self.remaining = None
@@ -20,7 +21,7 @@ class Route(PlaceCommand):
 
     def current(self):
         pose, stationary = self.places.observe()
-        if (self.places.map_id, self.places.epoch) != self.identity:
+        if self.places.identity != self.identity:
             raise BehaviorFailure("map_changed")
         return pose, stationary
 
@@ -46,8 +47,8 @@ class Route(PlaceCommand):
         goal = self.targets[self.index]
         if self.dwell_until is None:
             if self.operation is None:
-                self.operation = self.ctx.start("navigate_to", goal["pose"])
-                self.deadline = now + 300
+                self.operation = self.ctx.start(DRIVE.name, goal["pose"])
+                self.deadline = now + self.configuration["leg_timeout_s"]
                 self.ctx.run.record(f"leg:{self.laps + 1}:{self.index + 1}")
                 return
             if now >= self.deadline:
@@ -58,11 +59,12 @@ class Route(PlaceCommand):
             pose, stationary = self.current()
             if not stationary:
                 return
-            if distance(pose, goal["pose"]) > self.places.configuration["at_m"]:
-                raise BehaviorFailure("arrival_unconfirmed")
             self.operation = None
             self.dwell_until = now + (self.remaining if self.remaining is not None else self.arguments.get("dwell_s", 0))
             self.remaining = None
+        # Recheck each dwell sample, including the one reported in the receipt.
+        if not stationary or not self.places.near(pose, goal["pose"]):
+            raise BehaviorFailure("arrival_unconfirmed")
         if now < self.dwell_until:
             return
         if self.index + 1 == len(self.targets):

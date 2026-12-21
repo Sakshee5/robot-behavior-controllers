@@ -76,7 +76,8 @@ class ResolvedBehavior:
             data["interface"]["accepts_empty"] = False
         else:
             data["interface"]["accepts_empty"] = True
-        for group, dependencies in data["dependencies"].items():
+        for group in ("operations", "streams", "services", "checks"):
+            dependencies = data["dependencies"][group]
             for dependency in dependencies:
                 if group != "checks":
                     del dependency["kind"]
@@ -136,7 +137,7 @@ def resolve_loans(entries, loans):
             raise ValueError(f"{prefix}: a yielding behavior cannot participate in loans")
         if not all(callable(getattr(lender.spec.execution.handler, hook, None)) for hook in ("suspend", "resume")):
             raise ValueError(f"{prefix}: lender must implement suspend(resources) and resume(resources)")
-        shared = lender.resources.loanable_writes() & borrower.resources.loanable_writes()
+        shared = lender.resources.required_writes() & borrower.resources.required_writes()
         if not shared:
             raise ValueError(f"{prefix}: no shared write claim")
         # A suspended lender may exit before its borrower. Even a conditional
@@ -172,32 +173,61 @@ def resolve_interrupts(entries, rules):
         owner.resources.interruptible_by[rule.requester] = permission
 
 
+def validate_results(spec, entries):
+    """Result references are separate from live services and child calls."""
+    schema = spec.interface.arguments
+    for argument, producer in spec.dependencies.results.items():
+        prop = schema.get("properties", {}).get(argument)
+        if (not isinstance(prop, dict) or prop.get("type") != "string"
+                or argument not in schema.get("required", ())):
+            raise ValueError(f"{spec.name}: {argument} must be a required string for a previous result")
+        if producer not in entries or EXPLICIT not in entries[producer].spec.activation.triggers:
+            raise ValueError(f"{spec.name} -> {producer}: result requires an enabled explicit producer")
+
+
+def validate_launch_claims(entries):
+    """A launch service holds its required claims throughout normal operation."""
+    for owner, service in entries.items():
+        if not service.spec.launch:
+            continue
+        for name, entry in entries.items():
+            triggers = entry.spec.activation.triggers
+            if owner == name or triggers == (CHILD,):
+                continue
+            conflicts = set(entry.resources.conflicts_with(service.resources))
+            if EXPLICIT in triggers:
+                conflicts.difference_update(entry.resources.borrows_from.get(owner, ()))
+            if conflicts:
+                raise ValueError(f"{name} -> {owner}: launch service holds {sorted(conflicts)} "
+                                 "without a usable loan")
+
+
 def resolve_arguments(entry, entries):
     """Expose an optional argument only if its operation or delegate is available."""
     spec = entry.spec
     schema = spec.interface.arguments
     fields = schema.get("properties", {})
     resolved = {}
-    for name, field in fields.items():
-        if not isinstance(field, dict) or not ("x-requires-operation" in field or "x-requires-delegate" in field):
-            resolved[name] = field
+    for name, prop in fields.items():
+        if not isinstance(prop, dict) or not ("x-requires-operation" in prop or "x-requires-delegate" in prop):
+            resolved[name] = prop
             continue
         if name in schema.get("required", ()):
             raise ValueError(f"{spec.name}: required argument {name} cannot be conditional")
-        field = field.copy()
-        if "x-requires-operation" in field:
-            operation = field.pop("x-requires-operation")
+        prop = prop.copy()
+        if "x-requires-operation" in prop:
+            operation = prop.pop("x-requires-operation")
             if operation not in {check.name for check in spec.dependencies.operations}:
                 raise ValueError(f"{spec.name}: undeclared operation {operation}")
             if operation not in entry.bindings:
                 continue
-        if "x-requires-delegate" in field:
-            service, action = field.pop("x-requires-delegate")
+        if "x-requires-delegate" in prop:
+            service, action = prop.pop("x-requires-delegate")
             if service not in entry.services:
                 raise ValueError(f"{spec.name}: undeclared service {service}")
             if action not in entries[service].delegates:
                 continue
-        resolved[name] = field
+        resolved[name] = prop
     if fields != resolved:
         arguments = {**schema, "properties": resolved}
         entry.spec = replace(spec, interface=replace(spec.interface, arguments=arguments))
@@ -287,9 +317,6 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
                     except ValueError as exc:
                         errors.append(f"{prefix}: invalid adapter metadata: {exc}")
                 entry.bindings[target] = Binding(key, info["claims"])
-                if check.acquisition == "deferred":
-                    entry.resources.deferred[target] = dict(info["claims"])
-                    continue
                 if check.acquisition == "optional":
                     entry.resources.optional[target] = dict(info["claims"])
                     continue
@@ -315,10 +342,12 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
         caller.delegates.append(target)
     for entry in entries.values():
         resolve_arguments(entry, entries)
+        validate_results(entry.spec, entries)
     try:
         order = tuple(
             TopologicalSorter(
-                {n: sorted(e.services | e.children) for n, e in entries.items()}
+                {n: sorted(e.services | e.children | set(e.spec.dependencies.results.values()))
+                 for n, e in entries.items()}
             ).static_order()
         )
     except CycleError as exc:
@@ -333,10 +362,6 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
         # Each optional operation is an independent, indivisible grant. Check
         # after expanding children, including conditional cleanup and recovery.
         seen = set(entry.resources.required)
-        for operation, claims in entry.resources.deferred.items():
-            if seen.intersection(claims):
-                raise ValueError(f"{name} -> {operation}: overlapping deferred claims")
-            seen.update(claims)
         for operation, claims in entry.resources.optional.items():
             overlap = seen.intersection(claims)
             if overlap:
@@ -344,6 +369,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
             seen.update(claims)
     resolve_loans(entries, loans)
     resolve_interrupts(entries, interrupts)
+    validate_launch_claims(entries)
     plan = ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)
     for name, capability in session_checks:
         required = plan.required_providers

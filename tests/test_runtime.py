@@ -26,7 +26,7 @@ from behavior_controllers.api import Server, studio_camera
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.detect_objects.model import COCO_LABELS, Yolo26
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
-from behavior_controllers.deployment import build, plan_for
+from behavior_controllers.deployment import build, plan_for, plan_from_profile
 from behavior_controllers.profiles import Profile, profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
@@ -318,10 +318,12 @@ class ProfileTests(OfflineTestCase):
 
     def test_manifest_only_and_order_invariance(self):
         with patch.object(RobotAdapter, "open") as opened:
-            names = profile(LAPTOP).names
-            a, _ = local_plan(names=names)
-            b, _ = local_plan(names=reversed(names))
-            self.assertCountEqual(a.entries, names)
+            deployment = profile(LAPTOP)
+            providers = [robot_adapter(deployment.robot)]
+            a, _ = plan_from_profile(deployment, providers, model=Path(__file__))
+            reverse = replace(deployment, names=tuple(reversed(deployment.names)))
+            b, _ = plan_from_profile(reverse, providers, model=Path(__file__))
+            self.assertCountEqual(a.entries, deployment.names)
             self.assertEqual(a.describe(), b.describe())
             json.dumps(a.describe())
             opened.assert_not_called()

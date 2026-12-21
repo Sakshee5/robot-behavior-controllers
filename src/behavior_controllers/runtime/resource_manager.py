@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import pairwise
 from time import monotonic
 
 from ..schema.lifecycle import BehaviorFailure, FailureCategory, Phase
@@ -44,7 +45,7 @@ class ResourceManager:
                 if not run.parent else dict(self.delegations.get(run, {})))
         borrowed, lent = {}, {}
         for key, stack in self.loans.items():
-            for owner, borrower in zip(stack, stack[1:]):
+            for owner, borrower in pairwise(stack):
                 if run is borrower:
                     borrowed[key] = {"name": owner.name, "run_id": owner.id}
                 if run is owner:
@@ -166,25 +167,7 @@ class ResourceManager:
         return (owner.phase in (Phase.RUNNING, Phase.SUSPENDED) and owner.outcome is None
                 and not owner.cancel_reason and not owner.closed and not owner.children)
 
-    def _would_cycle(self, run, lenders):
-        # A deferred acquisition can close a cycle across different resources.
-        if not self.loans or not lenders:
-            return False
-        borrowers = defaultdict(set)
-        for stack in self.loans.values():
-            for owner, borrower in zip(stack, stack[1:]):
-                borrowers[owner].add(borrower)
-        seen, pending = set(), [run]
-        while pending:
-            current = pending.pop()
-            if current in lenders:
-                return True
-            if current not in seen:
-                seen.add(current)
-                pending.extend(borrowers.get(current, ()))
-        return False
-
-    def acquire(self, run, *, deferred=None):
+    def acquire(self, run):
         if run.parent:
             claims = run.entry.resources.required
             if not all(self.permits(run.parent, r, mode) for r, mode in claims.items()):
@@ -193,7 +176,7 @@ class ResourceManager:
             return
 
         rules = run.entry.resources.interrupts
-        claims = run.entry.resources.deferred[deferred] if deferred else run.entry.resources.required
+        claims = run.entry.resources.required
         if self.unsafe_outputs.intersection(claims):
             raise BehaviorFailure("unsafe_output", category=FailureCategory.RESOURCE)
         loans = defaultdict(set)
@@ -222,8 +205,6 @@ class ResourceManager:
                     blocked.add(owner.id)
         if blocked:
             raise BehaviorFailure("resource_busy", ", ".join(sorted(blocked)))
-        if self._would_cycle(run, loans):
-            raise BehaviorFailure("loan_cycle")
         if interrupts:
             for owner in interrupts:
                 owner.cancel("interrupted")

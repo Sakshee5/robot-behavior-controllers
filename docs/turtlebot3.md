@@ -46,7 +46,7 @@ Voice can use `list_active_runs` and `get_run` to identify tasks. Voice can stop
 
 The `named_places` service keeps a directory of names, positions and headings for each map. It reads the robot's pose and lets the other behaviors save or look up a destination. It runs in the background and has no direct voice command.
 
-Use **Navigate to** in Studio to move the simulated robot to an open point. Wait for completion, then say “Remember this spot as my desk.” The companion saves the robot's observed position and heading. You can also use **Remember place** in Studio. Teaching requires a fresh, stationary robot and no active drive. If a different location already uses that name, confirm replacement before overwriting it.
+Use **Navigate to** in Studio to move the simulated robot to an open point. Wait for completion, then say “Remember this spot as my desk.” The companion saves the robot's observed position and heading. You can also use **Remember place** in Studio. Teaching requires a fresh stationary pose. When the adapter provides the drive operation, `remember_place` briefly reserves its outputs while saving. A trip blocks teaching even during a stationary dwell or when the profile omits the public `navigate_to` action. If a different location already uses that name, confirm replacement before overwriting it.
 
 | Try saying | What to expect |
 | --- | --- |
@@ -63,7 +63,7 @@ Use **Navigate to** in Studio to move the simulated robot to an open point. Wait
 
 **Patrol** lends the base to other requested trips, including raw coordinates and returns home. It resumes automatically on release, including after a cancelled detour. To stay at the destination, stop patrol. Cancelling a suspended patrol leaves the detour running.
 
-**Arrival tolerance** is 30 cm in the companion's Nav2 demo. The controller checks for a stationary observation within 35 cm. Choose clearly separated locations, ideally at least a metre apart. Nearby destinations may already be inside the goal tolerance.
+**Arrival tolerance** is 30 cm in the companion's Nav2 demo. The controller checks for a stationary observation within 35 cm at arrival and throughout each dwell. Movement or drift during dwell fails the trip with `arrival_unconfirmed`. Each named trip has a `leg_timeout_s` setting, defaulting to 300 seconds for each goal sent to the adapter. A resumed patrol sends a new goal for the same stop. Choose clearly separated locations, ideally at least a metre apart. Nearby destinations may already be inside the goal tolerance.
 
 **Storage** lives under `~/.behavior_controllers/turtlebot3/places/` in Ubuntu. Each map has its own file. Changes to map cells or geometry produce a new identity. The simulator starts at its initial pose after restart and retains saved locations for the same map.
 

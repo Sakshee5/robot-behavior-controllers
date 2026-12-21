@@ -112,7 +112,7 @@ class BehaviorTools:
             raise ValueError("Unavailable robot tool")
         values = validate_payload(self.definitions[name]["parameters"], json.loads(call["arguments"]))
         if name == "run_behavior":
-            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"])
+            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=True)
             self.watching[call["call_id"]] = Invocation(ticket, values.get("wait_for_completion", False))
             return None
         runtime = self.ctx.runtime

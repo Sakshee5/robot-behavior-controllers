@@ -165,7 +165,7 @@ class OptionalFeaturesTests(unittest.TestCase):
         broken = device("motor", "axis", operations={
             "sway": {"input": schemas.EMPTY, "output": "wrong", "claims": {"axis": "write"}}})
         with self.assertRaisesRegex(ValueError, "sway: incompatible"):
-            plan_for("fixture", ["play_music"], [speaker, broken])
+            plan_for("fixture", ["search_music", "play_music"], [speaker, broken])
 
     def test_music_requires_a_drainable_speaker_and_valid_rates_without_opening(self):
         stream = {"input": schemas.EMPTY, "output": schemas.AUDIO_STREAM, "claims": {"speaker": "write"},
@@ -173,14 +173,14 @@ class OptionalFeaturesTests(unittest.TestCase):
         sway = {"input": schemas.EMPTY, "output": schemas.PLAYBACK, "claims": {"axis": "write"}}
         providers = [device("sink", "speaker", operations={"stream_audio": stream}),
                      device("motor", "axis", operations={"sway": sway})]
-        plan_for("fixture", ["play_music"], providers)
+        plan_for("fixture", ["search_music", "play_music"], providers)
         for desc, field, value in ((stream, "drainable", False), (stream, "drainable", None),
                                    (stream, "sample_rate", 0), (stream, "sample_rate", 192001)):
             old = desc.pop(field)
             if value is not None:
                 desc[field] = value
             with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, field):
-                plan_for("fixture", ["play_music"], providers)
+                plan_for("fixture", ["search_music", "play_music"], providers)
             desc[field] = old
         for provider in providers:
             provider.open.assert_not_called()

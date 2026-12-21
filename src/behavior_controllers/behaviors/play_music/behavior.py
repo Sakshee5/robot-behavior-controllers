@@ -24,6 +24,7 @@ SPEC = Behavior(
         failures={
             **audius.PROVIDER_FAILURES,
             "music_decode_failed": "The recording could not be decoded.",
+            "result_unavailable": "Search again to get a current list of recordings.",
             "invalid_selection": "The selection does not match a retained search result.",
             "music_stalled": "Audio playback stopped making progress.",
             "playback_stopped": "The speaker stopped before playback finished.",
@@ -44,6 +45,7 @@ SPEC = Behavior(
     ),
     configuration=settings(stall_s=seconds(15)),
     dependencies=Dependencies(
+        results={"search_id": "search_music"},
         operations=(
             operation(
                 "stream_audio",
@@ -54,5 +56,5 @@ SPEC = Behavior(
             playback("sway", availability="optional", acquisition="optional"),
         )
     ),
-    presentation=Presentation(icon="music", group="Music"),
+    presentation=Presentation(icon="music", group="Music", form="track_picker"),
 )
