@@ -185,6 +185,41 @@ class ArmTests(OfflineTestCase):
             self.assertEqual(rt.rest.mode, "faulted")
             self.assertTrue(rt.by_name("detect_face").paused)
 
+    def test_face_seen_while_waking_greets_only_after_nap_completes(self):
+        with self.laptop_runtime() as (rt, model):
+            nap = rt.start("rest", {"duration_s": 60})
+            self.until(rt, "asleep")
+            self.worker.connected.is_set.return_value = False
+            self.now += 60
+            self.until(rt, "waking")
+            limit = monotonic() + 4
+            while rt.by_name("voice_session").paused:
+                self.assertIsNone(rt.fault)
+                self.assertLess(monotonic(), limit)
+                self.now += .02
+                rt.tick()
+                sleep(.002)
+
+            face = rt.by_name("detect_face").handler
+            face.close()
+            model.classify.return_value = (((.75, .4, 1.5),), True)
+            for delta in (.1, .6):
+                self.now += delta
+                face.process(model, self.now, None)
+                rt.tick()
+            self.assertEqual(rt.rest.mode, "waking")
+            self.assertFalse(any(row["name"] == "greet_person" for row in rt.history.values()))
+            self.assertNotIn("face_alert", rt.by_name("detect_face").receipt()["events"])
+
+            self.worker.connected.is_set.return_value = True
+            self.until(rt, "awake")
+            self.assertEqual(rt.get(nap["run_id"])["status"], "SUCCESS")
+            self.assertIsNone(rt.by_name("greet_person"))
+            self.now += .2
+            face.process(model, self.now, None)
+            rt.tick()
+            self.assertEqual(rt.by_name("greet_person").trigger, "event")
+
     def test_face_encounter_greets_once_and_returns_to_neutral(self):
         with self.laptop_runtime() as (rt, model):
             face = rt.by_name("detect_face").handler
