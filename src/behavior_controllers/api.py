@@ -57,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         rt = self.server.runtime
         session, claims = self.server.camera
-        if rt.ready and rt.rest.mode == "awake" and not any(
+        if rt.can_trigger_actions and not any(
             "write" in rt.resources.owners.get(key, {}).values() for key in claims
         ):
             try:
@@ -176,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/v1/actions/run_behavior":
                 receipt = rt.start(body["name"], body.get("arguments"))
             elif self.path == "/api/v1/actions/activity":
-                if rt.ready and rt.rest.mode == "awake":
+                if rt.can_trigger_actions:
                     rt.sleep.activity()
                 return self.send_data({})
             elif self.path == "/api/v1/actions/wake_up":

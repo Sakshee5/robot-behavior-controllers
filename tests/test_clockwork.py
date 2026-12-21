@@ -310,6 +310,8 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
                 sleep(.001)
 
         until("asleep")
+        self.assertFalse(rt.can_trigger_actions)
+        self.assertEqual(rt.ready_producer("timekeeper").ctx.get_run(quiet["run_id"])["status"], "RUNNING")
         self.assertTrue(self.robot.asleep)
         self.assertEqual(rt.get(wind["run_id"])["reason"], "interrupted")
         self.assertIsNone(display.output)
@@ -317,9 +319,27 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
         self.assertEqual(rt.start("flash")["reason"], "robot_resting")
         rt.cancel(quiet["run_id"])
         until("awake")
+        self.assertTrue(rt.can_trigger_actions)
         self.assertFalse(self.robot.asleep)
         self.assertIs(rt.ready_producer("display"), display)
         self.assertTrue(display.ready())
+
+    def test_delegations_are_checked_at_submission_and_dispatch(self):
+        rt = self.runtime()
+        ctx = rt.ready_producer("timekeeper").ctx
+        self.assertTrue(ctx.can_trigger_actions)
+        # Admit rest between submission and the next dispatch pass.
+        queued = ctx.request("signal", {}, "queued")
+        rt.spawn("power_down", {}, "explicit")
+        self.assertTrue(ctx.accepting_requests)
+        self.assertFalse(ctx.can_trigger_actions)
+        rt.tick()
+        self.assertEqual(queued.receipt(), {"status": "FAILED", "detail": "robot_resting"})
+        for requested in (False, True):
+            rejected = ctx.request("signal", {}, "early", requested=requested)
+            self.assertEqual(rejected.receipt(), {"status": "FAILED", "detail": "robot_resting"})
+        self.assertFalse(rt.requests.pending)
+        self.assertFalse(any(row["name"] == "signal" for row in rt.history.values()))
 
     def test_wake_waits_for_declared_producers_and_blocks_early_event_starts(self):
         class Signal(BehaviorHandler):
@@ -361,8 +381,13 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
         rt.tick()
         self.assertTrue(consumer.paused)
         self.assertEqual(rt.rest.mode, "waking")
+        # Publish again on the very tick that will release the rest run.
+        # Continuing listeners can observe it, but it cannot launch echo.
         producer.handler.available = True
+        producer.handler.ctx.emit("ding")
         wait_until(lambda: rt.rest.mode == "awake")
+        rt.tick()
+        self.assertEqual(rt.ready_producer("timekeeper").output, 2)
         self.assertFalse(consumer.paused)
         self.assertFalse(any(row["name"] == "echo" for row in rt.history.values()))
         producer.handler.ctx.emit("ding")

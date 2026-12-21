@@ -72,6 +72,11 @@ class BehaviorTools:
         # delegations may already have streamed a complete-looking function call.
         event = envelope["event"]
         key = envelope["delegation_id"]
+        # Network responses can span the transition to accepting actions.
+        # Never stage a command that arrived before the controller was ready.
+        if not self.ctx.can_trigger_actions:
+            self.pending.pop(key, None)
+            return
         kind = event["type"]
         if kind == "response.output_item.done" and event["item"]["type"] == "function_call":
             item = event["item"]

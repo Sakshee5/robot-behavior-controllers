@@ -52,7 +52,8 @@ class CompanionTests(unittest.TestCase):
     def test_reminder_during_music_and_navigation(self):
         providers = {}
         for manifest in load_manifest(COMPANION.with_suffix(".manifest.json"), "turtlebot3", "companion"):
-            device = Mock()
+            # Neither TurtleBot provider implements the optional rest protocol.
+            device = Mock(spec_set=["describe", "open", "latest", "read_since", "start"])
             device.describe.return_value = manifest.describe()
             device.open.return_value = nullcontext(device)
             device.start.return_value.poll.return_value = {"status": "running"}
@@ -64,11 +65,14 @@ class CompanionTests(unittest.TestCase):
         laptop.latest.return_value = (0.0, samples)
         laptop.read_since.return_value = (1, (samples,))
         plan, _ = plan_from_profile(profile(COMPANION), list(providers.values()))
+        self.assertIsNone(plan.rest_controller)
+        self.assertFalse(plan.sleep.enabled)
         plan.robot = "companion_fixture"
         wall = 1_800_000_000  # Avoid pre-1970 local time on Windows.
         with patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker"), \
                 Runtime(plan, None, wall_clock=lambda: wall) as rt:
             voice = rt.by_name("voice_session")
+            self.assertTrue(voice.handler.ctx.can_trigger_actions)
             tools = voice.handler.tools
             self.assertEqual(set(voice.handler.ctx.commands()), {
                 "play_music", "search_music", "set_reminder", "list_reminders", "cancel_reminder",
@@ -135,3 +139,4 @@ class CompanionTests(unittest.TestCase):
                         replies.append(content)
             self.assertEqual(replies, [{"event": "reminder_due", "message": "Water"}])
             self.assertFalse(rt.ready_producer("scheduler").output.listing())
+        self.assertFalse(rt.can_trigger_actions)

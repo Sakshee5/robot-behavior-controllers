@@ -33,7 +33,7 @@ class Detect(CameraWorker):
         super().poll()
         ctx = self.ctx
         scene = self.output
-        if not self.can_alert:
+        if not ctx.can_trigger_actions:
             self.samples.clear()
             return
         follow = ctx.active_arguments("follow_object")

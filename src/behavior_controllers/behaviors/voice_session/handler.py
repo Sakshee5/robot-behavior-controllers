@@ -84,7 +84,7 @@ class VoiceSession(BehaviorHandler):
                 self.operation = self.ctx.start("stream_audio", {})
             if self.ctx.finished(self.operation):
                 raise BehaviorFailure("voice_playback_stopped")
-        if waking:
+        if not self.ctx.can_trigger_actions:
             return
         self.audio.receive(blocks)
         if speaker_available:
@@ -95,7 +95,7 @@ class VoiceSession(BehaviorHandler):
         if self.tools.speech.is_set():
             self.tools.speech.clear()
             self.ctx.sleep.activity()
-        if self.just_woke and self.ctx.device_mode == "awake":
+        if self.just_woke:
             self.tools.commentary({"event": "woke_up"})
             self.just_woke = False
         if speaker_available and self.messages:
@@ -113,8 +113,7 @@ class VoiceSession(BehaviorHandler):
                 data.update(behavior=source.name, run_id=notice.source_run_id)
             self.tools.commentary(data)
         self.pending_notices.clear()
-        if self.ctx.accepting_requests:
-            self.tools.service()
+        self.tools.service()
 
     def close(self):
         try:

@@ -309,6 +309,8 @@ An emitted event starts an independent root on a controller dispatch pass. It do
 
 ### Receive observations and request work
 
+Use [`ctx.can_trigger_actions`](behavior-contract.md#permission-to-start-independent-actions) before consuming a one-time opportunity such as a greeting. Keep collecting the observations needed by `ready()`. The runtime checks permission both when an event is published and when it is dispatched. An event published during wake cannot start a behavior even if wake completes on that same tick. Only listeners declared with `continue_during_rest=True` can receive such observations.
+
 An ongoing handler can declare `communication=Communication(listens=(on_event("face_alert"),))` separately from its start triggers. Drain `self.ctx.observations()` in `poll()`, including during suspension. The inbox retains 64 recent observations. Each includes an event name, source, source run ID, capture time, payload and causal path. One matching observation is delivered per active run. Queued observations expire with the run.
 
 A profile grants a launch service access to independent commands. The resolver checks both ends and exports the targets in `communication.delegates`. The service discovers them with `self.ctx.commands()`.
@@ -321,7 +323,7 @@ delegations:
     targets: [point_at_object]
 ```
 
-Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. This defaults to an automatic action. Pass `requested=True` only for a user request, such as a voice command. The controller checks the profile permission in either case. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
+Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. This defaults to an automatic action. Pass `requested=True` only for a user request, such as a voice command. The controller checks the profile permission in either case. A lifecycle block at submission returns a failed ticket immediately. Queued tickets return `None` from `ticket.receipt()` until dispatch, when the controller rechecks permission. Blocked requests never replay after wake. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
 
 ### Start a behavior after an idle period
 

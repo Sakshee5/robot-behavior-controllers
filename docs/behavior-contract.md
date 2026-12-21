@@ -33,6 +33,12 @@ A run owns cancellation. Calling `runtime.cancel(run_id)` requests an exit. A ha
 
 Use [BehaviorContext](../src/behavior_controllers/runtime/behavior_context.py) for controller access. For example, `ctx.trigger` identifies the start path, `ctx.requested` identifies a user request, and `ctx.trigger_event` identifies the initiating event. Use `ctx.request()` for profile-authorized delegations. An active launch service declaring `Communication(controls_runs=True)` can also call `ctx.active_runs()`, `ctx.get_run(id)` and `ctx.cancel_run(id)` for independent tasks. Launch services and children remain protected.
 
+### Permission to start independent actions
+
+Use `ctx.can_trigger_actions` when deciding whether to consume a detection or submit work. The runtime enforces the same rule even if a handler never checks it. The controller must have finished startup and be awake. Faults and shutdown close this permission. Services can still initialize, report readiness and run required cleanup. The wake command remains available during rest.
+
+Rest is optional. A profile without a rest controller, such as `turtlebot3/companion`, stays awake and requires no sleep settings or provider rest methods. A scheduler can run reminders in either kind of profile. `ctx.accepting_requests` reports controller availability and can remain true during rest.
+
 ### Device rest and resource loans
 
 Device rest pauses entire workers. A loan changes ownership of specific outputs while the lender keeps polling. The two mechanisms have separate declarations.

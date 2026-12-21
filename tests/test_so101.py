@@ -231,6 +231,43 @@ class ArmTests(OfflineTestCase):
             rt.tick()
             self.assertEqual(rt.by_name("greet_person").trigger, "event")
 
+    def test_final_wake_tick_cannot_replay_alerts_or_commands(self):
+        with self.laptop_runtime() as (rt, _):
+            rt.start("rest", {"duration_s": 60})
+            self.until(rt, "asleep")
+            self.worker.connected.is_set.return_value = False
+            rt.rest.wake()
+            limit = monotonic() + 4
+            detectors = ("detect_face", "detect_objects")
+            while (rt.by_name("voice_session").paused
+                   or not all(rt.by_name(name).handler.ready() for name in detectors)):
+                self.assertIsNone(rt.fault)
+                self.assertLess(monotonic(), limit)
+                self.now += .02
+                rt.tick()
+                sleep(.002)
+
+            self.assertEqual(rt.rest.mode, "waking")
+            voice = rt.by_name("voice_session").handler
+            self.assertFalse(voice.ctx.can_trigger_actions)
+            rt.by_name("detect_face").handler.ctx.emit("face_alert")
+            rt.by_name("detect_objects").handler.ctx.emit("object_alert", {"object": "book"})
+            ticket = voice.ctx.request("neutral", {}, "early", requested=True)
+            self.assertEqual(ticket.receipt()["detail"], "robot_resting")
+            item = {"type": "function_call", "call_id": "early", "name": "run_behavior",
+                    "arguments": json.dumps({"name": "spin", "arguments": {}})}
+            voice.tools.observe({"delegation_id": "early", "event": {"type": "response.output_item.done", "item": item}})
+            self.worker.connected.is_set.return_value = True
+            self.assertEqual(rt.start("spin")["reason"], "robot_resting")
+            rt.tick()
+            self.assertTrue(voice.ctx.can_trigger_actions)
+            voice.tools.observe({"delegation_id": "early", "event": {"type": "response.completed"}})
+            rt.tick()
+            self.assertFalse(any(r["trigger"] in ("event", "delegated") for r in rt.history.values()))
+            self.assertFalse(any(r.trigger in ("event", "delegated") for r in rt.active.values()))
+            self.assertNotIn("received:face_alert", rt.by_name("voice_session").receipt()["events"])
+            self.assertEqual(rt.start("spin")["status"], "RUNNING")
+
     def test_face_encounter_greets_once_and_returns_to_neutral(self):
         with self.laptop_runtime() as (rt, model):
             face = rt.by_name("detect_face").handler
