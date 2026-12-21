@@ -53,8 +53,8 @@ class BehaviorContext:
     def commands(self):
         return self.runtime.requests.commands(self.run)
 
-    def request(self, name, arguments, call_id, *, requested=False):
-        return self.runtime.requests.submit(self.run, name, arguments, call_id, requested)
+    def request(self, name, arguments, call_id):
+        return self.runtime.requests.submit(self.run, name, arguments, call_id)
 
     def available(self, name):
         """Whether a declared operation or stream has a compatible provider."""

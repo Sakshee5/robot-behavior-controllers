@@ -9,7 +9,7 @@ class Rest(BehaviorHandler):
             if self.ctx.run.trigger != "event" or not (self.manual or self.ctx.sleep.due()) or "duration_s" in arguments:
                 raise ValueError("Sleep is controlled by the bedtime schedule")
         elif not self.ctx.run.requested or "duration_s" not in arguments:
-            raise ValueError("A nap requires a direct request and a duration")
+            raise ValueError("A nap requires an explicit or delegated request and a duration")
         self.duration = arguments.get("duration_s")
 
     def start(self):

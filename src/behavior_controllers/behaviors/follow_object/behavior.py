@@ -15,7 +15,7 @@ from ...schema.behavior import (
 from ...schema.composition import Condition
 from ...schema.dependencies import Dependencies
 from ...schema.objects import TRACKABLE
-from ...schema.triggers import EXPLICIT, VOLUNTEERED, on_event
+from ...schema.triggers import EXPLICIT, on_event
 from ..detect_objects.tracks import TRACK_RETENTION_S
 from ..helpers.object_target import OBJECT_ARGS, TARGET_FAILURES, TRACKS
 from ..helpers.playback import playback
@@ -26,7 +26,7 @@ SPEC = Behavior(
     description="Keep looking toward one visible object as it moves. "
     "Requires a single fresh match. Continues until stopped, the target is lost or the choice becomes ambiguous.",
     execution=Execution(type="ongoing", handler=Follow),
-    activation=Activation(triggers=(EXPLICIT, VOLUNTEERED, on_event("object_alert", source="detect_objects"))),
+    activation=Activation(triggers=(EXPLICIT, on_event("object_alert", source="detect_objects"))),
     interface=Interface(
         failures={**TARGET_FAILURES, "target_lost": "The original track is no longer available."},
         arguments={

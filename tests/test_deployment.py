@@ -168,7 +168,7 @@ class ProfileFormatTests(unittest.TestCase):
         self.assertIn("Atlas", planner["instructions"])
         for filename, prompt in (("interaction.md", wire["instructions"]), ("delegation.md", planner["instructions"])):
             self.assertIn((PERSONALITIES["playful"] / filename).read_text(encoding="utf8").strip(), prompt)
-        self.assertIn("Never promote a volunteered action", planner["instructions"])
+        self.assertIn("Use run_behavior for one action at a time", planner["instructions"])
         self.assertEqual(planner["tools"], list(tools.definitions.values()))
 
     def test_personality_can_use_only_the_shared_planner(self):

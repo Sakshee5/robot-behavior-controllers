@@ -13,7 +13,7 @@ from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
 from behavior_controllers.schema.behavior import Activation, Behavior, Execution, Timeouts, launch_service
-from behavior_controllers.schema.triggers import CHILD, EXPLICIT, VOLUNTEERED
+from behavior_controllers.schema.triggers import CHILD
 
 
 class Planner(BehaviorHandler):
@@ -51,8 +51,6 @@ class DelegationTests(unittest.TestCase):
                 self.plan(*rules)
         with self.assertRaises(ValueError):
             self.plan(edge, action=replace(COUNT, activation=Activation(triggers=(CHILD,))))
-        with self.assertRaisesRegex(ValueError, "Volunteered"):
-            self.plan(edge, action=replace(COUNT, activation=Activation(triggers=(VOLUNTEERED,))))
 
     def test_permissions_are_local_and_enforced_outside_the_model(self):
         edge = ("planner", "count_bins")
@@ -62,10 +60,7 @@ class DelegationTests(unittest.TestCase):
             self.assertEqual(ctx.commands(), {})
             self.assertNotIn("run_behavior", rt.by_name("planner").handler.tools.definitions)
             with self.assertRaisesRegex(ValueError, "Unavailable"):
-                ctx.request("count_bins", {}, "guessed", requested=True)
-        with Runtime(self.plan(edge), None) as rt:
-            with self.assertRaisesRegex(ValueError, "direct request"):
-                rt.by_name("planner").handler.ctx.request("count_bins", {}, "auto")
+                ctx.request("count_bins", {}, "guessed")
 
     def test_new_behavior_can_be_started_watched_and_stopped(self):
         with TemporaryDirectory() as folder:
@@ -74,12 +69,14 @@ class DelegationTests(unittest.TestCase):
             path.write_text("behaviors: [planner, count_bins]\ndelegations:\n"
                             "  - source: planner\n    targets: [count_bins]\n", encoding="utf8")
             deployment = profile(path)
-        action = replace(COUNT, activation=Activation(triggers=(EXPLICIT, VOLUNTEERED)))
-        with Runtime(self.plan(*deployment.delegations, action=action), None) as rt:
+        with Runtime(self.plan(*deployment.delegations), None) as rt:
             tools = rt.by_name("planner").handler.tools
+            variant, = tools.definitions["run_behavior"]["parameters"]["anyOf"]
+            self.assertEqual(set(variant["properties"]), {"name", "arguments", "wait_for_completion"})
+            self.assertEqual(set(tools.definitions["cancel_run"]["parameters"]["properties"]), {"run_id"})
             session = session_start(tools, 24000)["session"]
             self.assertIn("count_bins", session["instructions"])
-            self.assertIn(action.description, json.dumps(session["delegation"]))
+            self.assertIn(COUNT.description, json.dumps(session["delegation"]))
             self.assertNotIn("go_to_place", json.dumps(session))
 
             def call(key, tool="run_behavior", **args):
@@ -98,9 +95,15 @@ class DelegationTests(unittest.TestCase):
                         outputs[item["call_id"]] = json.loads(item["output"])
                 return outputs
 
+            rejected = call("extra", name="count_bins", unexpected=True)["extra"]
+            self.assertEqual(rejected["status"], "FAILED")
+            self.assertIsNone(rt.by_name("count_bins"))
             early = call("early", name="count_bins")["early"]
             self.assertEqual(early["status"], "RUNNING")
-            self.assertEqual(early["trigger"], "volunteered")
+            self.assertEqual(early["trigger"], "delegated")
+            bad_stop = call("bad-stop", "cancel_run", run_id=early["run_id"], unexpected=True)
+            self.assertEqual(bad_stop["bad-stop"]["status"], "FAILED")
+            self.assertEqual(rt.get(early["run_id"])["status"], "RUNNING")
             self.assertEqual(call("stop", "cancel_run", run_id=early["run_id"])["stop"]["status"], "CANCELLED")
             self.assertEqual(call("wait", name="count_bins", wait_for_completion=True), {})
             active = call("list", "list_active_runs")["list"]["result"]["runs"]

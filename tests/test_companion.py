@@ -70,14 +70,14 @@ class CompanionTests(unittest.TestCase):
             invalid = rt.start("set_reminder", dict(args, cue={"type": "point_at_object", "object": "bottle"}))
             self.assertEqual(invalid["category"], "VALIDATION_FAILURE")
             tools.requests.put([{"name": "run_behavior", "call_id": "schedule", "arguments": json.dumps({
-                "name": "set_reminder", "arguments": args, "user_requested": True,
+                "name": "set_reminder", "arguments": args,
             })}])
             for _ in range(3):
                 rt.tick()
             self.assertEqual(rt.reminders.listing()[0]["message"], "Water")
             motion = rt.start("navigate_to", {"x": -1, "y": -.5})
             tools.requests.put([{"name": "run_behavior", "call_id": "song", "arguments": json.dumps({
-                "name": "play_music", "arguments": {"demo": True}, "user_requested": True,
+                "name": "play_music", "arguments": {"demo": True},
             })}])
             for _ in range(3):
                 rt.tick()
@@ -101,7 +101,7 @@ class CompanionTests(unittest.TestCase):
             self.assertEqual(len(voice.handler.messages), 1)
             self.assertEqual(state["reminder_notices"][-1]["message"], "Water")
             tools.requests.put([{"name": "cancel_run", "call_id": "stop", "arguments": json.dumps({
-                "run_id": music.id, "user_requested": True,
+                "run_id": music.id,
             })}])
             for _ in range(3):
                 rt.tick()

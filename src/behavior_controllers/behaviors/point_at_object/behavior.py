@@ -1,7 +1,6 @@
 from behavior_adapter import schemas
 
 from ...schema.behavior import (
-    Activation,
     Behavior,
     Execution,
     Interface,
@@ -12,7 +11,6 @@ from ...schema.behavior import (
 )
 from ...schema.composition import Call, Condition, when
 from ...schema.dependencies import Dependencies, stream
-from ...schema.triggers import EXPLICIT, VOLUNTEERED
 from ..helpers.object_target import (
     OBJECT_ARGS,
     OBJECT_PRECONDITIONS,
@@ -24,7 +22,6 @@ from .handler import PointAtObject
 
 SPEC = Behavior(
     name="point_at_object",
-    activation=Activation(triggers=(EXPLICIT, VOLUNTEERED)),
     description="Draw attention to one object by looking toward it briefly, then return to neutral. "
     "Requires one fresh match of the chosen type. Holds the aim for duration_s (default 3) without tracking.",
     execution=Execution(handler=PointAtObject),

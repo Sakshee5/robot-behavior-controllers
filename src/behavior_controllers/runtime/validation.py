@@ -9,7 +9,7 @@ from behavior_adapter.schemas.validation import check_schema, validate_payload
 from ..schema.behavior import Presentation
 from ..schema.composition import Call, Condition, Group, ResultRef
 from ..schema.resources import ResourcePolicy
-from ..schema.triggers import CHILD, EXPLICIT, LAUNCH, VOLUNTEERED
+from ..schema.triggers import CHILD, LAUNCH
 from .handler import BehaviorHandler
 
 
@@ -239,8 +239,6 @@ def validate_spec(spec, catalog):
         if not isinstance(schema, dict) or schema.get("type") != "object":
             raise ValueError("Payload schemas must describe objects")
         check_schema(schema)
-    if VOLUNTEERED in spec.activation.triggers and EXPLICIT not in spec.activation.triggers:
-        raise ValueError("Volunteered activation requires an explicit behavior")
     if not spec.activation.triggers:
         raise ValueError("Missing trigger")
     if spec.activation.triggers == (CHILD,):
@@ -278,7 +276,7 @@ def validate_spec(spec, catalog):
     for index, trigger in enumerate(spec.activation.triggers):
         if trigger in spec.activation.triggers[:index]:
             raise ValueError("Duplicate trigger")
-        if trigger.kind not in {"launch", "explicit", "volunteered", "child", "event"}:
+        if trigger.kind not in {"launch", "explicit", "child", "event"}:
             raise ValueError("Unknown trigger")
         if trigger.kind == "event":
             if trigger.source and trigger.source not in catalog:

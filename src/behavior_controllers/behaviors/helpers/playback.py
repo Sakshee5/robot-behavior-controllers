@@ -7,7 +7,6 @@ from behavior_adapter import schemas
 from ...runtime.handler import BehaviorHandler
 from ...runtime.sdk_capability_handler import SDKCapabilityHandler
 from ...schema.behavior import (
-    Activation,
     Behavior,
     Execution,
     Interface,
@@ -17,7 +16,6 @@ from ...schema.behavior import (
 )
 from ...schema.dependencies import Dependencies, operation
 from ...schema.lifecycle import BehaviorFailure, FailureCategory
-from ...schema.triggers import EXPLICIT, VOLUNTEERED
 
 
 def playback(name, *, input=schemas.EMPTY, availability="required", acquisition="required"):
@@ -88,7 +86,6 @@ def repeated(name, operation_name, *, adjustable=False, **options):
     return Behavior(
         name=name,
         execution=Execution(handler=RepeatPlayback),
-        activation=Activation(triggers=(EXPLICIT, VOLUNTEERED)),
         dependencies=Dependencies(operations=(playback(operation_name),)),
         configuration=settings(cycles={**cycles, "default": 3}, cycle_timeout_s=seconds(15)),
         interface=Interface(

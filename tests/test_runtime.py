@@ -38,7 +38,6 @@ from behavior_controllers.schema.triggers import (
     CHILD,
     EXPLICIT,
     LAUNCH,
-    VOLUNTEERED,
     Trigger,
 )
 
@@ -356,16 +355,13 @@ class ProfileTests(OfflineTestCase):
         with Runtime(*local_plan()) as rt:
             from behavior_controllers.schema.triggers import on_event
             expected = {
-                **{name: (EXPLICIT, VOLUNTEERED) for name in (
-                    "acknowledge", "blink", "curious", "excited", "point_at_object", "pulse", "shy", "spin", "stand"
-                )},
-                "neutral": (EXPLICIT, VOLUNTEERED, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
+                "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
                 "scheduler": (LAUNCH,), "voice_session": (LAUNCH,),
                 "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
                 "rest": (EXPLICIT, on_event("sleep_due", source="scheduler")),
-                "droop": (EXPLICIT, VOLUNTEERED, CHILD),
-                "greet_person": (EXPLICIT, VOLUNTEERED, on_event("face_alert", source="detect_face")),
-                "follow_object": (EXPLICIT, VOLUNTEERED, on_event("object_alert", source="detect_objects")),
+                "droop": (EXPLICIT, CHILD),
+                "greet_person": (EXPLICIT, on_event("face_alert", source="detect_face")),
+                "follow_object": (EXPLICIT, on_event("object_alert", source="detect_objects")),
             }
             for name, entry in rt.plan.entries.items():
                 with self.subTest(name=name):

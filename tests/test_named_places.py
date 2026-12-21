@@ -84,8 +84,8 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.start("remember_place", name="Desk")["status"], "SUCCESS")
         self.pose.update(x=-2.0, yaw=0.0)
 
-    def send(self, action, call_id, requested=True, wait=False, **args):
-        self.call("run_behavior", call_id, name=action, arguments=args, user_requested=requested, wait_for_completion=wait)
+    def send(self, action, call_id, wait=False, **args):
+        self.call("run_behavior", call_id, name=action, arguments=args, wait_for_completion=wait)
 
     def call(self, tool, call_id, **values):
         item = {"type": "function_call", "name": tool, "call_id": call_id, "arguments": json.dumps(values)}
@@ -122,11 +122,9 @@ class PlacesTests(unittest.TestCase):
         self.rt.tick()
         self.assertEqual(self.outputs()["home"]["result"]["destination"], "home")
 
-    def test_direct_requests_and_authority(self):
-        for name, args in (("navigate_to", {"x": 1, "y": 1}), ("return_home", {}),
-                           ("remember_place", {"name": "a"})):
-            self.send(name, name, requested=False, **args)
-            self.assertEqual(self.outputs()[name]["status"], "FAILED")
+    def test_voice_cannot_start_coordinate_navigation(self):
+        self.send("navigate_to", "coordinates", x=1, y=1)
+        self.assertEqual(self.outputs()["coordinates"]["status"], "FAILED")
         self.nav.start.assert_not_called()
         self.assertEqual(self.start("list_places")["result"]["names"], ["home"])
 
@@ -140,7 +138,7 @@ class PlacesTests(unittest.TestCase):
     def test_each_call_is_validated_independently_when_a_peer_fails_preflight(self):
         self.tools.requests.put([
             {"name": "run_behavior", "call_id": call_id, "arguments": json.dumps({
-                "name": action, "arguments": {"name": "unknown"}, "user_requested": True,
+                "name": action, "arguments": {"name": "unknown"},
             })}
             for call_id, action in (("trip", "go_to_place"), ("save", "remember_place"))
         ])
@@ -200,24 +198,22 @@ class PlacesTests(unittest.TestCase):
         notice = self.tools.replies.get_nowait()
         self.assertEqual(notice["type"], "session.commentary.append")
         delivery = json.loads(notice["content"])["run_id"]
-        self.call("cancel_run", "end-route", run_id=patrol, user_requested=True)
+        self.call("cancel_run", "end-route", run_id=patrol)
         self.assertEqual(self.rt.get(patrol)["status"], "CANCELLED")
         self.assertEqual(self.rt.get(delivery)["status"], "RUNNING")
         self.handle.cancel.assert_not_called()
-        self.call("cancel_run", "end-delivery", run_id=delivery, user_requested=True)
+        self.call("cancel_run", "end-delivery", run_id=delivery)
         self.assertEqual(self.outputs()["delivery"]["status"], "CANCELLED")
         self.handle.cancel.assert_called_once()
         self.assertFalse(self.rt.resources.snapshot().get("base.motion"))
         self.assertEqual(self.nav.start.call_count, 2)
 
-    def test_direct_stop_of_studio_and_previous_session_trips(self):
+    def test_voice_stops_studio_and_previous_session_trips(self):
         studio = self.start("navigate_to", x=-1, y=0)["run_id"]
         self.call("list_active_runs", "list")
         runs = self.outputs()["list"]["result"]["runs"]
         self.assertEqual([r["run_id"] for r in runs], [studio])
-        self.call("cancel_run", "volunteer", run_id=studio)
-        self.assertEqual(self.outputs()["volunteer"]["status"], "FAILED")
-        self.call("cancel_run", "stop-studio", run_id=studio, user_requested=True)
+        self.call("cancel_run", "stop-studio", run_id=studio)
         self.assertEqual(self.outputs()["stop-studio"]["status"], "CANCELLED")
         self.call("get_run", "inspect", run_id=studio)
         self.assertEqual(self.outputs()["inspect"]["status"], "CANCELLED")
@@ -225,9 +221,7 @@ class PlacesTests(unittest.TestCase):
         trip = self.outputs()["home"]["run_id"]
         self.rt.by_name("voice_session").handler.connect()
         self.tools = self.rt.by_name("voice_session").handler.tools
-        self.call("cancel_run", "auto-old", run_id=trip)
-        self.assertEqual(self.outputs()["auto-old"]["status"], "FAILED")
-        self.call("cancel_run", "stop-old", run_id=trip, user_requested=True)
+        self.call("cancel_run", "stop-old", run_id=trip)
         self.assertEqual(self.outputs()["stop-old"]["status"], "CANCELLED")
 
     def test_nonblocking_trip_and_save_during_motion(self):
@@ -246,7 +240,7 @@ class PlacesTests(unittest.TestCase):
     def test_launch_services_and_unknown_runs_are_protected(self):
         for name in ("voice_session", "scheduler", "named_places", "unknown"):
             run = self.rt.by_name(name)
-            self.call("cancel_run", name, run_id=run.id if run else "unknown", user_requested=True)
+            self.call("cancel_run", name, run_id=run.id if run else "unknown")
             self.assertEqual(self.outputs()[name]["status"], "FAILED")
         self.assertTrue(self.rt.ready)
 
@@ -277,7 +271,7 @@ class PlacesTests(unittest.TestCase):
         self.send("patrol", "route", places=["home"])
         replies = self.outputs()
         patrol = replies["route"]["run_id"]
-        self.call("cancel_run", "stop", run_id=patrol, user_requested=True)
+        self.call("cancel_run", "stop", run_id=patrol)
         self.assertEqual(self.rt.get(patrol)["status"], "CANCELLED")
         self.assertEqual(self.rt.get(replies["song"]["run_id"])["status"], "RUNNING")
         self.stream.cancel.assert_not_called()

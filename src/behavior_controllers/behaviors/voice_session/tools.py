@@ -9,7 +9,6 @@ from uuid import uuid4
 from behavior_adapter.schemas.validation import validate_payload
 
 from ...runtime.requests import Ticket
-from ...schema.triggers import VOLUNTEERED
 
 
 def tool(name, description, parameters):
@@ -23,25 +22,21 @@ def form(required=(), **properties):
 
 
 def definitions(commands):
-    requested = {"type": "boolean", "description": "True only for an action the person requested."}
     run_id = {"type": "string", "minLength": 1}
     tools = {
         "list_active_runs": tool("list_active_runs", "List independent running or suspended tasks and their IDs.", form()),
         "get_run": tool("get_run", "Check a task by ID. Results are available for delegated behaviors.",
                         form(["run_id"], run_id=run_id)),
-        "cancel_run": tool("cancel_run", "Stop one task. A direct request may stop any operator task. "
-                           "Otherwise only stop a run this conversation started.",
-                           form(["run_id"], run_id=run_id, user_requested=requested)),
+        "cancel_run": tool("cancel_run", "Stop one independent task by run ID.",
+                           form(["run_id"], run_id=run_id)),
     }
     if commands:
         variants = []
         for name, spec in commands.items():
-            volunteer = VOLUNTEERED in spec.activation.triggers
             variants.append(form(
-                ["name"] if volunteer else ["name", "user_requested"],
+                ["name"],
                 name={"type": "string", "enum": [name], "description": spec.description},
                 arguments=spec.interface.arguments,
-                user_requested=requested if volunteer else {"type": "boolean", "const": True},
                 wait_for_completion={"type": "boolean", "default": False,
                                      "description": "Wait for the final result instead of returning the start receipt."},
             ))
@@ -116,10 +111,8 @@ class BehaviorTools:
         if name not in self.definitions:
             raise ValueError("Unavailable robot tool")
         values = validate_payload(self.definitions[name]["parameters"], json.loads(call["arguments"]))
-        requested = values.get("user_requested", False)
         if name == "run_behavior":
-            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"],
-                                      requested=requested)
+            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"])
             self.watching[call["call_id"]] = Invocation(ticket, values.get("wait_for_completion", False))
             return None
         runtime = self.ctx.runtime
@@ -136,8 +129,6 @@ class BehaviorTools:
         if receipt["parent_run_id"] or runtime.plan.entries[receipt["name"]].spec.launch:
             raise ValueError("Choose an independent task")
         if name == "cancel_run":
-            if not requested and not any(call.ticket.owns(run_id) for call in self.watching.values()):
-                raise ValueError("Stopping another operator's task requires a direct request")
             receipt = runtime.cancel(run_id)
         return self.summary(receipt)
 

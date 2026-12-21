@@ -25,7 +25,7 @@ from behavior_controllers.schema.composition import Call, Condition, parallel
 from behavior_controllers.schema.dependencies import Dependencies, operation, stream
 from behavior_controllers.schema.lifecycle import BehaviorFailure
 from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy, Resources
-from behavior_controllers.schema.triggers import CHILD, EXPLICIT, VOLUNTEERED, on_event
+from behavior_controllers.schema.triggers import CHILD, EXPLICIT, on_event
 
 
 def op(name, optional=False):
@@ -906,7 +906,7 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(rt.by_name("both").phase, "RUNNING")
         self.assertNotIn("acquired:move", rt.get(bg["run_id"])["events"])
 
-    def test_volunteered_request_runs_before_optional_dispatch(self):
+    def test_delegated_request_runs_before_optional_dispatch(self):
         class Service(BehaviorHandler):
             def ready(self):
                 return True
@@ -916,8 +916,7 @@ class OptionalTests(unittest.TestCase):
             handler=Service,
             timeouts=Timeouts(ready_s=1),
         )
-        action = replace(FOREGROUND, activation=Activation(triggers=(EXPLICIT, VOLUNTEERED)))
-        rt = self.runtime(service, BACKGROUND, action, delegations=[("service", "foreground")])
+        rt = self.runtime(service, BACKGROUND, FOREGROUND, delegations=[("service", "foreground")])
         block = rt.start("foreground")
         bg = rt.start("background")
         rt.cancel(block["run_id"])

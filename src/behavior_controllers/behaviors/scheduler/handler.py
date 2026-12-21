@@ -25,6 +25,6 @@ class Scheduler(BehaviorHandler):
             if "cue" in notice and "point_at_object" in ctx.commands():
                 cue = notice["cue"]
                 ctx.request("point_at_object", {"object": cue["object"], "duration_s": cue.get("duration_s", 3)},
-                            notice["id"], requested=False)
+                            notice["id"])
         if awake:
             self.idle.tick(ctx)

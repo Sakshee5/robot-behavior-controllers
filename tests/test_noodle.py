@@ -144,7 +144,7 @@ class LaptopTests(LaptopTestCase):
                   {"id": "two", "title": "Clouds", "artist": "Kai"}]
         search = worker.return_value
         search.read.return_value = None
-        query = {"name": "search_music", "arguments": {"query": "Clouds"}, "user_requested": True, "wait_for_completion": True}
+        query = {"name": "search_music", "arguments": {"query": "Clouds"}, "wait_for_completion": True}
         self.assertIsNone(self.call("find", query))
         run = self.rt.by_name("search_music")
         self.assertIsNotNone(run)
@@ -166,7 +166,7 @@ class LaptopTests(LaptopTestCase):
         self.assertIsNone(self.rt.by_name("play_music"))
         self.assertFalse(self.voice.handler.lent)
 
-        play = {"name": "play_music", "user_requested": True,
+        play = {"name": "play_music",
                 "arguments": {"search_id": run.id, "track_id": "two", "sway": False}}
         worker.return_value = source = MagicMock()
         source.read.return_value = None
@@ -181,7 +181,7 @@ class LaptopTests(LaptopTestCase):
         self.rt.tick()
         self.assertTrue(self.voice.handler.audio.take_input())
         self.assertTrue(self.voice.handler.lent)
-        self.call("stop", {"run_id": song["run_id"], "user_requested": True}, name="cancel_run")
+        self.call("stop", {"run_id": song["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
         self.assertFalse(self.voice.handler.lent)
         source.close.assert_called_once()
@@ -190,30 +190,21 @@ class LaptopTests(LaptopTestCase):
     @patch("behavior_controllers.behaviors.play_music.handler.Worker")
     def test_voice_can_cancel_a_pending_search(self, worker):
         worker.return_value.read.return_value = None
-        find = {"name": "search_music", "arguments": {"query": "Rain"}, "user_requested": True, "wait_for_completion": True}
+        find = {"name": "search_music", "arguments": {"query": "Rain"}, "wait_for_completion": True}
         with patch.object(self.tools, "commentary", wraps=self.tools.commentary) as notify:
             self.assertIsNone(self.call("find", find))
         run = self.rt.by_name("search_music")
         pending = notify.call_args.args[0]
         self.assertEqual(pending["run_id"], run.id)
-        self.call("stop", {"run_id": pending["run_id"], "user_requested": True}, name="cancel_run")
+        self.call("stop", {"run_id": pending["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(run.id)["status"], "CANCELLED")
         worker.return_value.close.assert_called_once()
         self.assertFalse(self.voice.handler.lent)
         self.assertIsNone(self.rt.by_name("play_music"))
 
-    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
-    def test_music_requires_direct_requests_and_studio_stop_requires_request(self, worker):
-        find = {"name": "search_music", "arguments": {"query": "Clouds"}}
-        play = {"name": "play_music", "arguments": {"search_id": "search", "track_id": "abc"}}
-        for values in (find, play):
-            self.assertEqual(self.call(values["name"], values)["status"], "FAILED")
-        worker.assert_not_called()
-        self.assertFalse(self.voice.handler.lent)
+    def test_voice_stops_studio_music(self):
         song = self.rt.start("play_music", {"demo": True})
-        stop = {"run_id": song["run_id"], "user_requested": True}
-        denied = self.call("auto", {"run_id": song["run_id"]}, name="cancel_run")
-        self.assertEqual(denied["status"], "FAILED")
+        stop = {"run_id": song["run_id"]}
         self.assertEqual(self.call("stop", stop, name="cancel_run")["status"], "CANCELLED")
 
     def test_planner_receives_descriptions_and_arguments_for_all_enabled_commands(self):
@@ -229,10 +220,10 @@ class LaptopTests(LaptopTestCase):
                 self.assertEqual(by_name[name]["arguments"], spec.interface.arguments)
 
     def test_voice_can_play_and_stop_demo_by_id(self):
-        demo = {"name": "play_music", "arguments": {"demo": True}, "user_requested": True}
+        demo = {"name": "play_music", "arguments": {"demo": True}}
         song = self.call("demo", demo)
         self.assertEqual(song["status"], "RUNNING", song)
-        self.call("stop", {"run_id": song["run_id"], "user_requested": True}, name="cancel_run")
+        self.call("stop", {"run_id": song["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
         self.assertEqual(self.robot.speaker.stream.return_value.cancel.call_count, 2)
 
@@ -241,7 +232,7 @@ class LaptopTests(LaptopTestCase):
         self.sample(0)
         cue = {"type": "point_at_object", "object": "potted plant"}
         args = {"message": "Check the soil", "schedule": {"type": "once", "after_s": 10}, "cue": cue}
-        reply = self.call("schedule", {"name": "set_reminder", "arguments": args, "user_requested": True})
+        reply = self.call("schedule", {"name": "set_reminder", "arguments": args})
         self.assertEqual(reply["status"], "SUCCESS", reply)
         self.assertEqual(reply["result"]["cue"], cue)
         self.assertIsNone(self.rt.by_name("point_at_object"))
@@ -255,7 +246,7 @@ class LaptopTests(LaptopTestCase):
     def test_reminder_without_cue_never_acts_on_the_message(self):
         self.rt.reminders.clock = lambda: 1800000000 + self.now
         args = {"message": "Point at the bottle", "schedule": {"type": "once", "after_s": 10}}
-        reply = self.call("speech", {"name": "set_reminder", "arguments": args, "user_requested": True})
+        reply = self.call("speech", {"name": "set_reminder", "arguments": args})
         self.assertEqual(reply["status"], "SUCCESS", reply)
         self.assertNotIn("cue", reply["result"])
         self.sample(10, BOTTLE)
@@ -269,8 +260,7 @@ class LaptopTests(LaptopTestCase):
         values = {"name": "set_reminder", "arguments": {
             "message": "Water break", "schedule": {"type": "interval", "every_s": 7200},
             "cue": {"type": "point_at_object", "object": "bottle"}}}
-        self.assertEqual(self.call("unrequested", values)["status"], "FAILED")
-        registered = self.call("requested", dict(values, user_requested=True))
+        registered = self.call("schedule", values)
         self.assertEqual(registered["status"], "SUCCESS", registered)
         self.rt.start("follow_object", {"object": "bottle"})
         self.rt.reminders.clock = lambda: 1800000000 + self.now + 7200
@@ -280,7 +270,7 @@ class LaptopTests(LaptopTestCase):
         self.assertIsNone(self.rt.by_name("point_at_object"))
         notice, = [r for r in self.tools.replies.queue if "reminder_due" in r.get("content", "")]
         self.assertEqual(json.loads(notice["content"])["message"], "Water break")
-        self.assertEqual(self.call("cancel", {"name": "cancel_reminder", "user_requested": True,
+        self.assertEqual(self.call("cancel", {"name": "cancel_reminder",
                                               "arguments": {"id": registered["result"]["id"]}})["status"], "SUCCESS")
 
     def test_voice_nap_disconnects_and_reconnects_with_fresh_audio(self):
@@ -296,8 +286,7 @@ class LaptopTests(LaptopTestCase):
                 sleep(.002)
 
         args = {"name": "rest", "arguments": {"duration_s": 15}}
-        self.assertEqual(self.call("auto", args)["status"], "FAILED")
-        self.call("nap", dict(args, user_requested=True))
+        self.call("nap", args)
         wait_mode("asleep")
         self.worker.close.assert_called_once()
         calls = self.robot.microphone.read_since.call_count
@@ -411,8 +400,7 @@ class LaptopTests(LaptopTestCase):
         self.sample(.75, BOOK)
         follow = self.rt.by_name("follow_object")
         stop = {"run_id": follow.id}
-        self.assertEqual(self.call("volunteer", stop, name="cancel_run")["status"], "FAILED")
-        self.call("stop", dict(stop, user_requested=True), name="cancel_run")
+        self.call("stop", stop, name="cancel_run")
         self.assertEqual(self.rt.get(follow.id)["status"], "CANCELLED")
         self.sample(.25, BOOK)
         self.sample(.75, BOOK)
@@ -503,7 +491,6 @@ class LaptopTests(LaptopTestCase):
         self.rt.tick()
         self.assertEqual(list(self.rt.history.values())[-1]["reason"], "resource_busy")
         self.assertEqual(follow.phase, "RUNNING")
-        self.assertEqual(self.call("volunteer", {"name": "greet_person"})["reason"], "resource_busy")
         led = self.rt.start("pulse")
         self.assertEqual(self.rt.start("greet_person")["reason"], "resource_busy")
         self.assertEqual(follow.phase, "RUNNING")
@@ -512,21 +499,22 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(self.rt.start("greet_person")["reason"], "ambiguous_face")
         self.assertEqual(follow.phase, "RUNNING")
         self.face.output = FaceScene(self.now, ((.4, .5, 1.5),))
-        self.rt.start("greet_person")
+        greeting = self.call("greet", {"name": "greet_person"})
+        self.assertEqual(greeting["trigger"], "delegated")
         self.assertEqual(follow.phase, "SUSPENDED")
 
     def test_voice_acknowledgment_uses_requested_nod_count(self):
         for name in ("nod", "look_at", "move_joints"):
             self.assertNotIn(name, self.rt.plan.entries)
             self.assertNotIn(name, self.voice.entry.delegates)
-        reply = self.call("subtle", {"name": "acknowledge", "arguments": {"cycles": 2}, "user_requested": True})
+        reply = self.call("subtle", {"name": "acknowledge", "arguments": {"cycles": 2}})
         self.assertEqual(reply["status"], "RUNNING", reply)
         self.assertEqual(self.rt.by_name("acknowledge").handler.cycles, 2)
 
     def test_completed_delegation_and_dual_loans(self):
         wire = session_start(self.tools, 24000)
         self.assertNotIn("capture_frame", json.dumps(wire))
-        args = {"name": "dance_gangnam", "user_requested": True}
+        args = {"name": "dance_gangnam"}
         self.assertIsNone(self.call("a", args, status="incomplete"))
         self.assertIsNone(self.rt.by_name("dance_gangnam"))
         follow = self.call("follow", {"name": "follow_object", "arguments": {"object": "bottle"}})
@@ -556,14 +544,15 @@ class LaptopTests(LaptopTestCase):
         self.call("stop", {"run_id": follow["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(follow["run_id"])["status"], "CANCELLED")
 
-    def test_reuse_cannot_autonomously_cancel_another_clients_follow(self):
+    def test_voice_can_stop_reused_studio_follow(self):
         args = {"object": "bottle"}
         root = self.rt.start("follow_object", args)
         result = self.call("follow", {"name": "follow_object", "arguments": args})
         self.assertEqual(root["run_id"], result["run_id"])
-        denied = self.call("stop", {"run_id": result["run_id"]}, name="cancel_run")
-        self.assertEqual(denied["status"], "FAILED")
-        self.assertEqual(self.rt.get(result["run_id"])["phase"], "RUNNING")
+        self.assertTrue(result["reused"])
+        stop = self.call("stop", {"run_id": result["run_id"]}, name="cancel_run")
+        self.assertEqual(stop["status"], "CANCELLED")
+        self.assertEqual(self.rt.get(root["run_id"])["status"], "CANCELLED")
         self.assertEqual(self.call("camera", {"name": "capture_frame"})["status"], "FAILED")
 
     def test_idle_is_invalidated_and_yields_to_foreground(self):

@@ -222,12 +222,12 @@ See [scheduling competing behaviors](future-improvements.md#scheduling-competing
 
 ### Which behavior gets control
 
-These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.yaml). A user request can come from Studio, the API or a [voice tool](communication.md#voice-sessions-and-permissions).
+These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.yaml). A request can come from Studio, the API or a service such as [voice](communication.md#voice-sessions-and-permissions) or the scheduler.
 
 | Incoming request | Current owner | Result |
 |---|---|---|
 | User requests a gesture or greeting | Follow object | The gesture borrows motion if it can acquire all its other resources. |
-| Automatic greeting or volunteered gesture | Follow object | Tracking continues. The new request fails with `resource_busy`. |
+| Automatic greeting | Follow object | Tracking continues. The new request fails with `resource_busy`. |
 | Play music | Voice session | Playback borrows the speaker. Voice keeps the microphone. Search needs no loan. |
 | Play music | Follow object | Audio starts while tracking continues. Sway waits for motion to become free. |
 | Set light | Play music | Music leaves the LED free. Playback and sway continue. |
