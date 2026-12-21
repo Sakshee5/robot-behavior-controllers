@@ -8,8 +8,6 @@ from .speech import render
 
 
 class Route(PlaceCommand):
-    record_departure = True
-
     def destinations(self):
         return [self.arguments["name"]]
 
@@ -19,23 +17,17 @@ class Route(PlaceCommand):
             raise BehaviorFailure("direct_request_required")
         self.places.observe()
         self.identity = self.places.map_id, self.places.epoch
-        self.targets = self.resolve_targets()
+        self.targets = [self.places.lookup(name) for name in self.destinations()]
         self.index = self.laps = 0
         self.deadline = self.dwell_until = self.remaining = None
         self.lent = False
         self.rounds = 1
-
-    def resolve_targets(self):
-        return [self.places.lookup(name) for name in self.destinations()]
 
     def current(self):
         pose, stationary = self.places.observe()
         if (self.places.map_id, self.places.epoch) != self.identity:
             raise BehaviorFailure("map_changed")
         return pose, stationary
-
-    def start(self):
-        self.departure, _ = self.current()
 
     def reached(self, pose):
         return {"destination": self.targets[-1]["name"], "pose": pose,
@@ -45,16 +37,13 @@ class Route(PlaceCommand):
         if self.lent:
             return
         try:
-            result = self.step()
+            return self.step()
         except Exception as exc:
             cause = {"completed_rounds": self.laps,
                      "completed_stops": [item["name"] for item in self.targets[:self.index]],
                      "failed_stop": self.targets[self.index]["name"]}
             raise BehaviorFailure(getattr(exc, "reason", "navigation_failed"), str(exc), cause=cause,
                                   category=getattr(exc, "category", None)) from exc
-        if result is not None and self.record_departure:
-            self.places.previous = {"name": "previous", "pose": self.departure}
-        return result
 
     def step(self):
         now = self.ctx.clock()
@@ -97,21 +86,12 @@ class Home(Route):
         return ["home"]
 
 
-class Previous(Route):
-    def resolve_targets(self):
-        if not self.places.previous:
-            raise BehaviorFailure("no_previous_trip")
-        return [self.places.previous]
-
-
 class Visit(Route):
     def destinations(self):
         return self.arguments["places"]
 
 
 class Patrol(Visit):
-    record_departure = False
-
     def prepare(self, arguments):
         super().prepare(arguments)
         self.rounds = arguments.get("rounds")

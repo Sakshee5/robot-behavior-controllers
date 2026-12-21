@@ -30,9 +30,6 @@ class CompanionTests(unittest.TestCase):
                     args = plan.entries[behavior].spec.interface.arguments
                     self.assertEqual(field in args["properties"], gestures)
                     self.assertNotIn("x-requires-", json.dumps(args))
-        silent, _ = build(COMPANION.with_name("navigation.yaml"), robot_port=None)
-        self.assertEqual(set(silent.required_providers), {"nav2"})
-        self.assertEqual(set(silent.entries), {"navigate_to"})
 
     def test_reminder_during_music_and_navigation(self):
         providers = {}
@@ -57,9 +54,10 @@ class CompanionTests(unittest.TestCase):
             tools = voice.handler.tools
             self.assertEqual(set(voice.handler.ctx.commands()), {
                 "play_music", "search_music", "set_reminder", "list_reminders", "cancel_reminder",
-                "remember_place", "list_places", "where_am_i", "go_to_place", "return_home", "return_to_previous",
+                "remember_place", "list_places", "where_am_i", "go_to_place", "return_home",
                 "visit_places", "patrol", "deliver_message",
             })
+            self.assertEqual(set(tools.definitions), {"run_behavior", "cancel_run"})
             self.assertNotIn('"cue"', json.dumps(tools.definitions))
             self.assertNotIn('"sway"', json.dumps(tools.definitions))
             instructions = session_start(tools, 24000)["session"]["instructions"]

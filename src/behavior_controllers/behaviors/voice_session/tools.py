@@ -8,7 +8,7 @@ from uuid import uuid4
 from behavior_adapter.schemas.validation import validate_payload
 
 MUSIC = ("search_music", "play_music")
-DESTINATIONS = ("go_to_place", "return_home", "return_to_previous", "visit_places", "deliver_message")
+DESTINATIONS = ("go_to_place", "return_home", "visit_places", "deliver_message")
 TRIPS = (*DESTINATIONS, "patrol")
 WAIT_FOR_RESULT = (*DESTINATIONS, "search_music")
 

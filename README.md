@@ -16,7 +16,7 @@ That’s what makes it possible to add a gesture without changing the music play
 
 ## Try TurtleBot3 in Behavior Studio
 
-[Drive a simulated TurtleBot3](docs/turtlebot3.md) with ROS 2 Nav2 and a live map. Choose silent navigation or [start the companion](docs/turtlebot3.md#start-the-companion) for voice, music and reminders. [Teach saved locations](docs/turtlebot3.md#teach-a-place-and-take-a-trip) by voice, send the robot on a patrol or deliver a spoken message along the way.
+[Drive a simulated TurtleBot3](docs/turtlebot3.md) with ROS 2 Nav2 and a live map. The companion includes voice, music and reminders. Launching it streams microphone audio to OpenAI. [Teach saved locations](docs/turtlebot3.md#teach-a-place-and-take-a-trip) by voice, send the robot on a patrol or deliver a spoken message along the way.
 
 ## Try the SO-101 arm
 

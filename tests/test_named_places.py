@@ -102,7 +102,7 @@ class PlacesTests(unittest.TestCase):
                 replies[event["item"]["call_id"]] = json.loads(event["item"]["output"])
         return replies
 
-    def test_voice_teach_restart_and_return_with_heading(self):
+    def test_voice_teach_restart_and_navigate_with_heading(self):
         self.pose.update(x=-1, yaw=1.2)
         self.send("remember_place", "save", name="  My   Desk  ")
         self.assertEqual(self.outputs()["save"]["result"]["name"], "My Desk")
@@ -116,12 +116,11 @@ class PlacesTests(unittest.TestCase):
         self.rt.tick()
         self.assertEqual(self.outputs()["trip"]["result"]["destination"], "My Desk")
         self.assertTrue(self.start("where_am_i")["result"]["at"])
-        self.start("return_to_previous")
+        self.send("return_home", "home")
         self.assertEqual(self.goal["x"], -2)
         self.arrive()
-        self.rt.close()
-        self.runtime()
-        self.assertEqual(self.start("return_to_previous")["reason"], "no_previous_trip")
+        self.rt.tick()
+        self.assertEqual(self.outputs()["home"]["result"]["destination"], "home")
 
     def test_direct_requests_and_authority(self):
         for name, args in (("navigate_to", {"x": 1, "y": 1}), ("return_home", {}),
@@ -137,7 +136,6 @@ class PlacesTests(unittest.TestCase):
         self.send("return_home", "trip")
         self.assertEqual(self.outputs()["trip"]["status"], "FAILED")
         self.nav.start.assert_called_once()
-        self.assertEqual(self.start("return_to_previous")["reason"], "no_previous_trip")
 
     def test_save_rejected_in_trip_batch_even_if_trip_fails_preflight(self):
         self.tools.requests.put([
@@ -181,7 +179,7 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.goal["x"], -1)
         self.assertEqual(self.rt.get(patrol["run_id"])["phase"], "RUNNING")
 
-    def test_failed_stop_reports_progress_and_preserves_previous(self):
+    def test_failed_stop_reports_progress(self):
         self.teach()
         run = self.start("visit_places", places=["desk", "home"])
         self.arrive()
@@ -190,7 +188,6 @@ class PlacesTests(unittest.TestCase):
         self.rt.tick()
         cause = self.rt.get(run["run_id"])["cause"]
         self.assertEqual((cause["completed_stops"], cause["failed_stop"]), (["Desk"], "home"))
-        self.assertEqual(self.start("return_to_previous")["reason"], "no_previous_trip")
 
     def test_voice_cancels_suspended_patrol_then_delivery_by_id(self):
         self.teach()
@@ -368,7 +365,6 @@ class PlacesTests(unittest.TestCase):
             self.rt.tick()
             self.rt.tick()
         self.assertEqual(self.rt.get(run["run_id"])["result"]["rounds"], 2)
-        self.assertEqual(self.start("return_to_previous")["reason"], "no_previous_trip")
 
     @patch("behavior_controllers.behaviors.named_places.route.ThreadPoolExecutor")
     def test_arrival_only_playback_and_automatic_continuation(self, pool):

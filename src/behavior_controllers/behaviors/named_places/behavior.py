@@ -6,7 +6,7 @@ from ...schema.behavior import Behavior, Communication, Execution, Interface, Pr
 from ...schema.dependencies import Dependencies, operation, ready, stream
 from ..navigate_to.behavior import DRIVE
 from .places import HOME, NAME, NUMBER, PLACE, POSE, ListPlaces, Locate, NamedPlaces, Remember, form
-from .route import Delivery, Home, Patrol, Previous, Route, Visit
+from .route import Delivery, Home, Patrol, Route, Visit
 
 GROUP = Presentation(group="Navigation", icon="target")
 SERVICE = "named-places.v1"
@@ -39,7 +39,7 @@ def trip(name, handler, description, arguments, *, operations=DRIVE, result=ARRI
 SPECS = (
     launch_service(
         name="named_places", handler=NamedPlaces, presentation=GROUP,
-        description="Maintain a place book for this robot and map, with session-local trip history.",
+        description="Store and look up saved positions and headings on the robot's current map.",
         dependencies=Dependencies(streams=(stream("base.pose", "localized-pose2d.v1"),)),
         communication=Communication(provides=SERVICE), timeouts=Timeouts(ready_s=5),
         configuration=settings(
@@ -58,7 +58,6 @@ SPECS = (
             presentation=Presentation(title="Where am I", group="Navigation", icon="target")),
     trip("go_to_place", Route, "On request go to one saved name. Ask about unknown names.", form(name=NAME)),
     trip("return_home", Home, "On request go to home. This does not dock or charge.", form()),
-    trip("return_to_previous", Previous, "On request return to the departure of the last successful named trip.", form()),
     trip("visit_places", Visit, "On request visit saved places in the supplied order.", form(places=STOPS)),
     trip("patrol", Patrol, "On request repeat the route until cancelled or the requested rounds finish. "
          "Other trips temporarily pause patrol.",

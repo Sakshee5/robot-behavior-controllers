@@ -1,4 +1,4 @@
-"""The map observation stays in the adapter. Names and trip history belong to the profile."""
+"""Resolve saved names against the current map and pose supplied by the adapter."""
 
 import json
 import math
@@ -40,7 +40,7 @@ def distance(a, b):
 class NamedPlaces(BehaviorHandler):
     def start(self):
         self.output = self
-        self.map_id = self.epoch = self.previous = None
+        self.map_id = self.epoch = None
         self.tables = {}
 
     def select_map(self, map_id):
@@ -67,7 +67,6 @@ class NamedPlaces(BehaviorHandler):
         if identity != (self.map_id, self.epoch):
             self.table, self.path = self.select_map(identity[0])
             self.map_id, self.epoch = identity
-            self.previous = None
         if names_only:
             return
         if data.get("valid") is not True or not 0 <= self.ctx.clock() - stamp <= self.configuration["max_age_s"]:

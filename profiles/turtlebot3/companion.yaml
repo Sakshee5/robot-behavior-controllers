@@ -6,7 +6,6 @@ behaviors:
   - where_am_i
   - go_to_place
   - return_home
-  - return_to_previous
   - visit_places
   - patrol
   - deliver_message
@@ -35,4 +34,4 @@ loans:
   - lender: play_music
     borrower: deliver_message
   - lender: patrol
-    borrower: [navigate_to, go_to_place, return_home, return_to_previous, visit_places, deliver_message]
+    borrower: [navigate_to, go_to_place, return_home, visit_places, deliver_message]

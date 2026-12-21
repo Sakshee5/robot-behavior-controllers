@@ -6,22 +6,21 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from behavior_adapter import load_manifest
-from behavior_controllers.deployment import plan_from_profile
-from behavior_controllers.profiles import profile
+from behavior_controllers.deployment import plan_for
 from behavior_controllers.runtime.controller import Runtime
 
 
 class NavigationTests(unittest.TestCase):
     def setUp(self):
-        path = Path(__file__).resolve().parents[1] / "profiles/turtlebot3/navigation.yaml"
-        deployment = profile(path)
-        manifest, = load_manifest(path.with_suffix(".manifest.json"), "turtlebot3", "navigation")
+        path = Path(__file__).resolve().parents[1] / "profiles/turtlebot3/companion.manifest.json"
+        providers = load_manifest(path, "turtlebot3", "companion")
+        manifest = next(p for p in providers if p.describe()["provider"] == "nav2")
         self.device = Mock()
         self.device.describe.return_value = manifest.describe()
         self.device.open.return_value = nullcontext(self.device)
         self.handle = self.device.start.return_value
         self.handle.poll.return_value = {"status": "running"}
-        plan, _ = plan_from_profile(deployment, [self.device])
+        plan, _ = plan_for("turtlebot3", ["navigate_to"], [self.device])
         self.assertEqual(plan.entries["navigate_to"].resources.required, {"base.motion": "write"})
         # Give the fake runtime its own lock, even when Studio is running.
         plan.robot = "navigation_fixture"
