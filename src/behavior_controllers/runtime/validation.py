@@ -9,7 +9,7 @@ from behavior_adapter.schemas.validation import check_schema, validate_payload
 from ..schema.behavior import Presentation
 from ..schema.composition import Call, Condition, Group, ResultRef
 from ..schema.resources import ResourcePolicy
-from ..schema.triggers import CHILD, LAUNCH
+from ..schema.triggers import CHILD, EXPLICIT, LAUNCH, VOLUNTEERED
 from .handler import BehaviorHandler
 
 
@@ -239,6 +239,8 @@ def validate_spec(spec, catalog):
         if not isinstance(schema, dict) or schema.get("type") != "object":
             raise ValueError("Payload schemas must describe objects")
         check_schema(schema)
+    if VOLUNTEERED in spec.activation.triggers and EXPLICIT not in spec.activation.triggers:
+        raise ValueError("Volunteered activation requires an explicit behavior")
     if not spec.activation.triggers:
         raise ValueError("Missing trigger")
     if spec.activation.triggers == (CHILD,):
@@ -263,12 +265,6 @@ def validate_spec(spec, catalog):
         validate_payload(spec.interface.arguments, {}, defaults=True)
     elif timeouts.ready_s is not None or communication.provides:
         raise ValueError("Live producers and readiness require launch")
-    if communication.delegates and (
-        not spec.launch
-        or len(set(communication.delegates)) != len(communication.delegates)
-        or not all(isinstance(n, str) and n for n in communication.delegates)
-    ):
-        raise ValueError("Expected distinct delegated behavior names on a launch service")
     if communication.listens and (not execution.handler or execution.type != "ongoing"):
         raise ValueError("Active listeners require an ongoing handler")
     for index, listener in enumerate(communication.listens):
@@ -282,7 +278,7 @@ def validate_spec(spec, catalog):
     for index, trigger in enumerate(spec.activation.triggers):
         if trigger in spec.activation.triggers[:index]:
             raise ValueError("Duplicate trigger")
-        if trigger.kind not in {"launch", "explicit", "child", "event"}:
+        if trigger.kind not in {"launch", "explicit", "volunteered", "child", "event"}:
             raise ValueError("Unknown trigger")
         if trigger.kind == "event":
             if trigger.source and trigger.source not in catalog:

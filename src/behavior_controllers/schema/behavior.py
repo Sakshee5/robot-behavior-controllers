@@ -66,7 +66,6 @@ class Communication:
     provides: str = ""
     emits: dict[str, dict] = field(default_factory=dict)
     listens: tuple[Trigger, ...] = ()
-    delegates: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -6,7 +6,8 @@ from .handler import SetReminder
 
 SPEC = Behavior(
     name="set_reminder",
-    description="Save a requested message once, at an interval or daily at local HH:MM.",
+    description="Save the requested words separately from scheduling instructions. Use seconds for a delay "
+                "or interval and local HH:MM for daily reminders. Confirm the returned schedule.",
     execution=Execution(type="immediate", handler=SetReminder),
     interface=Interface(
         arguments=fields({

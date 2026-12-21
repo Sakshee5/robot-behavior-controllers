@@ -25,7 +25,7 @@ from behavior_controllers.schema.composition import Call, Condition, parallel
 from behavior_controllers.schema.dependencies import Dependencies, operation, stream
 from behavior_controllers.schema.lifecycle import BehaviorFailure
 from behavior_controllers.schema.resources import Interrupt, Loan, ResourcePolicy, Resources
-from behavior_controllers.schema.triggers import CHILD, EXPLICIT, on_event
+from behavior_controllers.schema.triggers import CHILD, EXPLICIT, VOLUNTEERED, on_event
 
 
 def op(name, optional=False):
@@ -914,10 +914,10 @@ class OptionalTests(unittest.TestCase):
         service = launch_service(
             name="service",
             handler=Service,
-            communication=Communication(delegates=("foreground",)),
             timeouts=Timeouts(ready_s=1),
         )
-        rt = self.runtime(service, BACKGROUND, FOREGROUND)
+        action = replace(FOREGROUND, activation=Activation(triggers=(EXPLICIT, VOLUNTEERED)))
+        rt = self.runtime(service, BACKGROUND, action, delegations=[("service", "foreground")])
         block = rt.start("foreground")
         bg = rt.start("background")
         rt.cancel(block["run_id"])

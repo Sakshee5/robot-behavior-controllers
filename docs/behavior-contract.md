@@ -16,11 +16,11 @@ Pass all fields by keyword, including `name`. Every behavior declares `name` and
 |---|---|
 | `name`, `description` | Unique identifier and human-readable purpose. |
 | `execution` | Choose one `handler` class or `composition` tree. The `type` defaults to `finite`. An `immediate` handler must return a result on its first poll. Use `ongoing` for work that usually continues until stopped. |
-| `activation.triggers` | Defaults to `(EXPLICIT,)`. Add child calls and events explicitly. Launch services use `(LAUNCH,)` alone. |
+| `activation.triggers` | Defaults to `(EXPLICIT,)`. Add `VOLUNTEERED` to allow a service to suggest an action without a direct user request. Declare child calls and events explicitly. Launch services use `(LAUNCH,)` alone. |
 | `interface` | JSON schemas for `arguments` and the final `result`. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. `failures` explains behavior-specific reason codes. |
 | `configuration` | `schema` holds constraints and defaults. `values` holds validated settings for this deployment. See [profile settings](adding-a-behavior.md#validate-settings-and-override-them). |
 | `dependencies` | Group SDK calls in `operations`, readable feeds in `streams`, live producers in `services`, and shared-session or deployment checks in `checks`. See [optional operations](#optional-operations). |
-| `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. `delegates` lists independent behaviors a launch service can request. The resolved list contains only enabled behaviors that accept explicit requests. |
+| `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. The resolved `delegates` list comes from the controller profile. |
 | `resources.policy` | Choose whether to wait for busy resources and whether to yield to optional effects. Resolution adds claims and permissions. |
 | `concurrency` | `policy` handles duplicate starts. `max_instances` limits simultaneous runs of the same behavior. Defaults are `reject` and one instance. |
 | `lifecycle` | `preconditions`, `invariants` and `postconditions` are tuples of named predicates. `setup`, `cleanup` and `recovery` can call child behaviors with either main implementation. |
@@ -31,7 +31,7 @@ The resolver checks operation and stream schema IDs and access, along with the o
 
 ### Optional arguments that depend on the deployment
 
-An optional top-level argument can declare what makes it usable. The resolver evaluates these conditions after binding operations and restricting delegates to enabled explicit behaviors.
+An optional top-level argument can declare what makes it usable. The resolver evaluates these conditions after binding operations and validating profile delegations.
 
 - `"x-requires-operation": "sway"` exposes the music option when the behavior's declared operation is bound. A temporarily busy resource still counts as supported.
 - `"x-requires-delegate": ["scheduler", "point_at_object"]` exposes a reminder cue when the required service can delegate that action.
@@ -121,7 +121,7 @@ Start the matching SDK service, then use the same `<robot>/<config>` in the [con
 | Profile | What it decides |
 | --- | --- |
 | Lamp SDK · [`adapter/profiles/lamp_noodle/laptop.yaml`](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/profiles/lamp_noodle/laptop.yaml) | Which devices to open and which streams and operations to offer. |
-| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `sleep`, [behavior settings](adding-a-behavior.md#validate-settings-and-override-them) and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
+| Controller · [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) | The required `behaviors` list selects the tasks to enable. Optional settings cover `delegations`, `sleep`, [behavior settings](adding-a-behavior.md#validate-settings-and-override-them) and [resource sharing](#resource-ownership-and-concurrency) through `loans` and `interrupts`. |
 
 The [laptop profile](../profiles/lamp_noodle/laptop.yaml) uses [YAML anchors and aliases](#yaml-anchors-and-aliases) to reuse lists. For example, `&gestures` names a list and `*gestures` refers to that same list in later rules.
 
@@ -181,7 +181,7 @@ A **loan** temporarily transfers an exclusive write to a permitted borrower at s
 
 ## Resource ownership and concurrency
 
-A [controller profile](#profiles) is a YAML mapping with a nonempty `behaviors` list. Only `loans`, `interrupts` and `sleep` may accompany it. Omitting the resource rules grants no loans or interruptions. This subset of the [laptop profile](../profiles/lamp_noodle/laptop.yaml) allows a nod during tracking.
+A [controller profile](#profiles) is a YAML mapping with a nonempty `behaviors` list. Optional keys are `delegations`, `settings`, `loans`, `interrupts` and `sleep`. Each delegation connects a launch service to enabled targets that accept explicit starts. Omitting `delegations` grants no commands. Omitting the resource rules grants no loans or interruptions. This subset of the [laptop profile](../profiles/lamp_noodle/laptop.yaml) allows a nod during tracking.
 
 ```yaml
 behaviors: [detect_objects, follow_object, acknowledge]

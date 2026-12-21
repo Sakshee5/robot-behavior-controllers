@@ -147,6 +147,8 @@ function disclosure(cls, image, label, count, ...items) {
   return el("details", cls, summary, ...items);
 }
 
+const startLabel = t => t.event || ({launch:"Controller startup", volunteered:"Volunteered action"})[t.kind] || "Explicit request";
+
 // Keep trigger sources separate from events received by an already running behavior.
 function triggers(s, parent, phase) {
   const paths = [];
@@ -166,7 +168,7 @@ function triggers(s, parent, phase) {
       }
     } else {
       paths.push(el("div", "source", icon(t.kind === "launch" ? "bolt" : "play"),
-        t.kind === "launch" ? "Controller startup" : "Explicit request"));
+        startLabel(t)));
       paths.at(-1).dataset.start = t.kind;
     }
   }
@@ -326,7 +328,7 @@ function flow(s, path, child) {
   if (details.length) run.card.lastChild.append(disclosure("busy", "step", "Run details", null, ...details));
   const routes = attachBranches(s, child, request, acquire, run);
   const automaticInterrupt = Object.values(r.interrupts).some(rule => rule.automatic);
-  const restricted = el("small", "", "An event cannot borrow resources. It can interrupt only when allowed automatically.");
+  const restricted = el("small", "", "Events and volunteered actions cannot borrow resources. They require automatic interruption permission.");
   restricted.hidden = true;
   if (routes.borrow || (routes.take && !automaticInterrupt)) acquire.card.lastChild.append(restricted);
   if (s.lifecycle.invariants.length) {
@@ -360,7 +362,7 @@ function flow(s, path, child) {
     switch (stage.id) {
       case "request":
         if (!child && starts.length > 1) {
-          for (const t of starts) choice(t.event || "Explicit request");
+          for (const t of starts) choice(startLabel(t));
         } else choice("Next");
         break;
       case "before":
@@ -452,7 +454,7 @@ function flow(s, path, child) {
   function update() {
     const current = history.at(-1);
     const trigger = current?.trigger;
-    const automatic = trigger?.kind === "event";
+    const automatic = ["event", "volunteered"].includes(trigger?.kind);
     if (current?.id === "request") sourcesBlock.open = true;
     restricted.hidden = !automatic;
     for (const [id, block] of pairs(routes)) {

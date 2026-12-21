@@ -13,8 +13,6 @@ class Route(PlaceCommand):
 
     def prepare(self, arguments):
         super().prepare(arguments)
-        if not self.ctx.run.requested:
-            raise BehaviorFailure("direct_request_required")
         self.places.observe()
         self.identity = self.places.map_id, self.places.epoch
         self.targets = [self.places.lookup(name) for name in self.destinations()]

@@ -14,7 +14,6 @@ from ...schema.dependencies import Dependencies, operation, stream
 from ...schema.triggers import on_event
 from .handler import VoiceSession
 from .live import PERSONALITIES
-from .tools import TRIPS
 
 SPEC = launch_service(
     name="voice_session",
@@ -30,8 +29,7 @@ SPEC = launch_service(
     configuration=settings(
         identity={"type": "string", "minLength": 1, "maxLength": 300, "default": "a robot"},
         personality={"type": "string", "enum": sorted(PERSONALITIES), "default": "playful"},
-        max_face_age_s=seconds(2),
-        max_object_age_s=seconds(2),
+        max_notice_age_s=seconds(2),
         reconnects={"type": "integer", "minimum": 0, "default": 2},
     ),
     dependencies=Dependencies(
@@ -51,37 +49,8 @@ SPEC = launch_service(
             ),
         ),
     ),
-    communication=Communication(
-        listens=(on_event("face_alert"), on_event("object_follow_started"), on_event("reminder_due")),
-        delegates=(
-            "rest",
-            "set_reminder",
-            "list_reminders",
-            "cancel_reminder",
-            "point_at_object",
-            "acknowledge",
-            "blink",
-            "curious",
-            "dance_gangnam",
-            "dance_stayin_alive",
-            "dance_uptown_funk",
-            "droop",
-            "excited",
-            "follow_object",
-            "greet_person",
-            "neutral",
-            "pulse",
-            "set_light",
-            "shy",
-            "spin",
-            "stand",
-            "search_music",
-            "play_music",
-            "remember_place",
-            "list_places",
-            "where_am_i",
-            *TRIPS,
-        ),
-    ),
+    communication=Communication(listens=(
+        on_event("face_alert"), on_event("object_follow_started"), on_event("reminder_due"),
+    )),
     timeouts=Timeouts(ready_s=30),
 )

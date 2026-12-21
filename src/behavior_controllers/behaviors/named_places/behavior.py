@@ -49,14 +49,14 @@ SPECS = (
         ),
     ),
     command("remember_place", Remember, "On request save the robot's current stopped pose and heading. "
-            "Only set replace after the person confirms an overwrite.",
+            "Wait for any trip to succeed first. Only set replace after the person confirms an overwrite.",
             {**form(name=NAME, replace={**BOOL, "default": False}), "required": ["name"]}, PLACE),
     command("list_places", ListPlaces, "List saved place names on the current map.", form(), form(names=NAMES)),
     command("where_am_i", Locate, "Locate the robot, never the caller. Say at a place only when at is true.",
             form(), {**form(pose=POSE, stationary=BOOL, at=BOOL, nearest=NAME, distance_m=NUMBER),
                      "required": ["pose", "stationary", "at"]},
             presentation=Presentation(title="Where am I", group="Navigation", icon="target")),
-    trip("go_to_place", Route, "On request go to one saved name. Ask about unknown names.", form(name=NAME)),
+    trip("go_to_place", Route, "Go to a saved name. Ask about unknown names. A detour pauses patrol until release.", form(name=NAME)),
     trip("return_home", Home, "On request go to home. This does not dock or charge.", form()),
     trip("visit_places", Visit, "On request visit saved places in the supplied order.", form(places=STOPS)),
     trip("patrol", Patrol, "On request repeat the route until cancelled or the requested rounds finish. "
@@ -66,7 +66,8 @@ SPECS = (
                  dwell_s={"type": "number", "title": "Dwell time (seconds)",
                           "minimum": 0, "maximum": 300, "default": 2}), "required": ["places"]}),
     trip("deliver_message", Delivery, "On request drive to a saved destination and play the exact supplied words "
-         "once through the system speaker. Playback cannot confirm hearing.",
+         "once through the system speaker. Patrol pauses for the trip and music for playback. "
+         "Both resume on release. Playback cannot confirm hearing.",
          form(destination=NAME, message={"type": "string", "pattern": r"\S", "maxLength": 240}),
          operations=(*DRIVE, SPEAK), result=form(**ARRIVAL["properties"], played={"const": True})),
 )

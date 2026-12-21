@@ -1,4 +1,4 @@
-"""Read controller profiles and expand their resource rules."""
+"""Read controller profiles and expand their deployment rules."""
 
 import re
 from dataclasses import dataclass, field
@@ -14,6 +14,7 @@ from .schema.resources import Interrupt, Loan
 class Profile:
     robot: str
     names: tuple[str, ...]
+    delegations: tuple[tuple[str, str], ...] = ()
     loans: tuple[Loan, ...] = ()
     interrupts: tuple[Interrupt, ...] = ()
     sleep: SleepWindow = SleepWindow()
@@ -36,11 +37,16 @@ def profile(path):
     data = yaml.safe_load(path.read_text(encoding="utf8"))
     if not isinstance(data, dict):
         raise ValueError("Expected a profile mapping with a behaviors list")
-    unknown = data.keys() - {"behaviors", "loans", "interrupts", "sleep", "settings"}
+    unknown = data.keys() - {"behaviors", "delegations", "loans", "interrupts", "sleep", "settings"}
     if unknown:
         raise ValueError(f"Unknown profile fields: {', '.join(sorted(map(str, unknown)))}")
     sleep = SleepWindow.parse(data.get("sleep", {}))
     names = _names(data.get("behaviors"))
+    delegations = [
+        (rule["source"], target)
+        for rule in _rules(data, "delegations", {"source", "targets"})
+        for target in _names(rule["targets"])
+    ]
     loans = [
         Loan(rule["lender"], borrower)
         for rule in _rules(data, "loans", {"lender", "borrower"})
@@ -61,7 +67,8 @@ def profile(path):
         name not in names or not isinstance(values, dict) for name, values in settings.items()
     ):
         raise ValueError("Expected settings mapping enabled behaviors to configuration values")
-    return Profile(robot, tuple(sorted(names)), tuple(loans), tuple(interrupts), sleep, path.stem, settings)
+    return Profile(robot, tuple(sorted(names)), delegations=tuple(delegations), loans=tuple(loans),
+                   interrupts=tuple(interrupts), sleep=sleep, config=path.stem, settings=settings)
 
 
 def _rules(data, field, required, optional=frozenset()):
@@ -70,6 +77,7 @@ def _rules(data, field, required, optional=frozenset()):
         raise ValueError(f"Invalid {field} list")
     for rule in rules:
         if (not isinstance(rule, dict) or not required <= rule.keys() <= required | optional
+                or "source" in rule and not isinstance(rule["source"], str)
                 or "lender" in rule and not isinstance(rule["lender"], str)):
             raise ValueError(f"Invalid {field} rule")
         yield rule

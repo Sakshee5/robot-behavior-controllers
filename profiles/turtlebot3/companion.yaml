@@ -28,6 +28,23 @@ settings:
       y: -0.5
       yaw: 0.0
 
+delegations:
+  - source: voice_session
+    targets:
+      - set_reminder
+      - list_reminders
+      - cancel_reminder
+      - search_music
+      - play_music
+      - remember_place
+      - list_places
+      - where_am_i
+      - go_to_place
+      - return_home
+      - visit_places
+      - deliver_message
+      - patrol
+
 loans:
   - lender: voice_session
     borrower: [play_music, deliver_message]

@@ -11,7 +11,6 @@ SPEC = launch_service(
     handler=Scheduler,
     communication=Communication(
         provides=REMINDER_SERVICE,
-        delegates=("point_at_object",),
         emits={
             "idle_motion_due": IDLE_EVENT,
             "reminder_due": DUE,

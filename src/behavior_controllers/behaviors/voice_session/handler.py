@@ -16,9 +16,8 @@ class VoiceSession(BehaviorHandler):
         if not self.microphone.get("ordered"):
             raise BehaviorFailure("ordered_audio_required")
         self.lent = False
-        self.pending_face = None
-        self.pending_object = None
-        self.reminders = deque(maxlen=64)
+        self.pending_notices = {}
+        self.messages = deque(maxlen=64)
         self.just_woke = self.ctx.runtime.rest.mode == "waking"
         self.retries = 0
         self.connect()
@@ -44,12 +43,11 @@ class VoiceSession(BehaviorHandler):
 
     def poll(self):
         for observation in self.ctx.observations():
-            if observation.event == "reminder_due":
-                self.reminders.append(observation.payload)
-            if observation.event == "face_alert":
-                self.pending_face = observation.observed_at
-            if observation.event == "object_follow_started" and observation.source == "follow_object":
-                self.pending_object = observation
+            if "message" in observation.payload:
+                # Spoken messages survive a speaker loan. Transient observations coalesce.
+                self.messages.append((observation.event, observation.payload["message"]))
+            else:
+                self.pending_notices[observation.source, observation.event] = observation
         if not self.worker.active():
             if self.ctx.accepting_requests and self.retries < self.configuration["reconnects"]:
                 self.retries += 1
@@ -77,20 +75,21 @@ class VoiceSession(BehaviorHandler):
         if self.just_woke and self.ctx.runtime.rest.mode == "awake":
             self.tools.commentary({"event": "woke_up"})
             self.just_woke = False
-        if not self.lent and self.reminders:
-            self.tools.commentary({"event": "reminder_due", "message": self.reminders.popleft()["message"]})
-        if self.pending_face is not None:
-            if 0 <= self.ctx.clock() - self.pending_face <= self.configuration["max_face_age_s"]:
-                self.tools.commentary({"event": "face_alert", "speaker_available": not self.lent})
-            self.pending_face = None
-        if self.pending_object is not None:
-            notice, self.pending_object = self.pending_object, None
-            follow = self.tools.automatic_follow(notice.source_run_id)
-            if (follow and follow.phase == "RUNNING"
-                    and 0 <= self.ctx.clock() - notice.observed_at <= self.configuration["max_object_age_s"]):
-                self.tools.commentary({"event": "object_alert", "object": notice.payload["object"],
-                                       "behavior": follow.name, "run_id": follow.id, "status": "started",
-                                       "speaker_available": not self.lent})
+        if not self.lent and self.messages:
+            event, message = self.messages.popleft()
+            self.tools.commentary({"event": event, "message": message})
+        for notice in self.pending_notices.values():
+            source = self.ctx.runtime.active.get(notice.source_run_id)
+            if (not source or source.cancel_reason or source.phase != "RUNNING"
+                    or not 0 <= self.ctx.clock() - notice.observed_at <= self.configuration["max_notice_age_s"]):
+                continue
+            schema = source.spec.communication.emits[notice.event]
+            data = {"event": notice.event, "speaker_available": not self.lent,
+                    "description": schema.get("description", source.spec.description), "payload": notice.payload}
+            if not source.spec.launch:
+                data.update(behavior=source.name, run_id=source.id)
+            self.tools.commentary(data)
+        self.pending_notices.clear()
         if self.ctx.accepting_requests:
             self.tools.service()
 
@@ -102,4 +101,5 @@ class VoiceSession(BehaviorHandler):
                 self.worker.close()
                 # Drop buffered audio, pending tool calls and the old conversation.
                 self.worker = self.tools = self.audio = None
-                self.reminders.clear()
+                self.messages.clear()
+                self.pending_notices.clear()

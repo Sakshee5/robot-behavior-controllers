@@ -12,7 +12,7 @@ Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a 
 
 One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.
 
-**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to [`voice_session.communication.delegates`](../src/behavior_controllers/behaviors/voice_session/behavior.py). For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
+**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to the `voice_session` targets under `delegations` in each [controller profile](../profiles/). Describe what the behavior does, when it finishes and what results the caller can use. Declare `VOLUNTEERED` alongside `EXPLICIT` if the planner may suggest it unprompted. For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
 
 ## Choose the smallest implementation
 
@@ -295,7 +295,17 @@ An emitted event starts an independent root on a controller dispatch pass. It do
 
 An ongoing handler can declare `communication=Communication(listens=(on_event("face_alert"),))` separately from its start triggers. Drain `self.ctx.observations()` in `poll()`, including during suspension. The inbox retains 64 recent observations. Each includes an event name, source, source run ID, capture time, payload and causal path. One matching observation is delivered per active run. Queued observations expire with the run.
 
-A launch service declares `communication.delegates` as an allowlist. `self.ctx.commands()` intersects it with enabled explicit behaviors. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id, requested=False)`. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. An equivalent reused run remains under the original caller's control. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
+A profile grants a launch service access to independent commands. The resolver checks both ends and exports the targets in `communication.delegates`. The service discovers them with `self.ctx.commands()`.
+
+```yaml
+delegations:
+  - source: voice_session
+    targets: [acknowledge, set_reminder]
+  - source: scheduler
+    targets: [point_at_object]
+```
+
+Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id, requested=False)`. Read `ticket.receipt()` on later ticks. It returns `None` until dispatch. The new root has independent claims, a source run ID and a call ID. An equivalent reused run remains under the original caller's control. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
 
 ### Start a behavior after an idle period
 

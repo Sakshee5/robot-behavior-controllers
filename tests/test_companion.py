@@ -57,7 +57,7 @@ class CompanionTests(unittest.TestCase):
                 "remember_place", "list_places", "where_am_i", "go_to_place", "return_home",
                 "visit_places", "patrol", "deliver_message",
             })
-            self.assertEqual(set(tools.definitions), {"run_behavior", "cancel_run"})
+            self.assertEqual(set(tools.definitions), {"run_behavior", "list_active_runs", "get_run", "cancel_run"})
             self.assertNotIn('"cue"', json.dumps(tools.definitions))
             self.assertNotIn('"sway"', json.dumps(tools.definitions))
             instructions = session_start(tools, 24000)["session"]["instructions"]
@@ -98,7 +98,7 @@ class CompanionTests(unittest.TestCase):
                 "audio.output": {music.id: "write"},
                 "base.motion": {motion["run_id"]: "write"},
             })
-            self.assertEqual(len(voice.handler.reminders), 1)
+            self.assertEqual(len(voice.handler.messages), 1)
             self.assertEqual(state["reminder_notices"][-1]["message"], "Water")
             tools.requests.put([{"name": "cancel_run", "call_id": "stop", "arguments": json.dumps({
                 "run_id": music.id, "user_requested": True,

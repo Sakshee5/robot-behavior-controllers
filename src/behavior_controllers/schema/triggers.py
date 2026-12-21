@@ -12,6 +12,7 @@ class Trigger:
 
 LAUNCH = Trigger("launch")
 EXPLICIT = Trigger("explicit")
+VOLUNTEERED = Trigger("volunteered")
 CHILD = Trigger("child")
 
 

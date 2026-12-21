@@ -108,8 +108,6 @@ class PlaceCommand(BehaviorHandler):
 
 class Remember(PlaceCommand):
     def poll(self):
-        if not self.ctx.run.requested:
-            raise BehaviorFailure("direct_request_required")
         return self.places.remember(**self.arguments)
 
 

@@ -84,8 +84,8 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.start("remember_place", name="Desk")["status"], "SUCCESS")
         self.pose.update(x=-2.0, yaw=0.0)
 
-    def send(self, action, call_id, requested=True, **args):
-        self.call("run_behavior", call_id, name=action, arguments=args, user_requested=requested)
+    def send(self, action, call_id, requested=True, wait=False, **args):
+        self.call("run_behavior", call_id, name=action, arguments=args, user_requested=requested, wait_for_completion=wait)
 
     def call(self, tool, call_id, **values):
         item = {"type": "function_call", "name": tool, "call_id": call_id, "arguments": json.dumps(values)}
@@ -109,14 +109,14 @@ class PlacesTests(unittest.TestCase):
         self.rt.close()
         self.runtime()
         self.pose.update(x=-2, yaw=0)
-        self.send("go_to_place", "trip", name="my desk")
+        self.send("go_to_place", "trip", wait=True, name="my desk")
         self.assertNotIn("trip", self.outputs())
         self.assertEqual(self.goal["yaw"], 1.2)
         self.arrive()
         self.rt.tick()
         self.assertEqual(self.outputs()["trip"]["result"]["destination"], "My Desk")
         self.assertTrue(self.start("where_am_i")["result"]["at"])
-        self.send("return_home", "home")
+        self.send("return_home", "home", wait=True)
         self.assertEqual(self.goal["x"], -2)
         self.arrive()
         self.rt.tick()
@@ -131,13 +131,13 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.start("list_places")["result"]["names"], ["home"])
 
     def test_duplicate_tool_call_and_failed_arrival(self):
-        self.send("return_home", "trip")
+        self.send("return_home", "trip", wait=True)
         self.handle.poll.return_value = {"status": "failed"}
-        self.send("return_home", "trip")
+        self.send("return_home", "trip", wait=True)
         self.assertEqual(self.outputs()["trip"]["status"], "FAILED")
         self.nav.start.assert_called_once()
 
-    def test_save_rejected_in_trip_batch_even_if_trip_fails_preflight(self):
+    def test_each_call_is_validated_independently_when_a_peer_fails_preflight(self):
         self.tools.requests.put([
             {"name": "run_behavior", "call_id": call_id, "arguments": json.dumps({
                 "name": action, "arguments": {"name": "unknown"}, "user_requested": True,
@@ -146,8 +146,10 @@ class PlacesTests(unittest.TestCase):
         ])
         self.rt.tick()
         self.rt.tick()
-        self.assertEqual(self.outputs()["save"]["status"], "FAILED")
-        self.assertEqual(self.start("list_places")["result"]["names"], ["home"])
+        results = self.outputs()
+        self.assertEqual(results["trip"]["status"], "FAILED")
+        self.assertEqual(results["save"]["status"], "SUCCESS")
+        self.assertEqual(self.start("list_places")["result"]["names"], ["home", "unknown"])
 
     def test_pose_quality_replacement_and_map_isolation(self):
         self.teach()
@@ -193,7 +195,7 @@ class PlacesTests(unittest.TestCase):
         self.teach()
         self.send("patrol", "route", places=["desk", "home"])
         patrol = self.outputs()["route"]["run_id"]
-        self.send("deliver_message", "delivery", destination="home", message="Dinner")
+        self.send("deliver_message", "delivery", wait=True, destination="home", message="Dinner")
         self.assertEqual(self.rt.get(patrol)["phase"], "SUSPENDED")
         notice = self.tools.replies.get_nowait()
         self.assertEqual(notice["type"], "session.commentary.append")
@@ -208,20 +210,45 @@ class PlacesTests(unittest.TestCase):
         self.assertFalse(self.rt.resources.snapshot().get("base.motion"))
         self.assertEqual(self.nav.start.call_count, 2)
 
-    def test_voice_cannot_cancel_studio_or_previous_session_trips(self):
+    def test_direct_stop_of_studio_and_previous_session_trips(self):
         studio = self.start("navigate_to", x=-1, y=0)["run_id"]
+        self.call("list_active_runs", "list")
+        runs = self.outputs()["list"]["result"]["runs"]
+        self.assertEqual([r["run_id"] for r in runs], [studio])
+        self.call("cancel_run", "volunteer", run_id=studio)
+        self.assertEqual(self.outputs()["volunteer"]["status"], "FAILED")
         self.call("cancel_run", "stop-studio", run_id=studio, user_requested=True)
-        self.assertEqual(self.outputs()["stop-studio"]["status"], "FAILED")
-        self.assertEqual(self.rt.get(studio)["status"], "RUNNING")
-        self.rt.cancel(studio)
+        self.assertEqual(self.outputs()["stop-studio"]["status"], "CANCELLED")
+        self.call("get_run", "inspect", run_id=studio)
+        self.assertEqual(self.outputs()["inspect"]["status"], "CANCELLED")
         self.send("return_home", "home")
-        trip = self.rt.by_name("return_home").id
+        trip = self.outputs()["home"]["run_id"]
         self.rt.by_name("voice_session").handler.connect()
         self.tools = self.rt.by_name("voice_session").handler.tools
+        self.call("cancel_run", "auto-old", run_id=trip)
+        self.assertEqual(self.outputs()["auto-old"]["status"], "FAILED")
         self.call("cancel_run", "stop-old", run_id=trip, user_requested=True)
-        self.assertEqual(self.outputs()["stop-old"]["status"], "FAILED")
-        self.assertEqual(self.rt.get(trip)["status"], "RUNNING")
-        self.assertEqual(self.rt.cancel(trip)["status"], "CANCELLED")
+        self.assertEqual(self.outputs()["stop-old"]["status"], "CANCELLED")
+
+    def test_nonblocking_trip_and_save_during_motion(self):
+        self.send("return_home", "start")
+        trip = self.outputs()["start"]
+        self.assertEqual(trip["status"], "RUNNING")
+        self.send("remember_place", "early", name="Desk")
+        self.assertEqual(self.outputs()["early"]["reason"], "base_moving")
+        self.arrive()
+        self.rt.tick()
+        self.call("get_run", "check", run_id=trip["run_id"])
+        self.assertEqual(self.outputs()["check"]["result"]["destination"], "home")
+        self.send("remember_place", "save", name="Desk")
+        self.assertEqual(self.outputs()["save"]["status"], "SUCCESS")
+
+    def test_launch_services_and_unknown_runs_are_protected(self):
+        for name in ("voice_session", "scheduler", "named_places", "unknown"):
+            run = self.rt.by_name(name)
+            self.call("cancel_run", name, run_id=run.id if run else "unknown", user_requested=True)
+            self.assertEqual(self.outputs()[name]["status"], "FAILED")
+        self.assertTrue(self.rt.ready)
 
     def test_failed_detour_returns_base_to_active_patrol(self):
         self.teach()
@@ -336,7 +363,7 @@ class PlacesTests(unittest.TestCase):
         future = Future()
         future.set_exception(RuntimeError("renderer unavailable"))
         pool.return_value.submit.return_value = future
-        self.send("deliver_message", "delivery", destination="home", message="Dinner")
+        self.send("deliver_message", "delivery", wait=True, destination="home", message="Dinner")
         self.arrive()
         self.rt.tick()
         self.rt.tick()

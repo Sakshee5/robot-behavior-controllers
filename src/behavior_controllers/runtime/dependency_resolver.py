@@ -57,6 +57,7 @@ class Binding:
 class ResolvedBehavior:
     spec: Behavior
     resources: ResolvedResources = field(init=False)
+    delegates: list[str] = field(default_factory=list)
     bindings: dict[str, Binding] = field(default_factory=dict)
     services: set[str] = field(default_factory=set)
     children: set[str] = field(default_factory=set)
@@ -68,6 +69,7 @@ class ResolvedBehavior:
         """Keep the authored groups and attach resolution to each interface."""
         data = {"schema_version": SCHEMA_VERSION, **describe(self.spec)}
         data["resources"] = asdict(self.resources)
+        data["communication"]["delegates"] = list(self.delegates)
         try:
             validate_payload(self.spec.interface.arguments, {}, defaults=True)
         except (TypeError, ValueError):
@@ -193,7 +195,7 @@ def resolve_arguments(entry, entries):
             service, action = field.pop("x-requires-delegate")
             if service not in entry.services:
                 raise ValueError(f"{spec.name}: undeclared service {service}")
-            if action not in entries[service].spec.communication.delegates:
+            if action not in entries[service].delegates:
                 continue
         resolved[name] = field
     if fields != resolved:
@@ -201,7 +203,7 @@ def resolve_arguments(entry, entries):
         entry.spec = replace(spec, interface=replace(spec.interface, arguments=arguments))
 
 
-def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupts=(), settings=None):
+def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loans=(), interrupts=(), settings=None):
     names = set(names)
     if settings is None:
         settings = {}
@@ -300,14 +302,17 @@ def resolve(robot, names, catalog, adapters, checks=None, *, loans=(), interrupt
                     errors.append(f"{prefix}: failed {check.kind} check")
     if errors:
         raise ValueError("\n".join(errors))
-    # Keep the catalog allowlist intact. The resolved plan, tools and exports
-    # should all describe the same callable subset for this deployment.
-    explicit = {name for name, entry in entries.items() if EXPLICIT in entry.spec.activation.triggers}
-    for entry in entries.values():
-        communication = entry.spec.communication
-        if communication.delegates:
-            enabled = tuple(name for name in communication.delegates if name in explicit)
-            entry.spec = replace(entry.spec, communication=replace(communication, delegates=enabled))
+    # Resolve permissions before exposing arguments that depend on a delegate.
+    for source, target in delegations:
+        caller, action = entries.get(source), entries.get(target)
+        prefix = f"Delegation {source} -> {target}"
+        if caller is None or not caller.spec.launch or caller is action:
+            raise ValueError(f"{prefix}: expected a distinct enabled launch service as source")
+        if action is None or EXPLICIT not in action.spec.activation.triggers:
+            raise ValueError(f"{prefix}: expected an enabled explicit target")
+        if target in caller.delegates:
+            raise ValueError(f"{prefix}: duplicate delegation")
+        caller.delegates.append(target)
     for entry in entries.values():
         resolve_arguments(entry, entries)
     try:

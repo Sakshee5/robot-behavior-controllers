@@ -11,7 +11,7 @@ from ...schema.behavior import (
     settings,
 )
 from ...schema.dependencies import Dependencies
-from ...schema.triggers import EXPLICIT, on_event
+from ...schema.triggers import EXPLICIT, VOLUNTEERED, on_event
 from ..helpers.face_target import FACE_PRECONDITIONS, FACES
 from ..helpers.playback import playback
 from .handler import GreetPerson
@@ -20,7 +20,7 @@ SPEC = Behavior(
     name="greet_person",
     description="Turn toward a person, greet them and return to neutral. Requires one fresh face detection.",
     execution=Execution(handler=GreetPerson),
-    activation=Activation(triggers=(EXPLICIT, on_event("face_alert", source="detect_face"))),
+    activation=Activation(triggers=(EXPLICIT, VOLUNTEERED, on_event("face_alert", source="detect_face"))),
     interface=Interface(
         failures={
             "stale_face": "The face observation is too old.",
