@@ -14,7 +14,7 @@ That’s what makes it possible to add a gesture without changing the music play
 
 **Every behavior follows the same rules for starting, running, sharing resources and exiting.** The declaration says what a behavior needs. The handler or child steps do the work. The profile says how behaviors may interact. The controller enforces those rules, whatever robot is connected.
 
-Try the [Clockwork example](docs/behavior-contract.md#try-the-contract-without-a-robot) with `uv run python -m examples.clockwork`. It runs entirely in memory. Watch one [template behavior](examples/clockwork/template.py) lend a motor, resume and then get interrupted.
+Start with the [behavior template](template/) and the [handler contract](docs/behavior-contract.md#handler-contract) to add a task.
 
 [Quick start](#run-coordinated-behaviors) · [How it works](#how-behaviors-share-a-robot) · [Connect another robot](#how-another-robot-fits-in) · [Explore the docs](#explore-the-docs)
 

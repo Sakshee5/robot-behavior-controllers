@@ -16,9 +16,10 @@ from behavior_controllers.schema.behavior import Concurrency, Execution, Lifecyc
 from behavior_controllers.schema.composition import Call, Condition
 from behavior_controllers.schema.resources import ResourcePolicy, Resources
 
-from examples.clockwork import CATALOG, PROFILE, plan
-from examples.clockwork.robot import Clockwork
-from examples.clockwork.template import SPEC, Template
+from clockwork import CATALOG, PROFILE, plan
+from clockwork.robot import Clockwork
+from template import SPEC
+from template.handler import Template
 
 
 class ClockworkTests(unittest.TestCase):
@@ -39,7 +40,8 @@ class ClockworkTests(unittest.TestCase):
         # A separate interpreter catches imports hidden by other test modules.
         code = """
 import sys
-from examples.clockwork.__main__ import main
+sys.path.insert(0, "tests")
+from clockwork.__main__ import main
 main()
 assert 'behavior_controllers.behaviors' not in sys.modules
 assert 'behavior_controllers.scheduling.reminders' not in sys.modules
@@ -167,6 +169,30 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
         self.assertNotIn("finalizing", invalid["events"])
         self.assertEqual(rt.get(run["run_id"])["phase"], "RUNNING")
 
+    def test_interruption_disables_reuse_before_cleanup(self):
+        rt = self.runtime()
+        wind = rt.start("wind")["run_id"]
+        ctx = rt.ready_producer("timekeeper").ctx
+        halt = ctx.request("halt", {}, "stop", requested=True)
+        retry = rt.start("wind")  # Dispatches halt before admitting the new request.
+        self.assertEqual(halt.receipt()["phase"], "ACQUIRING")
+        self.assertNotEqual(retry["run_id"], wind)
+        self.assertEqual(retry["reason"], "already_running")
+        self.assertNotIn("reuse", rt.get(wind)["events"])
+        rt.tick()
+        self.assertEqual(rt.get(wind)["status"], "CANCELLED")
+        self.assertEqual(rt.get(wind)["reason"], "interrupted")
+        self.assertEqual(halt.receipt()["status"], "SUCCESS")
+        self.assertEqual(rt.start("wind")["phase"], "RUNNING")
+
+    def test_suspended_lender_is_still_reusable(self):
+        rt = self.runtime()
+        wind = rt.start("wind")["run_id"]
+        rt.start("detour")
+        retry = rt.start("wind")
+        self.assertEqual(retry["phase"], "SUSPENDED")
+        self.assertEqual(retry["run_id"], wind)
+
     def test_queue_and_replace(self):
         rt = self.runtime(
             wind=replace(SPEC, concurrency=Concurrency(policy="queue")),
@@ -273,6 +299,18 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
         self.assertFalse(self.robot.asleep)
         self.assertIs(rt.ready_producer("display"), display)
         self.assertTrue(display.ready())
+
+    def test_only_pausable_launch_compositions_conflict_with_rest(self):
+        display = replace(CATALOG["display"], execution=Execution(type="ongoing", composition=Call("bell")))
+        catalog = {**CATALOG, "display": display}
+        deployment = profile(PROFILE)
+        with self.assertRaisesRegex(ValueError, "display.*composition.*rest"):
+            plan_from_profile(deployment, [self.robot], catalog=catalog)
+        # The same composition is legal without a rest controller or if it stays active.
+        awake = replace(deployment, names=tuple(n for n in deployment.names if n != "power_down"))
+        plan_from_profile(awake, [self.robot], catalog=catalog)
+        catalog["display"] = replace(display, execution=replace(display.execution, continue_during_rest=True))
+        plan_from_profile(deployment, [self.robot], catalog=catalog)
 
     def test_role_validation_uses_declarations(self):
         deployment = replace(profile(PROFILE), sleep=SleepWindow(enabled=True))

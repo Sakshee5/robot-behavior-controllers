@@ -236,6 +236,33 @@ class OptionalFeaturesTests(unittest.TestCase):
         self.assertEqual(plan.entries["set_light"].spec.interface.arguments, light["parameters"])
         provider.open.assert_not_called()
 
+    def test_capture_can_wait_for_a_fresh_frame_and_times_out_if_stalled(self):
+        camera = device("camera", "lens", operations={"capture_frame": {
+            "input": schemas.EMPTY, "output": schemas.TIMESTAMPED_PNG, "claims": {"lens": "read"},
+        }})
+        session = Mock()
+        camera.open.return_value = nullcontext(session)
+        delayed, stalled = Mock(), Mock()
+        session.start.side_effect = [delayed, stalled]
+        snapshot = {"mime_type": "image/png", "data_base64": "aA==", "aspect": 1.0}
+        delayed.poll.side_effect = [
+            {"status": "running"}, {"status": "completed", "result": dict(snapshot, timestamp=11)},
+        ]
+        stalled.poll.return_value = {"status": "running"}
+        now = 10
+        with Runtime(*plan_for("fixture", ["capture_frame"], [camera]), clock=lambda: now) as rt:
+            first = rt.start("capture_frame")
+            self.assertEqual(first["phase"], "RUNNING")
+            now = 11
+            rt.tick()
+            self.assertEqual(rt.get(first["run_id"])["result"], snapshot)
+            second = rt.start("capture_frame")
+            now += 5
+            rt.tick()
+            self.assertEqual(rt.get(second["run_id"])["reason"], "execution_timeout")
+            stalled.cancel.assert_called_once_with()
+            self.assertFalse(rt.resources.snapshot()["lens"])
+
     def test_capture_consumes_the_result_once(self):
         camera = device("camera", "lens", operations={"capture_frame": {
             "input": schemas.EMPTY, "output": schemas.TIMESTAMPED_PNG, "claims": {"lens": "read"},

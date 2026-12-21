@@ -1,4 +1,4 @@
-"""Run with python -m examples.clockwork from the checkout."""
+"""Exercise the template in a fresh interpreter for test_clockwork."""
 
 from behavior_controllers.runtime.controller import Runtime
 

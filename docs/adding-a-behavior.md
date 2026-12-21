@@ -4,23 +4,13 @@ Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a 
 
 ## Start from a working template
 
-Run `uv run python -m examples.clockwork` in the checkout. Copy the [template](../examples/clockwork/template.py) for a task with progress, loans and an optional effect. For a simple task, keep only the hooks you need. The [handler contract](behavior-contract.md#handler-contract) gives their order and guarantees.
+Copy [template/](../template/) into `src/behavior_controllers/behaviors/<your_name>/`. It has the same layout as the built-in behaviors.
 
-To start with a completely separate catalog, pass your own mapping of names to declarations. The same path accepts an optional `checks` mapping of custom dependency kinds to validators.
+1. Edit [behavior.py](../template/behavior.py) to name the behavior and declare its triggers, arguments, adapter operations and lifecycle checks.
+2. Edit [handler.py](../template/handler.py) to drive the work. Replace `turn` and `shine` with your adapter operations. Remove any hooks and dependencies you don't need. The [handler contract](behavior-contract.md#handler-contract) gives their order and guarantees.
+3. Keep [`__init__.py`](../template/__init__.py) to export `SPEC`, register the package in the [catalog](../src/behavior_controllers/behaviors/__init__.py) and enable the new name in your profile.
 
-```python
-from behavior_controllers.deployment import plan_from_profile
-from behavior_controllers.profiles import profile
-from behavior_controllers.runtime.controller import Runtime
-from examples.clockwork import CATALOG, PROFILE
-from examples.clockwork.robot import Clockwork
-
-plan, _ = plan_from_profile(profile(PROFILE), [Clockwork()], catalog=CATALOG)
-with Runtime(plan) as runtime:
-    print(runtime.start("wind", {"ticks": 1})["result"])
-```
-
-Omitting `catalog` selects the built-in behaviors. The [Clockwork tests](../tests/test_clockwork.py) demonstrate how to test your own profile independently.
+The template stays outside the shipped catalog. Its [tests](../tests/test_clockwork.py) run it against a small in-memory provider. For a separate catalog, use `plan_from_profile(deployment, providers, catalog=my_catalog)` and optionally supply a `checks` mapping of dependency kinds to validators.
 
 ## Decide where the work belongs
 

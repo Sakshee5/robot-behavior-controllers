@@ -391,10 +391,16 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
     resolve_interrupts(entries, interrupts)
     validate_launch_claims(entries)
     plan = ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)
-    if sum(entry.spec.execution.controls_rest for entry in entries.values()) > 1:
+    rest_controllers = sum(entry.spec.execution.controls_rest for entry in entries.values())
+    if rest_controllers > 1:
         raise ValueError("Only one behavior can control device rest")
     for entry in entries.values():
         execution = entry.spec.execution
+        # Device rest closes and restarts a service handler. A composition can
+        # leave a child operating the device while its parent is paused.
+        if (rest_controllers and entry.spec.launch and not execution.continue_during_rest
+                and execution.composition is not None):
+            raise ValueError(f"{entry.spec.name}: a launch composition cannot pause for device rest")
         if execution.continue_during_rest and entry.resources.required:
             raise ValueError(f"{entry.spec.name}: continuing during rest requires a device-free service")
         if execution.controls_rest or execution.continue_during_rest:

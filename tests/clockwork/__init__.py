@@ -13,7 +13,9 @@ from behavior_controllers.schema.composition import Call, sequence
 from behavior_controllers.schema.dependencies import Dependencies, all_sessions
 from behavior_controllers.schema.triggers import CHILD, EXPLICIT, on_event
 
-from .template import SHINE, SPEC, TURN, Template
+from template import SPEC
+from template.behavior import SHINE, TURN
+from template.handler import Template
 
 PROFILE = Path(__file__).with_name("demo.yaml")
 

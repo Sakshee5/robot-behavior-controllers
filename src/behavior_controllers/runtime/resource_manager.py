@@ -164,8 +164,7 @@ class ResourceManager:
 
     @staticmethod
     def _live_lender(owner):
-        return (owner.phase in (Phase.RUNNING, Phase.SUSPENDED) and owner.outcome is None
-                and not owner.cancel_reason and not owner.closed and not owner.children)
+        return owner.live and not owner.children
 
     def acquire(self, run):
         if run.parent:

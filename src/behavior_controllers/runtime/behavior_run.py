@@ -46,6 +46,12 @@ class BehaviorRun:
         return self.trigger == "explicit" or (self.trigger == "delegated" and self.origin.get("requested", False))
 
     @property
+    def live(self):
+        """Cancellation or failure can precede the transition to FINALIZING by one tick."""
+        return (self.phase in (Phase.RUNNING, Phase.SUSPENDED) and self.outcome is None
+                and not self.cancel_reason and not self.closed)
+
+    @property
     def in_exit(self):
         return self.phase in (Phase.FINALIZING, Phase.RECOVERING) or (
             self.parent is not None and self.parent.in_exit

@@ -545,6 +545,19 @@ class LaptopTests(LaptopTestCase):
         self.call("stop", {"run_id": follow["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(follow["run_id"])["status"], "CANCELLED")
 
+    def test_voice_cannot_reuse_follow_interrupted_in_the_same_batch(self):
+        args = {"object": "bottle"}
+        first = self.rt.start("follow_object", args)
+        ctx = self.voice.handler.ctx
+        neutral = ctx.request("neutral", {}, "one", requested=True)
+        follow = ctx.request("follow_object", args, "two", requested=True)
+        self.rt.tick()
+        self.assertEqual(neutral.receipt()["phase"], "ACQUIRING")
+        self.assertNotEqual(follow.receipt()["run_id"], first["run_id"])
+        self.assertEqual(follow.receipt()["reason"], "already_running")
+        self.rt.tick()
+        self.assertEqual(self.rt.get(first["run_id"])["reason"], "interrupted")
+
     def test_voice_can_stop_reused_studio_follow(self):
         args = {"object": "bottle"}
         root = self.rt.start("follow_object", args)

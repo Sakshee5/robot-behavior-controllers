@@ -4,28 +4,15 @@ A **capability** is something a robot can do. The adapter exposes it as a callab
 
 For a first walkthrough, see [The lifecycle of a behavior](lifecycle.md). To implement one, see [Adding a new behavior](adding-a-behavior.md). For the transport and resource names, see [adapter v1](adapter-v1.md).
 
-## Try the contract without a robot
+## Test the contract without hardware
 
-From the repository root, run the example and its tests.
+The [template declaration](../template/behavior.py) and [handler](../template/handler.py) are used directly in the [contract tests](../tests/test_clockwork.py). Run them from the repository root.
 
 ```powershell
-uv run python -m examples.clockwork
 uv run python -m unittest discover -s tests -p test_clockwork.py -v
 ```
 
-Clockwork is a fictional robot with a winding key and a light. Its [adapter](../examples/clockwork/robot.py) rejects a second writer on either output. It needs no devices, model files, server or API key. Its [profile](../examples/clockwork/demo.yaml) and [catalog](../examples/clockwork/__init__.py) are independent of the shipped robot profiles.
-
-Follow the same `wind` run throughout the demo.
-
-| Action | What happens to `wind` | Why |
-| --- | --- | --- |
-| Start | Turns the key and lights the bulb | Motion is required and light is optional. |
-| Flash | Keeps turning, loses the bulb for one pass | A required write preempts the optional effect. The next request can get it back. |
-| Detour | Stops the drive and keeps its progress | The profile permits a loan. The original run keeps polling in `SUSPENDED`. |
-| Detour finishes | Restarts the drive on its next poll | The controller returns the key to the live lender. |
-| Halt | Closes and ends with `CANCELLED` and reason `interrupted` | The profile permits an interruption. This run will never resume. |
-
-All three motion declarations use [the same handler](../examples/clockwork/template.py). Their goals and permissions differ. To experiment, remove the loan from the example YAML and run the demo again. The detour will be refused with `resource_busy` and winding will continue.
+The [test profile](../tests/clockwork/demo.yaml) gives the same handler different roles. A detour borrows the motor and winding resumes when it returns. A halt interrupts winding and ends that run. A flash takes only the optional light, so winding continues. The [test provider](../tests/clockwork/robot.py) rejects a second writer on either output.
 
 ## Handler contract
 
@@ -54,7 +41,7 @@ Device rest pauses entire workers. A loan changes ownership of specific outputs 
 - A device-free launch service can set `continue_during_rest=True` to keep running. Its live dependencies must also stay active. Scheduled sleep requires such a service to emit an event that activates the rest controller. Resolution checks the declared relationship when building the profile plan.
 - Other launch services stop polling during rest. An already started service receives `close()` followed by `start()` on the same instance on wake. A service that boots paused waits for wake before its first start. Keep `close()` safe after a previous pause and during shutdown.
 
-Clockwork uses `power_down`, `timekeeper` and `display` to exercise these roles. Production profiles use the same rules for naps, reminders and camera workers.
+A service that pauses during device rest must use a handler. Closing a parent alone would leave its active children running. The resolver rejects a launch composition that would need to pause. Ordinary compositions and device-free services that continue during rest remain supported.
 
 ## Reading a declaration
 
@@ -244,7 +231,7 @@ resources:
 
 Read `dependencies.operations` to see which calls produced these claims. Each operation and stream has a `resolved` section containing `available`, `provider` and `claims`. When the adapter omits `sway`, its declaration remains visible with `available: false`, a null provider and empty claims. The `resources.optional` map is then empty. Playback still uses `stream_audio`.
 
-A **loan** temporarily transfers an exclusive write to a permitted borrower during admission. The lender and borrower see the same resource names under `lends_to` and `borrows_from`. An **interruption** cancels the entire conflicting owner. Both sides see the conflicting resources and `automatic` flag under `interrupts` and `interruptible_by`. Stopping an optional effect releases only that effect. Its handler can ask again later.
+A **loan** temporarily transfers an exclusive write to a permitted borrower during admission. The lender and borrower see the same resource names under `lends_to` and `borrows_from`. An **interruption** requests cancellation of the entire conflicting owner. That run immediately stops being eligible for reuse. It still counts toward the instance limit until cleanup releases its resources, so a duplicate can receive `already_running` during this interval. A healthy suspended lender remains eligible for reuse. Both sides see the conflicting resources and `automatic` flag under `interrupts` and `interruptible_by`. Stopping an optional effect releases only that effect. Its handler can ask again later.
 
 ## Resource ownership and concurrency
 

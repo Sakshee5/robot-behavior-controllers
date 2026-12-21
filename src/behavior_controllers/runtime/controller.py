@@ -202,7 +202,7 @@ class Runtime:
                     not previous.parent
                     and previous.name == name
                     and previous.key == run.key
-                    and previous.phase in (Phase.RUNNING, Phase.SUSPENDED)
+                    and previous.live
                 ):
                     previous.record("reuse")
                     return previous
