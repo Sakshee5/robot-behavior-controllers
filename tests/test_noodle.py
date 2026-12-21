@@ -229,7 +229,7 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(self.robot.speaker.stream.return_value.cancel.call_count, 2)
 
     def test_reminder_cue_uses_the_scene_at_delivery(self):
-        self.rt.reminders.clock = lambda: 1800000000 + self.now
+        self.rt.ready_producer("scheduler").output.clock = lambda: 1800000000 + self.now
         self.sample(0)
         cue = {"type": "point_at_object", "object": "potted plant"}
         args = {"message": "Check the soil", "schedule": {"type": "once", "after_s": 10}, "cue": cue}
@@ -245,7 +245,7 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(json.loads(notice["content"]), {"event": "reminder_due", "message": args["message"]})
 
     def test_reminder_without_cue_never_acts_on_the_message(self):
-        self.rt.reminders.clock = lambda: 1800000000 + self.now
+        self.rt.ready_producer("scheduler").output.clock = lambda: 1800000000 + self.now
         args = {"message": "Point at the bottle", "schedule": {"type": "once", "after_s": 10}}
         reply = self.call("speech", {"name": "set_reminder", "arguments": args})
         self.assertEqual(reply["status"], "SUCCESS", reply)
@@ -257,14 +257,14 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(json.loads(notice["content"])["message"], args["message"])
 
     def test_water_reminder_notifies_voice_while_follow_owns_motion(self):
-        self.rt.reminders.clock = lambda: 1800000000 + self.now
+        self.rt.ready_producer("scheduler").output.clock = lambda: 1800000000 + self.now
         values = {"name": "set_reminder", "arguments": {
             "message": "Water break", "schedule": {"type": "interval", "every_s": 7200},
             "cue": {"type": "point_at_object", "object": "bottle"}}}
         registered = self.call("schedule", values)
         self.assertEqual(registered["status"], "SUCCESS", registered)
         self.rt.start("follow_object", {"object": "bottle"})
-        self.rt.reminders.clock = lambda: 1800000000 + self.now + 7200
+        self.rt.ready_producer("scheduler").output.clock = lambda: 1800000000 + self.now + 7200
         self.rt.tick()
         self.rt.tick()
         self.assertEqual(self.rt.by_name("follow_object").phase, "RUNNING")

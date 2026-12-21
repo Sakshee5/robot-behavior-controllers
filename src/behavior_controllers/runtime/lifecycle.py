@@ -49,10 +49,10 @@ def work(run):
     spec = run.spec
     run.transition(Phase.PREPARING)
     run.category = Category.PRECONDITION
-    if run is run.runtime.rest.run:
-        yield from run.runtime.rest.suspend()
+    yield from run.runtime.rest.before_setup(run)
     yield from execute(run, spec.lifecycle.setup)
     check_preconditions(run, "before_execution")
+    run.runtime.rest.before_execution(run)
     run.transition(Phase.RUNNING)
     run.category = Category.INVARIANT
     check(spec.lifecycle.invariants, run.handler)
@@ -109,14 +109,9 @@ def finish(run):
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     try:
-        if run is run.runtime.rest.run:
-            run.runtime.rest.mode = "waking"
-            # A wake may arrive while the SDK is still closing devices.
-            if run.runtime.rest.transition is not None:
-                yield from run.runtime.rest.wait_device()
+        yield from run.runtime.rest.before_cleanup(run)
         yield from execute(run, spec.lifecycle.cleanup)
-        if run is run.runtime.rest.run:
-            yield from run.runtime.rest.resume()
+        yield from run.runtime.rest.after_cleanup(run)
     except Exception as exc:  # noqa: BLE001 - always drain children and verify postconditions
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run)

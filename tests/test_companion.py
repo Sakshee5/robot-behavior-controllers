@@ -83,7 +83,7 @@ class CompanionTests(unittest.TestCase):
             self.assertIn("set_reminder", instructions)
             self.assertNotIn("navigate_to", instructions)
             self.assertNotIn("point_at_object", instructions)
-            self.assertIsNone(rt.reminders.path)
+            self.assertIsNone(rt.ready_producer("scheduler").output.path)
             args = {"message": "Water", "schedule": {"type": "once", "after_s": 2}}
             invalid = rt.start("set_reminder", dict(args, cue={"type": "point_at_object", "object": "bottle"}))
             self.assertEqual(invalid["category"], "VALIDATION_FAILURE")
@@ -92,7 +92,7 @@ class CompanionTests(unittest.TestCase):
             })}])
             for _ in range(3):
                 rt.tick()
-            self.assertEqual(rt.reminders.listing()[0]["message"], "Water")
+            self.assertEqual(rt.ready_producer("scheduler").output.listing()[0]["message"], "Water")
             motion = rt.start("navigate_to", {"x": -1, "y": -.5})
             tools.requests.put([{"name": "run_behavior", "call_id": "song", "arguments": json.dumps({
                 "name": "play_music", "arguments": music_selection(self, rt),
@@ -134,4 +134,4 @@ class CompanionTests(unittest.TestCase):
                     if content.get("event") == "reminder_due":
                         replies.append(content)
             self.assertEqual(replies, [{"event": "reminder_due", "message": "Water"}])
-            self.assertFalse(rt.reminders.listing())
+            self.assertFalse(rt.ready_producer("scheduler").output.listing())

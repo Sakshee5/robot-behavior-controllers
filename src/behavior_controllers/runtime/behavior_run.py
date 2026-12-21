@@ -35,6 +35,7 @@ class BehaviorRun:
         self.optional_errors = {}
         self.closed = False
         self.paused = False
+        self.rest_reason = None
         self.handler_started = False
         self.started_at = runtime.clock()
         self.started_at_unix = time()

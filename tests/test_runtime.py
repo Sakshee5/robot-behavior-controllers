@@ -80,7 +80,7 @@ class ProfileTests(OfflineTestCase):
     def test_default_detector_and_model_override(self):
         robot = "lamp_noodle"
         providers = [robot_adapter(robot)]
-        with patch.object(Path, "is_file", return_value=True), patch("behavior_controllers.deployment.Yolo26") as load:
+        with patch.object(Path, "is_file", return_value=True), patch("behavior_controllers.behaviors.detect_objects.model.Yolo26") as load:
             for override in (None, Path("custom.onnx")):
                 _, factory = plan_for(robot, ["detect_objects"], providers, model=override)
                 factory()

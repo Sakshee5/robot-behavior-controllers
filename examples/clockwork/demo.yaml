@@ -1,0 +1,13 @@
+# Fictional robot with two independent outputs. No production catalog entries.
+behaviors: [wind, detour, halt, flash, bell, signal, echo, announce, timekeeper, display, power_down]
+settings:
+  detour: {ticks: 3}
+loans:
+  - lender: wind
+    borrower: detour
+interrupts:
+  - requester: halt
+    owner: [wind, detour]
+delegations:
+  - source: timekeeper
+    targets: [detour, halt, signal]

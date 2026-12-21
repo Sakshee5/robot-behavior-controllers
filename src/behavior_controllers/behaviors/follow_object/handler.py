@@ -60,7 +60,7 @@ class Follow(BehaviorHandler):
 
     def start(self):
         self.lent = False
-        self.announce = self.ctx.run.origin.get("trigger_event") == "object_alert"
+        self.announce = self.ctx.trigger_event == "object_alert"
 
     def steer(self, point):
         self.stop_operation()

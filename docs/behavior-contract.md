@@ -4,6 +4,58 @@ A **capability** is something a robot can do. The adapter exposes it as a callab
 
 For a first walkthrough, see [The lifecycle of a behavior](lifecycle.md). To implement one, see [Adding a new behavior](adding-a-behavior.md). For the transport and resource names, see [adapter v1](adapter-v1.md).
 
+## Try the contract without a robot
+
+From the repository root, run the example and its tests.
+
+```powershell
+uv run python -m examples.clockwork
+uv run python -m unittest discover -s tests -p test_clockwork.py -v
+```
+
+Clockwork is a fictional robot with a winding key and a light. Its [adapter](../examples/clockwork/robot.py) rejects a second writer on either output. It needs no devices, model files, server or API key. Its [profile](../examples/clockwork/demo.yaml) and [catalog](../examples/clockwork/__init__.py) are independent of the shipped robot profiles.
+
+Follow the same `wind` run throughout the demo.
+
+| Action | What happens to `wind` | Why |
+| --- | --- | --- |
+| Start | Turns the key and lights the bulb | Motion is required and light is optional. |
+| Flash | Keeps turning, loses the bulb for one pass | A required write preempts the optional effect. The next request can get it back. |
+| Detour | Stops the drive and keeps its progress | The profile permits a loan. The original run keeps polling in `SUSPENDED`. |
+| Detour finishes | Restarts the drive on its next poll | The controller returns the key to the live lender. |
+| Halt | Closes and ends with `CANCELLED` and reason `interrupted` | The profile permits an interruption. This run will never resume. |
+
+All three motion declarations use [the same handler](../examples/clockwork/template.py). Their goals and permissions differ. To experiment, remove the loan from the example YAML and run the demo again. The detour will be refused with `resource_busy` and winding will continue.
+
+## Handler contract
+
+A declaration chooses one main implementation, either a handler or a composition. A handler inherits [BehaviorHandler](../src/behavior_controllers/runtime/handler.py). Override only the methods needed. An optional [Lender](../src/behavior_controllers/runtime/handler.py) implements both resource hooks. Resolution validates synchronous call signatures before opening devices. Use short callbacks so other runs can advance.
+
+| Hook | Controller guarantee | Handler responsibility |
+| --- | --- | --- |
+| `prepare(arguments)` | Arguments are validated. Resources have yet to be granted. | Read inputs, initialize local state and return the reuse key. Rejected and reused candidates can be discarded without `close()`. |
+| `refresh()` | Called once before any late preconditions, after setup. | Refresh observations while keeping the reuse key stable. |
+| `start()` | Required claims, setup, late checks and entry invariants have succeeded. | Start the work. A paused launch service can start again on wake. |
+| `poll()` | May run immediately after start and while lending. | Return `None` to continue, a result dictionary to finish, or raise `BehaviorFailure` to fail. Immediate work must finish on its first poll. |
+| `ready()` | Checked for launch services at startup, wake and dependency use. | Report readiness quickly. Services declaring a live output expose it as `output`. |
+| `suspend(resources)` | A permitted transfer is being prepared. | Save progress and synchronously stop writes to these keys. The argument is a frozen set. |
+| `resume(resources)` | These keys have returned or a transfer is rolling back. | Restore only those keys. A lender may finish or be cancelled without seeing a return. |
+| `close()` | Normal finalization of an acquired run closes the handler before declared cleanup. | Stop owned work even if setup or start failed. The base method stops `self.operation`. A paused launch service can also be closed off the controller thread during device rest. |
+
+A run owns cancellation. Calling `runtime.cancel(run_id)` requests an exit. A handler's own helpers such as `steer()` are invisible to the controller. Calling `stop_operation()` cancels just the primary adapter handle and leaves the run alive. A composition runs its child tree in place of the main handler's start and poll loop.
+
+Use [BehaviorContext](../src/behavior_controllers/runtime/behavior_context.py) for controller access. For example, `ctx.trigger` identifies the start path, `ctx.requested` identifies a user request, and `ctx.trigger_event` identifies the initiating event. Use `ctx.request()` for profile-authorized delegations. An active launch service declaring `Communication(controls_runs=True)` can also call `ctx.active_runs()`, `ctx.get_run(id)` and `ctx.cancel_run(id)` for independent tasks. Launch services and children remain protected.
+
+### Device rest and resource loans
+
+Device rest pauses entire workers. A loan changes ownership of specific outputs while the lender keeps polling. The two mechanisms have separate declarations.
+
+- One independent root can set `Execution(controls_rest=True, handler=...)` and require `all_sessions("rest_control")`. It drains other independent tasks, pauses workers, puts providers to rest and runs its setup. Its exit restores providers and workers after cleanup. Use `ctx.set_rest_reason()` to report its current reason.
+- A device-free launch service can set `continue_during_rest=True` to keep running. Its live dependencies must also stay active. Scheduled sleep requires such a service to emit an event that activates the rest controller. Resolution checks the declared relationship when building the profile plan.
+- Other launch services stop polling during rest. An already started service receives `close()` followed by `start()` on the same instance on wake. A service that boots paused waits for wake before its first start. Keep `close()` safe after a previous pause and during shutdown.
+
+Clockwork uses `power_down`, `timekeeper` and `display` to exercise these roles. Production profiles use the same rules for naps, reminders and camera workers.
+
 ## Reading a declaration
 
 The [Behavior dataclass](../src/behavior_controllers/schema/behavior.py) defines the fields. A controller profile selects behaviors and optionally permits [resource loans](#resource-ownership-and-concurrency). A resolved plan combines those declarations with adapter manifests. Run `uv run behaviors check lamp_noodle/laptop` with the service running to inspect the plan without opening controller sessions. The same declarations are available through `GET /api/v1/actions`. The JSON describes conditions by reason and omits Python implementation code.
@@ -15,12 +67,12 @@ Pass all fields by keyword, including `name`. Every behavior declares `name` and
 | Group | What belongs here |
 |---|---|
 | `name`, `description` | Unique identifier and human-readable purpose. |
-| `execution` | Choose one `handler` class or `composition` tree. The `type` defaults to `finite`. An `immediate` handler must return a result on its first poll. Use `ongoing` for work that usually continues until stopped. |
+| `execution` | Choose one `handler` class or `composition` tree. The `type` defaults to `finite`. An `immediate` handler must return a result on its first poll. Use `ongoing` for work that usually continues until stopped. See [device rest](#device-rest-and-resource-loans) for service pause and restart policies. |
 | `activation.triggers` | Defaults to `(EXPLICIT,)`. Declare child calls and events explicitly. Launch services use `(LAUNCH,)` alone. |
 | `interface` | JSON schemas for `arguments` and the final `result`. Arguments default to an empty object with no extra properties. Top-level argument defaults are copied into each run. `failures` explains behavior-specific reason codes. |
 | `configuration` | `schema` holds constraints and defaults. `values` holds validated settings for this deployment. See [profile settings](adding-a-behavior.md#validate-settings-and-override-them). |
 | `dependencies` | Group SDK calls in `operations`, readable feeds in `streams`, live producers in `services`, previous runs in `results`, and shared-session or deployment checks in `checks`. See [optional operations](#optional-operations). |
-| `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. The resolved `delegates` list comes from the controller profile. |
+| `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. Launch services may declare `controls_runs` to inspect and cancel independent runs. The resolved `delegates` list comes from the controller profile. |
 | `resources.policy` | Choose whether to wait for busy resources and whether to yield to optional effects. Resolution adds claims and permissions. |
 | `concurrency` | `policy` handles duplicate starts. `max_instances` limits simultaneous runs of the same behavior. Defaults are `reject` and one instance. |
 | `lifecycle` | `preconditions`, `invariants` and `postconditions` are tuples of named predicates. `setup`, `cleanup` and `recovery` can call child behaviors with either main implementation. |

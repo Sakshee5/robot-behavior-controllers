@@ -1,34 +1,61 @@
-"""Handler hooks run on the controller thread and must return promptly."""
+"""Per-invocation contract. Hooks are synchronous and must return promptly.
 
+The controller owns cancellation and exit. Only device-wide rest may call
+close() off-loop, after pausing that worker. A wake reuses the same instance.
+"""
+
+from abc import abstractmethod
 from copy import deepcopy
+from typing import Protocol, runtime_checkable
 
 from ..schema.lifecycle import BehaviorFailure
 
 
+@runtime_checkable
+class Lender(Protocol):
+    """Optional structural interface, required only for a declared lender."""
+
+    @abstractmethod
+    def suspend(self, resources: frozenset[str]) -> None:
+        """Checkpoint progress and synchronously stop the affected writes before returning."""
+        ...
+
+    @abstractmethod
+    def resume(self, resources: frozenset[str]) -> None:
+        """Restore just these keys, including on rollback after partial suspension."""
+        ...
+
+
 class BehaviorHandler:
+    """Override only the hooks you need. Producers expose their live value as output."""
+
+    output: object
+
     def __init__(self, context, spec):
         self.ctx = context
         self.configuration = deepcopy(spec.configuration.values)
         self.operation = None
 
-    def prepare(self, arguments):
-        """Read-only validation. Return an identity key for reuse."""
+    def prepare(self, arguments: dict) -> object:
+        """Read-only validation and reuse key. Rejected or reused candidates get no close()."""
         return arguments
 
-    def refresh(self):
+    def refresh(self) -> None:
         """Refresh observations once before late preconditions, without changing the reuse key."""
 
-    def start(self):
-        pass
+    def start(self) -> None:
+        """Start after acquisition and setup. Pausable services can restart after close()."""
 
-    def poll(self):
-        """None means active. Return a dict (including {}) to complete."""
-        return
+    def poll(self) -> dict | None:
+        """Also called while lending. Return None to continue, a dict to finish, or raise to fail."""
+        return None
 
-    def ready(self):
+    def ready(self) -> bool:
+        """Report launch-service readiness at startup, after wake and for dependents."""
         return True
 
-    def close(self):
+    def close(self) -> None:
+        """Stop owned work even after partial setup, failed start or prior service pause."""
         self.stop_operation()
 
     def stop_operation(self):

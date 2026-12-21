@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
                     "catalog_id": self.server.catalog_id,
                     "ready": rt.ready,
                     "mode": rt.rest.mode,
-                    "rest_reason": rt.rest.run.handler.mode if rt.rest.run else None,
+                    "rest_reason": rt.rest.run.rest_reason if rt.rest.run else None,
                     "sleep_enabled": rt.sleep.window.enabled,
                     "temporary_wake": rt.sleep.override_until is not None,
                     "reminder_notices": rt.notices,

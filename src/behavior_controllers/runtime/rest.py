@@ -1,4 +1,4 @@
-"""Exclusive rest transitions. Keep the scheduler and controller loop alive."""
+"""Exclusive rest transitions. Coordinate provider sessions and declared launch-service policies."""
 from concurrent.futures import ThreadPoolExecutor
 
 from ..schema.lifecycle import BehaviorFailure, Phase
@@ -14,7 +14,7 @@ class RestControl:
 
     def configure(self):
         rt = self.runtime
-        if "rest" not in rt.plan.entries:
+        if rt.plan.rest_controller is None:
             return
         for key, session in rt.sessions.items():
             if not all(callable(getattr(session, name, None)) for name in ("set_rest", "adopt_rest")):
@@ -23,11 +23,22 @@ class RestControl:
         # Adopt every session before polling streams, even if the first is asleep.
         adopted = [session.adopt_rest() for session in rt.sessions.values()]
         self.booting_asleep = any(adopted) or rt.sleep.due()
+        if self.booting_asleep and not rt.plan.supports_scheduled_rest():
+            raise RuntimeError("Cannot adopt sleeping devices without an active service to trigger rest")
+
+    @staticmethod
+    def pausable(run):
+        return run.spec.launch and not run.spec.execution.continue_during_rest
+
+    def starts_paused(self, run):
+        return self.booting_asleep and self.pausable(run)
 
     def workers(self):
-        return [r for r in self.runtime.active.values() if r.spec.launch and r.name != "scheduler"]
+        return [r for r in self.runtime.active.values() if self.pausable(r)]
 
-    def drain(self, run):
+    def admit(self, run):
+        if not run.spec.execution.controls_rest:
+            return True
         if self.run is None:
             self.run = run
             self.mode = "entering_rest"
@@ -35,6 +46,26 @@ class RestControl:
         for other in others:
             other.cancel("interrupted")
         return not others
+
+    def before_setup(self, run):
+        if run is self.run:
+            yield from self.suspend()
+
+    def before_execution(self, run):
+        if run is self.run:
+            self.runtime.sleep.begin_rest()
+            self.mode = "asleep"
+
+    def before_cleanup(self, run):
+        if run is self.run:
+            self.mode = "waking"
+            # A wake may arrive while the SDK is still closing devices.
+            if self.transition is not None:
+                yield from self.wait_device()
+
+    def after_cleanup(self, run):
+        if run is self.run:
+            yield from self.resume()
 
     def suspend(self):
         # Pause polling before closing drivers. Do not interpret deliberate silence as a stale scene.
@@ -79,7 +110,6 @@ class RestControl:
         self.transition.result()
 
     def resume(self):
-        self.mode = "waking"
         if self.runtime.closing:
             return
         try:

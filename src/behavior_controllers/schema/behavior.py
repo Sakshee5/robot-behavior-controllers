@@ -16,6 +16,9 @@ class Execution:
     handler: type | None = None
     type: str = "finite"
     composition: Step | None = None
+    # Device-wide rest is independent of temporary resource loans.
+    controls_rest: bool = False
+    continue_during_rest: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -64,6 +67,7 @@ def seconds(default):
 @dataclass(frozen=True, kw_only=True)
 class Communication:
     provides: str = ""
+    controls_runs: bool = False
     emits: dict[str, dict] = field(default_factory=dict)
     listens: tuple[Trigger, ...] = ()
 
@@ -122,11 +126,11 @@ class Behavior:
         return LAUNCH in self.activation.triggers
 
 
-def launch_service(*, name, handler, **options):
+def launch_service(*, name, handler, continue_during_rest=False, **options):
     """Construct a singleton ongoing behavior started by the profile."""
     return Behavior(
         name=name,
-        execution=Execution(type="ongoing", handler=handler),
+        execution=Execution(type="ongoing", handler=handler, continue_during_rest=continue_during_rest),
         activation=Activation(triggers=(LAUNCH,)),
         **options,
     )

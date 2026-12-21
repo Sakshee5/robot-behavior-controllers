@@ -115,21 +115,11 @@ class BehaviorTools:
             ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=True)
             self.watching[call["call_id"]] = Invocation(ticket, values.get("wait_for_completion", False))
             return None
-        runtime = self.ctx.runtime
         if name == "list_active_runs":
-            return {"status": "SUCCESS", "result": {"runs": [
-                self.summary(run.receipt()) for run in runtime.active.values()
-                if not run.spec.launch and not run.parent
-            ]}}
-        run_id = values["run_id"]
-        try:
-            receipt = runtime.get(run_id)
-        except KeyError:
-            raise ValueError("Unknown run ID") from None
-        if receipt["parent_run_id"] or runtime.plan.entries[receipt["name"]].spec.launch:
-            raise ValueError("Choose an independent task")
-        if name == "cancel_run":
-            receipt = runtime.cancel(run_id)
+            runs = [self.summary(receipt) for receipt in self.ctx.active_runs()]
+            return {"status": "SUCCESS", "result": {"runs": runs}}
+        action = self.ctx.cancel_run if name == "cancel_run" else self.ctx.get_run
+        receipt = action(values["run_id"])
         return self.summary(receipt)
 
     def summary(self, receipt):

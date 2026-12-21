@@ -40,7 +40,7 @@ def distance(a, b):
 
 class NamedPlaces(BehaviorHandler):
     def start(self):
-        self.output = PlaceDirectory(self.ctx.runtime.data_dir, self.configuration,
+        self.output = PlaceDirectory(self.ctx.data_dir, self.configuration,
                                      lambda: self.ctx.latest("base.pose"), self.ctx.clock)
 
 

@@ -5,16 +5,15 @@ class Rest(BehaviorHandler):
     def prepare(self, arguments):
         self.mode = arguments["mode"]
         if self.mode == "sleep":
-            self.manual = self.ctx.runtime.rest.booting_asleep and not self.ctx.sleep.in_window()
-            if self.ctx.run.trigger != "event" or not (self.manual or self.ctx.sleep.due()) or "duration_s" in arguments:
+            self.manual = self.ctx.booting_asleep and not self.ctx.sleep.in_window()
+            if self.ctx.trigger != "event" or not (self.manual or self.ctx.sleep.due()) or "duration_s" in arguments:
                 raise ValueError("Sleep is controlled by the bedtime schedule")
-        elif not self.ctx.run.requested or "duration_s" not in arguments:
+        elif not self.ctx.requested or "duration_s" not in arguments:
             raise ValueError("A nap requires an explicit or delegated request and a duration")
         self.duration = arguments.get("duration_s")
+        self.ctx.set_rest_reason(self.mode)
 
     def start(self):
-        self.ctx.sleep.begin_rest()
-        self.ctx.runtime.rest.mode = "asleep"
         if self.mode == "nap":
             self.deadline = self.ctx.clock() + self.duration
 
@@ -26,6 +25,7 @@ class Rest(BehaviorHandler):
         # A nap overlapping bedtime continues without briefly reopening devices.
         if self.ctx.sleep.due():
             self.mode = "sleep"
+            self.ctx.set_rest_reason(self.mode)
             self.manual = False
             return
         return {"reason": "nap_completed" if self.mode == "nap" else "morning"}

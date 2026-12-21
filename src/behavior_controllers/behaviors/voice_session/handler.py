@@ -18,7 +18,7 @@ class VoiceSession(BehaviorHandler):
         self.lent = False
         self.pending_notices = {}
         self.messages = deque(maxlen=64)
-        self.just_woke = self.ctx.runtime.rest.mode == "waking"
+        self.just_woke = self.ctx.device_mode == "waking"
         self.retries = 0
         self.connect()
 
@@ -72,22 +72,22 @@ class VoiceSession(BehaviorHandler):
         if self.tools.speech.is_set():
             self.tools.speech.clear()
             self.ctx.sleep.activity()
-        if self.just_woke and self.ctx.runtime.rest.mode == "awake":
+        if self.just_woke and self.ctx.device_mode == "awake":
             self.tools.commentary({"event": "woke_up"})
             self.just_woke = False
         if not self.lent and self.messages:
             event, message = self.messages.popleft()
             self.tools.commentary({"event": event, "message": message})
         for notice in self.pending_notices.values():
-            source = self.ctx.runtime.active.get(notice.source_run_id)
-            if (not source or source.cancel_reason or source.phase != "RUNNING"
+            source = self.ctx.event_source(notice)
+            if (not source
                     or not 0 <= self.ctx.clock() - notice.observed_at <= self.configuration["max_notice_age_s"]):
                 continue
-            schema = source.spec.communication.emits[notice.event]
+            schema = source.communication.emits[notice.event]
             data = {"event": notice.event, "speaker_available": not self.lent,
-                    "description": schema.get("description", source.spec.description), "payload": notice.payload}
-            if not source.spec.launch:
-                data.update(behavior=source.name, run_id=source.id)
+                    "description": schema.get("description", source.description), "payload": notice.payload}
+            if not source.launch:
+                data.update(behavior=source.name, run_id=notice.source_run_id)
             self.tools.commentary(data)
         self.pending_notices.clear()
         if self.ctx.accepting_requests:

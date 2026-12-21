@@ -60,8 +60,6 @@ def profile(path):
     ]
     if len(names) != len(set(names)):
         raise ValueError("Duplicate behavior")
-    if sleep.enabled and not {"scheduler", "rest"} <= set(names):
-        raise ValueError("Scheduled sleep requires scheduler and rest")
     settings = data.get("settings", {})
     if not isinstance(settings, dict) or any(
         name not in names or not isinstance(values, dict) for name, values in settings.items()

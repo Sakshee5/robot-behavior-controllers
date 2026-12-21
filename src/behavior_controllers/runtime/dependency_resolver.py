@@ -16,9 +16,11 @@ from ..scheduling.sleep import SleepWindow
 from ..schema.behavior import Behavior, Configuration
 from ..schema.resources import ResolvedInterrupt, ResolvedResources
 from ..schema.triggers import CHILD, EXPLICIT
+from .handler import Lender
 from .validation import (
     child_names,
     describe,
+    validate_hooks,
     validate_spec,
 )
 
@@ -106,6 +108,23 @@ class ExecutionPlan:
     sleep: SleepWindow = field(default_factory=SleepWindow)
 
     @property
+    def rest_controller(self):
+        return next((entry.spec for entry in self.entries.values() if entry.spec.execution.controls_rest), None)
+
+    def supports_scheduled_rest(self):
+        controller = self.rest_controller
+        if controller is None:
+            return False
+        for entry in self.entries.values():
+            if not entry.spec.execution.continue_during_rest:
+                continue
+            for trigger in controller.activation.triggers:
+                if (trigger.kind == "event" and trigger.source in ("", entry.spec.name)
+                        and trigger.event in entry.spec.communication.emits):
+                    return True
+        return False
+
+    @property
     def required_providers(self):
         return {binding.provider for entry in self.entries.values() for binding in entry.bindings.values()}
 
@@ -135,8 +154,9 @@ def resolve_loans(entries, loans):
             raise ValueError(f"{prefix}: duplicate loan")
         if lender.spec.resources.policy.yield_to_optional or borrower.spec.resources.policy.yield_to_optional:
             raise ValueError(f"{prefix}: a yielding behavior cannot participate in loans")
-        if not all(callable(getattr(lender.spec.execution.handler, hook, None)) for hook in ("suspend", "resume")):
+        if not issubclass(lender.spec.execution.handler or object, Lender):
             raise ValueError(f"{prefix}: lender must implement suspend(resources) and resume(resources)")
+        validate_hooks(lender.spec.execution.handler, {"suspend": 1, "resume": 1})
         shared = lender.resources.required_writes() & borrower.resources.required_writes()
         if not shared:
             raise ValueError(f"{prefix}: no shared write claim")
@@ -371,6 +391,16 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
     resolve_interrupts(entries, interrupts)
     validate_launch_claims(entries)
     plan = ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)
+    if sum(entry.spec.execution.controls_rest for entry in entries.values()) > 1:
+        raise ValueError("Only one behavior can control device rest")
+    for entry in entries.values():
+        execution = entry.spec.execution
+        if execution.continue_during_rest and entry.resources.required:
+            raise ValueError(f"{entry.spec.name}: continuing during rest requires a device-free service")
+        if execution.controls_rest or execution.continue_during_rest:
+            for service in entry.services:
+                if not entries[service].spec.execution.continue_during_rest:
+                    raise ValueError(f"{entry.spec.name}: dependency {service} pauses during rest")
     for name, capability in session_checks:
         required = plan.required_providers
         if not required:

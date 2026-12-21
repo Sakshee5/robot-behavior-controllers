@@ -2,6 +2,26 @@
 
 Start with [The lifecycle of a behavior](lifecycle.md) for a lamp example and a quick guide to choosing fields. The [behavior contract](behavior-contract.md) defines the execution phases and failure model. The [adapter guide](adapter-v1.md) lists the lamp's operation schemas and resources.
 
+## Start from a working template
+
+Run `uv run python -m examples.clockwork` in the checkout. Copy the [template](../examples/clockwork/template.py) for a task with progress, loans and an optional effect. For a simple task, keep only the hooks you need. The [handler contract](behavior-contract.md#handler-contract) gives their order and guarantees.
+
+To start with a completely separate catalog, pass your own mapping of names to declarations. The same path accepts an optional `checks` mapping of custom dependency kinds to validators.
+
+```python
+from behavior_controllers.deployment import plan_from_profile
+from behavior_controllers.profiles import profile
+from behavior_controllers.runtime.controller import Runtime
+from examples.clockwork import CATALOG, PROFILE
+from examples.clockwork.robot import Clockwork
+
+plan, _ = plan_from_profile(profile(PROFILE), [Clockwork()], catalog=CATALOG)
+with Runtime(plan) as runtime:
+    print(runtime.start("wind", {"ticks": 1})["result"])
+```
+
+Omitting `catalog` selects the built-in behaviors. The [Clockwork tests](../tests/test_clockwork.py) demonstrate how to test your own profile independently.
+
 ## Decide where the work belongs
 
 | Question | If yes | Example |

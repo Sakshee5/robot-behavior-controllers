@@ -7,7 +7,7 @@ class IdleMotion(BehaviorHandler):
         self.seconds = arguments["duration_s"]
 
     def still_idle(self):
-        period = self.ctx.free_period_for(self.ctx.run.name)
+        period = self.ctx.free_period_for(self.ctx.name)
         return period is not None and period.generation == self.generation
 
     def start(self):

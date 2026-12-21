@@ -13,6 +13,13 @@ class BehaviorContext:
         self.runtime = runtime
         self.run = run
         self.clock = runtime.clock
+        self.wall_clock = runtime.wall_clock
+        self.data_dir = runtime.data_dir
+        self.profile_name = runtime.plan.config
+        self.name = run.spec.name
+        self.trigger = run.trigger
+        self.requested = run.requested
+        self.trigger_event = run.origin.get("trigger_event")
         self.model_factory = runtime.model_factory
         self.results = {}
         for argument, producer in run.spec.dependencies.results.items():
@@ -27,12 +34,71 @@ class BehaviorContext:
         return self.runtime.ready
 
     @property
-    def reminders(self):
-        return self.runtime.reminders
+    def closing(self):
+        return self.runtime.closing
+
+    @property
+    def device_mode(self):
+        return self.runtime.rest.mode
+
+    @property
+    def booting_asleep(self):
+        return self.runtime.rest.booting_asleep
+
+    def set_rest_reason(self, reason):
+        if not self.run.spec.execution.controls_rest:
+            raise BehaviorFailure("not_rest_controller")
+        self.run.rest_reason = reason
 
     @property
     def sleep(self):
         return self.runtime.sleep
+
+    def record(self, event):
+        self.run.record(event)
+
+    def notify(self, payload):
+        self.runtime.notices.append(deepcopy(payload))
+        del self.runtime.notices[:-16]
+
+    def event_pending(self, event):
+        return self.runtime.events.pending(event)
+
+    def event_source(self, observation):
+        """Return the declaration only while the observed source is still running."""
+        source = self.runtime.active.get(observation.source_run_id)
+        if source and not source.cancel_reason and not source.paused and source.phase == Phase.RUNNING:
+            return source.spec
+        return None
+
+    def active_arguments(self, name):
+        run = self.runtime.by_name(name)
+        return deepcopy(run.arguments) if run else None
+
+    def _require_operator(self):
+        if not self.run.spec.communication.controls_runs or not self.runtime.requests.active(self.run):
+            raise ValueError("Expected an active service with run control")
+
+    def active_runs(self):
+        """Inspect independent tasks without exposing controller-owned run objects."""
+        self._require_operator()
+        return [run.receipt() for run in self.runtime.active.values() if not run.spec.launch and not run.parent]
+
+    def get_run(self, run_id):
+        self._require_operator()
+        try:
+            receipt = self.runtime.get(run_id)
+        except KeyError:
+            raise ValueError("Unknown run ID") from None
+        if receipt["parent_run_id"] or self.runtime.plan.entries[receipt["name"]].spec.launch:
+            raise ValueError("Choose an independent task")
+        return deepcopy(receipt)
+
+    def cancel_run(self, run_id):
+        receipt = self.get_run(run_id)
+        if receipt["phase"] == Phase.TERMINATED:
+            return receipt
+        return deepcopy(self.runtime.cancel(run_id))
 
     def observations(self):
         while self.run.inbox:

@@ -49,7 +49,7 @@ class Route(PlaceCommand):
             if self.operation is None:
                 self.operation = self.ctx.start(DRIVE.name, goal["pose"])
                 self.deadline = now + self.configuration["leg_timeout_s"]
-                self.ctx.run.record(f"leg:{self.laps + 1}:{self.index + 1}")
+                self.ctx.record(f"leg:{self.laps + 1}:{self.index + 1}")
                 return
             if now >= self.deadline:
                 raise BehaviorFailure("navigation_timeout")

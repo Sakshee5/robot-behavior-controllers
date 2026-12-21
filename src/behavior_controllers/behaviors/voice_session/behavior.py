@@ -49,7 +49,7 @@ SPEC = launch_service(
             ),
         ),
     ),
-    communication=Communication(listens=(
+    communication=Communication(controls_runs=True, listens=(
         on_event("face_alert"), on_event("object_follow_started"), on_event("reminder_due"),
     )),
     timeouts=Timeouts(ready_s=30),

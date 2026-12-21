@@ -15,6 +15,7 @@ from behavior_controllers.runtime.handler import BehaviorHandler
 from behavior_controllers.schema.behavior import (
     Activation,
     Behavior,
+    Communication,
     Execution,
     Timeouts,
     launch_service,
@@ -39,7 +40,8 @@ class CountBins(BehaviorHandler):
             return {"count": 7}
 
 
-PLANNER = launch_service(name="planner", handler=Planner, timeouts=Timeouts(ready_s=1))
+PLANNER = launch_service(name="planner", handler=Planner, timeouts=Timeouts(ready_s=1),
+                         communication=Communication(controls_runs=True))
 COUNT = Behavior(name="count_bins", description="Count the occupied storage bins.",
                  execution=Execution(handler=CountBins))
 
