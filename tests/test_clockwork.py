@@ -12,8 +12,9 @@ from behavior_controllers.profiles import Profile, profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.handler import BehaviorHandler, Lender
 from behavior_controllers.scheduling.sleep import SleepWindow
-from behavior_controllers.schema.behavior import Concurrency, Execution, Lifecycle, Timeouts
+from behavior_controllers.schema.behavior import Concurrency, Execution, Lifecycle, Timeouts, launch_service
 from behavior_controllers.schema.composition import Call, Condition
+from behavior_controllers.schema.dependencies import Dependencies, ready
 from behavior_controllers.schema.resources import ResourcePolicy, Resources
 
 from clockwork import CATALOG, PROFILE, plan
@@ -319,6 +320,54 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
         self.assertFalse(self.robot.asleep)
         self.assertIs(rt.ready_producer("display"), display)
         self.assertTrue(display.ready())
+
+    def test_wake_waits_for_declared_producers_and_blocks_early_event_starts(self):
+        class Signal(BehaviorHandler):
+            available = True
+
+            def ready(self):
+                return self.available
+
+        signal = launch_service(
+            name="signal", handler=Signal, timeouts=Timeouts(ready_s=5),
+            communication=replace(CATALOG["signal"].communication, provides="counter.v1"),
+        )
+        display = replace(CATALOG["display"], dependencies=Dependencies(services=(ready("signal", "counter.v1"),)))
+        deployment = replace(profile(PROFILE), delegations=())
+        catalog = {**CATALOG, "signal": signal, "display": display}
+        resolved, _ = plan_from_profile(deployment, [self.robot], catalog=catalog)
+        rt = Runtime(resolved, clock=lambda: self.now)
+        rt.__enter__()
+        self.addCleanup(rt.close)
+        producer = rt.by_name("signal")
+        consumer = rt.by_name("display")
+
+        def wait_until(condition):
+            limit = monotonic() + 3
+            while not condition():
+                self.assertIsNone(rt.fault)
+                self.assertLess(monotonic(), limit)
+                rt.tick()
+                sleep(.001)
+
+        rt.start("power_down")
+        wait_until(lambda: rt.rest.mode == "asleep")
+        producer.handler.available = False
+        rt.rest.wake()
+        wait_until(lambda: not producer.paused)
+        # The display's one-second readiness budget starts only when it can start.
+        self.now += 2
+        producer.handler.ctx.emit("ding")
+        rt.tick()
+        self.assertTrue(consumer.paused)
+        self.assertEqual(rt.rest.mode, "waking")
+        producer.handler.available = True
+        wait_until(lambda: rt.rest.mode == "awake")
+        self.assertFalse(consumer.paused)
+        self.assertFalse(any(row["name"] == "echo" for row in rt.history.values()))
+        producer.handler.ctx.emit("ding")
+        rt.tick()
+        self.assertEqual(list(rt.history.values())[-1]["name"], "echo")
 
     def test_only_pausable_launch_compositions_conflict_with_rest(self):
         display = replace(CATALOG["display"], execution=Execution(type="ongoing", composition=Call("bell")))

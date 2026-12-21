@@ -83,6 +83,10 @@ class EventDispatcher:
                 self.start(name, observation)
 
     def start(self, name, observation):
+        # Observations can still reach listeners during rest, but an automatic
+        # action must not run (or be replayed later) until the robot is awake.
+        if self.runtime.rest.mode != "awake":
+            return
         self.runtime.spawn(name, observation.payload, "event", event_path=observation.path,
                            origin={"source_run_id": observation.source_run_id,
                                    "trigger_event": observation.event})

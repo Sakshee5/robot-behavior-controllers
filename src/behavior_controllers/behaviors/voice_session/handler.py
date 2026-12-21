@@ -62,25 +62,32 @@ class VoiceSession(BehaviorHandler):
 
         if self.mic_retry_at is not None and self.ctx.clock() < self.mic_retry_at:
             return
+        waking = self.ctx.device_mode == "waking"
         try:
-            self.cursor, blocks = self.ctx.read_since("audio.input", self.cursor)
+            # Probe at the live edge through the first awake tick. Do not
+            # forward speech captured while other services were starting.
+            cursor = None if self.just_woke else self.cursor
+            self.cursor, blocks = self.ctx.read_since("audio.input", cursor)
         except RuntimeError:
             # A reopened microphone can briefly lack recent samples. Back off
             # at the live edge and preserve the adapter error if it persists.
-            delay = next(self.mic_retry_delays, None) if self.ctx.device_mode == "waking" else None
+            delay = next(self.mic_retry_delays, None) if waking else None
             if delay is None:
                 raise
             self.cursor = None
             self.mic_retry_at = self.ctx.clock() + delay
             return
         self.mic_retry_at = None
-        self.audio.receive(blocks)
         speaker_available = not self.ctx.lent_resources
         if speaker_available:
             if self.operation is None:
                 self.operation = self.ctx.start("stream_audio", {})
             if self.ctx.finished(self.operation):
                 raise BehaviorFailure("voice_playback_stopped")
+        if waking:
+            return
+        self.audio.receive(blocks)
+        if speaker_available:
             samples = self.audio.take_output()
             if samples is not None:
                 self.operation.append(samples)

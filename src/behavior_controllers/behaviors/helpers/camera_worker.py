@@ -31,6 +31,10 @@ class CameraWorker(BehaviorHandler):
         stamp = self.output.timestamp
         return self.error is None and 0 <= self.ctx.clock() - stamp <= self.configuration["max_scene_age_s"]
 
+    @property
+    def can_alert(self):
+        return self.ctx.accepting_requests and self.ctx.device_mode == "awake"
+
     def not_stalled(self):
         # Entry precedes start(). The readiness deadline covers the first frame,
         # and poll() reports worker exceptions with their original detail.

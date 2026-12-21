@@ -127,30 +127,39 @@ class RestControl:
             raise
 
     def restart_workers(self):
-        # As at launch, let each service become ready before starting the next.
-        # In particular, finish camera/model startup before opening live audio.
-        resumed = []
-        for worker in self.workers():
-            if self.runtime.closing:
+        # Launch runs retain the plan's topological order. Their start hooks
+        # initiate asynchronous work, so only declared dependencies need to wait.
+        workers = self.workers()
+        deadlines = {}
+        while workers and not self.runtime.closing:
+            if self.runtime.fault or any(w.phase == Phase.TERMINATED for w in workers):
+                raise BehaviorFailure("worker_restart_failed", self.runtime.fault)
+            pending = set()
+            for worker in workers:
+                if worker.paused:
+                    if worker.entry.services & pending:
+                        pending.add(worker.name)
+                        continue
+                    worker.inbox.clear()
+                    worker.paused = False
+                    if worker.handler_started:
+                        worker.handler.start()
+                    worker.record("resumed")
+                    deadlines[worker.name] = self.runtime.clock() + worker.spec.timeouts.ready_s
+                # Recheck everyone on each tick. A scene can expire while
+                # another worker is still connecting.
+                if worker.handler_started and worker.handler.ready():
+                    if deadlines.pop(worker.name, None) is not None:
+                        worker.record("wake_ready")
+                    continue
+                pending.add(worker.name)
+                now = self.runtime.clock()
+                deadline = deadlines.setdefault(worker.name, now + worker.spec.timeouts.ready_s)
+                if now >= deadline:
+                    raise BehaviorFailure("worker_restart_failed", f"{worker.name}: wake readiness timeout")
+            if not pending:
                 return
-            if worker.paused:
-                worker.inbox.clear()
-                worker.paused = False
-                if worker.handler_started:
-                    worker.handler.start()
-                worker.record("resumed")
-            resumed.append(worker)
-            deadline = self.runtime.clock() + worker.spec.timeouts.ready_s
-            while not self.runtime.closing:
-                if self.runtime.fault or any(w.phase == Phase.TERMINATED for w in resumed):
-                    raise BehaviorFailure("worker_restart_failed", self.runtime.fault)
-                # Opening another device can temporarily starve earlier streams.
-                pending = next((w for w in resumed if not w.handler_started or not w.handler.ready()), None)
-                if pending is None:
-                    break
-                if self.runtime.clock() >= deadline:
-                    raise BehaviorFailure("worker_restart_failed", f"{pending.name}: wake readiness timeout")
-                yield
+            yield
 
     def release(self, run):
         if run is self.run:

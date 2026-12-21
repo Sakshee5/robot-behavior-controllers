@@ -132,11 +132,19 @@ class RestTests(OfflineTestCase):
         self.until_resumed("voice_session")
         # Hold the last scene still while audio connects.
         objects.close()
+        objects.tracks.update(self.now, 1.5, [])
+        self.rt.tick()
+        self.assertTrue(self.rt.ready_producer("detect_objects").ready())
         self.worker.connected.is_set.return_value = True
         self.advance(3)
         self.assertIsNone(self.rt.fault)
         self.assertEqual(self.rt.rest.mode, "waking")
         self.assertTrue(self.rt.ready_producer("voice_session").ready())
+        voice = self.rt.by_name("voice_session").handler
+        with patch.object(voice.tools, "service") as service, patch.object(voice.audio, "receive") as receive:
+            self.rt.tick()
+            service.assert_not_called()
+            receive.assert_not_called()
         objects.tracks.update(self.now, 1.5, [])
         self.until("awake")
         self.assertEqual(self.rt.get(nap["run_id"])["status"], "SUCCESS")
@@ -151,6 +159,7 @@ class RestTests(OfflineTestCase):
         with patch.object(objects.handler, "_sample"):
             self.rt.rest.wake()
             self.until_resumed("detect_objects")
+            self.assertFalse(self.rt.by_name("voice_session").paused)
             self.advance(objects.spec.timeouts.ready_s + .01)
             self.until("faulted")
         receipt = self.rt.get(nap["run_id"])

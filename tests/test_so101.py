@@ -122,7 +122,13 @@ class ArmTests(OfflineTestCase):
             objects = rt.by_name("detect_objects")
             microphone = self.laptop.microphone
             microphone.read_since.reset_mock()
-            microphone.read_since.side_effect = [RuntimeError("No recent microphone samples"), (42, ())]
+
+            def read_since(cursor):
+                if microphone.read_since.call_count == 1:
+                    raise RuntimeError("No recent microphone samples")
+                return 42, ()
+
+            microphone.read_since.side_effect = read_since
             self.now += 60
             self.until(rt, "waking")
             # Deliver the first result after its frame has already expired.
@@ -137,13 +143,18 @@ class ArmTests(OfflineTestCase):
             rt.tick()
             self.assertIsNone(rt.fault)
             self.assertEqual(rt.rest.mode, "waking")
-            microphone.read_since.assert_not_called()
+            # Voice connected and probed the microphone without waiting for
+            # object detection. Both must recover before the nap can finish.
+            microphone.read_since.assert_called_once_with(None)
+            self.assertFalse(rt.by_name("voice_session").paused)
             objects.handler.tracks.update(self.now, 1.5, [])
             self.until(rt, "awake")
             self.assertEqual(rt.get(nap["run_id"])["status"], "SUCCESS")
-            self.assertEqual([call.args for call in microphone.read_since.call_args_list], [(None,), (None,)])
+            self.assertGreaterEqual(microphone.read_since.call_count, 2)
+            self.assertTrue(all(call.args == (None,) for call in microphone.read_since.call_args_list))
             for name in ("detect_face", "detect_objects", "voice_session"):
                 self.assertTrue(rt.ready_producer(name).ready())
+                self.assertIn("wake_ready", rt.by_name(name).receipt()["events"])
 
     def test_failed_arm_suspend_still_closes_laptop(self):
         with self.laptop_runtime() as (rt, _), patch.object(self.arm, "set_rest", side_effect=RuntimeError("busy")):

@@ -33,13 +33,12 @@ class DetectFace(CameraWorker):
         self.output = FaceScene(stamp, targets)
         # A wake needs fresh scenes before it can accept a greeting. Keep
         # observing without latching the encounter until a fresh awake frame.
-        available = self.ctx.accepting_requests and self.ctx.device_mode == "awake"
-        if self.encounter.observe(stamp, bool(targets), present, allow_alert=available):
+        if self.encounter.observe(stamp, bool(targets), present, allow_alert=self.can_alert):
             self.alerts.append(stamp)
 
     def poll(self):
         super().poll()
-        if not self.ctx.accepting_requests or self.ctx.device_mode != "awake":
+        if not self.can_alert:
             self.alerts.clear()
             return
         while self.alerts:
