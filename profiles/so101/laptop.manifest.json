@@ -78,6 +78,13 @@
             "arm.motion": "write"
           }
         },
+        "spin": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
         "sway": {
           "input": "empty.v1",
           "output": "playback.v1",

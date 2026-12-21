@@ -3,6 +3,7 @@ from ..helpers.playback import playback_behavior
 
 SPEC = playback_behavior(
     "spin",
-    description="Make a broad, playful sweep of the base from left to right. Starts and ends at neutral.",
+    description="Turn the base back and forth. On an arm, turn the base and roll the gripper together "
+    "for three cycles.",
     presentation=Presentation(group="Gestures"),
 )

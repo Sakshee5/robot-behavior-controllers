@@ -1,5 +1,6 @@
 """Exercise the shared behaviors with the optional arm adapter and no live devices."""
 
+import json
 from contextlib import contextmanager
 from datetime import datetime
 from importlib.util import find_spec
@@ -40,6 +41,8 @@ class ArmTests(OfflineTestCase):
         self.assertNotIn("set_light", plan.entries)
         allowed = plan.describe()["behaviors"]["voice_session"]["communication"]["delegates"]
         self.assertIn("acknowledge", allowed)
+        self.assertIn("spin", allowed)
+        self.assertEqual(plan.entries["spin"].resources.required, {"arm.motion": "write"})
         self.assertIn("rest", allowed)
         self.assertTrue(plan.sleep.enabled)
         self.assertNotIn("set_light", allowed)
@@ -168,6 +171,9 @@ class ArmTests(OfflineTestCase):
                 face.process(model, self.now, None)
                 rt.tick()
             self.assertEqual(rt.by_name("greet_person").trigger, "event")
+            notice = json.loads(voice.tools.replies.get_nowait()["content"])
+            self.assertEqual(notice["event"], "face_alert")
+            self.assertTrue(notice["speaker_available"])
             state = self.arm.latest_state()[1]
             self.assertEqual(state["motion"], "greet_image")
             self.assertGreater(state["joints_deg"]["shoulder_pan"], 0)
@@ -179,6 +185,22 @@ class ArmTests(OfflineTestCase):
             self.assertTrue(self.arm.latest_state()[1]["is_neutral"])
             self.assertIsNone(rt.by_name("greet_person"))
             self.assertEqual(sum(r["name"] == "greet_person" for r in rt.history.values()), 1)
+            self.assertTrue(voice.tools.replies.empty())
+
+    def test_spin_runs_once_and_restores_neutral(self):
+        plan, factory = plan_for("so101", ["spin"], [self.provider])
+        with Runtime(plan, factory, clock=lambda: self.now) as rt:
+            run = rt.start("spin")
+            self.assertEqual(self.arm.latest_state()[1]["motion"], "spin")
+            self.now += 0.6
+            rt.tick()
+            self.assertAlmostEqual(self.arm.latest_state()[1]["joints_deg"]["shoulder_pan"], 54)
+            self.assertAlmostEqual(self.arm.latest_state()[1]["joints_deg"]["wrist_roll"], 90)
+            self.now += 7
+            rt.tick()
+            self.assertIsNone(rt.fault)
+            self.assertEqual(rt.get(run["run_id"])["status"], "SUCCESS")
+            self.assertTrue(self.arm.latest_state()[1]["is_neutral"])
 
     def test_motion_resets_idle_deadline(self):
         names = ["scheduler", "idle_motion", "curious"]

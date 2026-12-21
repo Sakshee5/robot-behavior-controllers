@@ -30,6 +30,7 @@ behaviors:
   - neutral
   - scheduler
   - shy
+  - spin
   - stand
   - voice_session
 
@@ -49,6 +50,7 @@ delegations:
       - greet_person
       - neutral
       - shy
+      - spin
       - stand
       - search_music
       - play_music
@@ -57,7 +59,7 @@ delegations:
 
 loans:
   - lender: follow_object
-    borrower: &gestures [acknowledge, curious, excited, greet_person, shy]
+    borrower: &gestures [acknowledge, curious, excited, greet_person, shy, spin]
   - lender: voice_session
     borrower: play_music
 
