@@ -163,6 +163,11 @@ class BehaviorContext:
     def latest(self, name):
         return self.runtime.sessions[self.run.entry.bindings[name].provider].latest(name)
 
+    @property
+    def lent_resources(self) -> frozenset[str]:
+        """Snapshot of this run's committed loans, excluding transfers in preparation."""
+        return self.runtime.resources.lent_resources(self.run)
+
     def has_optional(self, name):
         """Whether this run currently holds the entire optional operation."""
         return name in self.run.optional_handles

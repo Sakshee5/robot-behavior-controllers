@@ -129,6 +129,8 @@ Invoke-RestMethod -Uri "$api/runs/$($run.run_id)"
 
 Use `prepare(arguments)` for side-effect-free validation and identity. Use `self.ctx.start(operation, arguments)` in `start` or `poll` to access a required operation. Store the handle in `self.operation` for automatic cancellation in the base `close`. If you override close, release any extra workers and required handles and call the base method as needed. A start failure may leave initialization incomplete.
 
+If the profile lets a behavior lend outputs, implement `suspend(resources)` to stop the affected writes and `resume(resources)` to handle a return or rollback. The framework tracks loans. Read `self.ctx.lent_resources` each poll, as in the [template](../template/handler.py). An operation that needs all outputs can wait for the set to be empty. Independent operations can check their own keys and continue working during a partial loan.
+
 For live data, use `launch_service` from `schema.behavior`. For example, `launch_service(name="producer", handler=Producer, timeouts=Timeouts(ready_s=5), communication=Communication(provides="scene.v1"))` declares a live scene producer. The helper sets ongoing execution and launch-only activation. Expose an `output` property and a fast `ready()` check. A consumer declares `dependencies=Dependencies(services=(ready("producer", "scene.v1"),))` and reads `self.ctx.output("producer")`. See [follow_object](../src/behavior_controllers/behaviors/follow_object/handler.py) for argument validation, target selection, loan handling and how the handler pauses and resumes steering internally. Keep worker-thread observations immutable. Emit controller events from the controller thread.
 
 ### Use an optional operation

@@ -33,8 +33,6 @@ class SearchMusic(MusicHandler):
 
 
 class PlayMusic(MusicHandler):
-    lent = False
-
     def prepare(self, arguments):
         self.sway = arguments.get("sway", False)
         self.track_id = arguments["track_id"]
@@ -56,13 +54,12 @@ class PlayMusic(MusicHandler):
                 self.player.checkpoint(stream.poll())
             except Exception as exc:
                 raise BehaviorFailure("relinquish_failed", str(exc)) from exc
-        self.lent = True
 
     def resume(self, resources):
-        self.lent = False
+        """The next poll reopens the checkpointed stream once all outputs return."""
 
     def poll(self):
-        if self.lent:
+        if self.ctx.lent_resources:
             if self.ctx.has_optional("sway"):
                 self.ctx.stop_optional("sway")
             return

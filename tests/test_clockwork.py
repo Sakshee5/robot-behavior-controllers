@@ -71,18 +71,38 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
         other = rt.start("detour")["run_id"]
         self.assertEqual(rt.get(wind)["phase"], "SUSPENDED")
         self.assertEqual(first.poll()["status"], "cancelled")
-        self.assertEqual(handler.lent, {"key"})
+        self.assertEqual(handler.ctx.lent_resources, {"key"})
         saved = handler.progress
         rt.tick()
         self.assertEqual(handler.progress, saved)
         rt.tick()
         self.assertEqual(rt.get(other)["result"], {"ticks": 3})
+        self.assertFalse(handler.ctx.lent_resources)
         self.assertEqual(rt.get(wind)["phase"], "RUNNING")
         rt.tick()
         self.assertEqual(handler.progress, saved + 1)
         self.assertIsNot(self.robot.outputs["key"], first)
         self.assertEqual(rt.cancel(wind)["status"], "CANCELLED")
         self.assertFalse(self.robot.outputs)
+
+    def test_template_reopens_stopped_drive_after_rollback(self):
+        class Refuse(Template):
+            def suspend(self, resources):
+                self.checkpoint = self.progress
+                super().suspend(resources)
+                raise RuntimeError("cannot finish handoff")
+
+        rt = self.runtime(wind=replace(SPEC, execution=replace(SPEC.execution, handler=Refuse)))
+        wind = rt.start("wind")["run_id"]
+        handler = rt.by_name("wind").handler
+        first = self.robot.outputs["key"]
+        self.assertEqual(rt.start("detour")["reason"], "loan_failed")
+        self.assertEqual(first.poll()["status"], "cancelled")
+        self.assertFalse(handler.ctx.lent_resources)
+        self.assertEqual(rt.get(wind)["phase"], "RUNNING")
+        rt.tick()
+        self.assertIsNot(self.robot.outputs["key"], first)
+        self.assertEqual(handler.progress, handler.checkpoint + 1)
 
     def test_interrupted_run_never_resumes(self):
         rt = self.runtime()

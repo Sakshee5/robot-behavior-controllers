@@ -39,6 +39,10 @@ class ResourceManager:
     def snapshot(self):
         return {key: {run.id: mode for run, mode in owners.items()} for key, owners in self.owners.items()}
 
+    def lent_resources(self, run) -> frozenset[str]:
+        """Every run before the current writer in a loan stack is a lender."""
+        return frozenset(key for key, stack in self.loans.items() if run in stack[:-1])
+
     def for_run(self, run):
         """Report present ownership separately from permissions in the plan."""
         held = ({key: owners[run] for key, owners in self.owners.items() if run in owners}
@@ -296,9 +300,7 @@ class ResourceManager:
             try:
                 owner.handler.resume(frozenset(keys))
                 owner.record("returned")
-                if owner.phase == Phase.SUSPENDED and not any(
-                    owner in stack[:-1] for stack in self.loans.values()
-                ):
+                if owner.phase == Phase.SUSPENDED and not self.lent_resources(owner):
                     owner.transition(Phase.RUNNING)
             except Exception as exc:  # noqa: BLE001 - return other loans even if a callback fails
                 errors.append(str(exc))

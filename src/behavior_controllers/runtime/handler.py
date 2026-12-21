@@ -22,7 +22,7 @@ class Lender(Protocol):
 
     @abstractmethod
     def resume(self, resources: frozenset[str]) -> None:
-        """Restore just these keys, including on rollback after partial suspension."""
+        """Restore these keys after return or rollback. ctx.lent_resources lists outstanding loans."""
         ...
 
 

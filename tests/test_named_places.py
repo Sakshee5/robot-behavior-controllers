@@ -246,7 +246,10 @@ class PlacesTests(unittest.TestCase):
         self.rt.tick()
         first.cancel.assert_called_once()
         self.assertEqual(self.rt.get(patrol["run_id"])["phase"], "SUSPENDED")
+        ctx = self.rt.by_name("patrol").handler.ctx
+        self.assertEqual(ctx.lent_resources, {"base.motion"})
         self.arrive()
+        self.assertFalse(ctx.lent_resources)
         self.assertEqual(self.rt.get(trip["run_id"])["status"], "SUCCESS")
         self.rt.tick()
         self.assertEqual(self.goal["x"], -1)

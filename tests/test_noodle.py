@@ -148,7 +148,7 @@ class LaptopTests(LaptopTestCase):
         self.assertIsNone(self.call("find", query))
         run = self.rt.by_name("search_music")
         self.assertIsNotNone(run)
-        self.assertFalse(self.voice.handler.lent)
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
         self.assertTrue(self.tools.replies.empty())
 
         search.read.return_value = ("results", tracks)
@@ -164,7 +164,7 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(self.tools.replies.get_nowait(), {"type": "response.create"})
         self.assertTrue(self.tools.replies.empty())
         self.assertIsNone(self.rt.by_name("play_music"))
-        self.assertFalse(self.voice.handler.lent)
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
 
         play = {"name": "play_music",
                 "arguments": {"search_id": run.id, "track_id": "two", "sway": False}}
@@ -175,15 +175,15 @@ class LaptopTests(LaptopTestCase):
         song = self.call("play", play)
         self.assertEqual(song["status"], "RUNNING", song)
         self.assertEqual(worker.call_args.args[1:], ("two", 48000))
-        self.assertTrue(self.voice.handler.lent)
+        self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
         self.assertFalse(self.rt.by_name("play_music").handler.sway)
         self.voice.handler.audio.take_input()
         self.rt.tick()
         self.assertTrue(self.voice.handler.audio.take_input())
-        self.assertTrue(self.voice.handler.lent)
+        self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
         self.call("stop", {"run_id": song["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
-        self.assertFalse(self.voice.handler.lent)
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
         source.close.assert_called_once()
         sink.cancel.assert_called_once()
 
@@ -199,7 +199,7 @@ class LaptopTests(LaptopTestCase):
         self.call("stop", {"run_id": pending["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(run.id)["status"], "CANCELLED")
         worker.return_value.close.assert_called_once()
-        self.assertFalse(self.voice.handler.lent)
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
         self.assertIsNone(self.rt.by_name("play_music"))
 
     @patch("behavior_controllers.behaviors.play_music.handler.Worker")
@@ -528,6 +528,9 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(receipt["call_id"], "song")
         self.assertEqual(self.rt.get(follow["run_id"])["phase"], "SUSPENDED")
         self.assertEqual(self.voice.phase, "SUSPENDED")
+        tracking = self.rt.by_name("follow_object").handler.ctx
+        self.assertEqual(tracking.lent_resources, {"lamp.motion"})
+        self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
         self.robot.speaker.stream.return_value.cancel.assert_called_once()
         self.voice.handler.audio.take_input()
         self.face.alerts.append(self.now)
@@ -541,6 +544,8 @@ class LaptopTests(LaptopTestCase):
         self.rt.tick()
         self.assertEqual(self.voice.phase, "RUNNING")
         self.assertEqual(self.rt.get(follow["run_id"])["phase"], "RUNNING")
+        self.assertFalse(tracking.lent_resources)
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
         self.assertEqual(self.robot.speaker.stream.call_count, 2)
         self.call("stop", {"run_id": follow["run_id"]}, name="cancel_run")
         self.assertEqual(self.rt.get(follow["run_id"])["status"], "CANCELLED")

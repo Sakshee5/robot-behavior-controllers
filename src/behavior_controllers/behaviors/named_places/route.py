@@ -16,7 +16,6 @@ class Route(PlaceCommand):
         self.targets = [self.places.lookup(name) for name in self.destinations()]
         self.index = self.laps = 0
         self.deadline = self.dwell_until = self.remaining = None
-        self.lent = False
         self.rounds = 1
 
     def current(self):
@@ -30,7 +29,7 @@ class Route(PlaceCommand):
                 "visited": [item["name"] for item in self.targets], "rounds": self.laps}
 
     def poll(self):
-        if self.lent:
+        if self.ctx.lent_resources:
             return
         try:
             return self.step()
@@ -98,8 +97,6 @@ class Patrol(Visit):
             self.remaining = max(0, self.dwell_until - self.ctx.clock())
             self.dwell_until = None
         self.stop_operation()
-        self.lent = True
 
     def resume(self, resources):
-        # The next tick revalidates localization and replans to the same waypoint.
-        self.lent = False
+        """The next poll revalidates localization and replans to the same waypoint."""
