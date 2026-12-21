@@ -29,12 +29,14 @@ class CameraWorker(BehaviorHandler):
 
     def ready(self):
         stamp = self.output.timestamp
-        return 0 <= self.ctx.clock() - stamp <= self.configuration["max_scene_age_s"]
+        return self.error is None and 0 <= self.ctx.clock() - stamp <= self.configuration["max_scene_age_s"]
 
     def not_stalled(self):
         # Entry precedes start(). The readiness deadline covers the first frame,
         # and poll() reports worker exceptions with their original detail.
-        if self.thread is None or self.error is not None:
+        # During wake, RestControl waits for fresh scenes under a readiness
+        # deadline. A late frame must not turn a recoverable delay into a fault.
+        if self.thread is None or self.error is not None or self.ctx.device_mode == "waking":
             return True
         return self.output.timestamp == float("-inf") or self.ready()
 

@@ -18,11 +18,13 @@ class VoiceSession(BehaviorHandler):
         self.pending_notices = {}
         self.messages = deque(maxlen=64)
         self.just_woke = self.ctx.device_mode == "waking"
+        self.mic_retry_delays = iter((.1, .2, .4, .8, 1.6))
         self.retries = 0
         self.connect()
 
     def connect(self):
         self.cursor = None
+        self.mic_retry_at = None
         self.audio = VoiceAudio(
             self.microphone["sample_rate"], self.speaker["sample_rate"], enabled=not self.ctx.lent_resources
         )
@@ -58,7 +60,20 @@ class VoiceSession(BehaviorHandler):
         if not self.worker.connected.is_set():
             return
 
-        self.cursor, blocks = self.ctx.read_since("audio.input", self.cursor)
+        if self.mic_retry_at is not None and self.ctx.clock() < self.mic_retry_at:
+            return
+        try:
+            self.cursor, blocks = self.ctx.read_since("audio.input", self.cursor)
+        except RuntimeError:
+            # A reopened microphone can briefly lack recent samples. Back off
+            # at the live edge and preserve the adapter error if it persists.
+            delay = next(self.mic_retry_delays, None) if self.ctx.device_mode == "waking" else None
+            if delay is None:
+                raise
+            self.cursor = None
+            self.mic_retry_at = self.ctx.clock() + delay
+            return
+        self.mic_retry_at = None
         self.audio.receive(blocks)
         speaker_available = not self.ctx.lent_resources
         if speaker_available:

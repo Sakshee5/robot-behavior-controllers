@@ -59,7 +59,7 @@ Seven behaviors in the laptop profile have preconditions. Follow object, Point a
 Select one of these behaviors in Explorer and follow the loop from **Invariants** back to **Execution**.
 
 - **Follow object** needs exactly one visible match to start. Once running, it can tolerate a brief gap. It pauses steering if the target disappears or its observation is over 0.5 seconds old. Losing the original track or going more than one second without seeing it ends the run with `target_lost`. Multiple matches end the run with `ambiguous_target`. These checks continue in **Suspended** while another behavior borrows motion.
-- **Detect objects** and **Detect face** wait for their first frame under their startup deadlines. After that, each needs a scene at most two seconds old. An empty scene is valid. A stalled feed fails the launch service with `detector_stalled` and faults the controller.
+- **Detect objects** and **Detect face** need a scene at most two seconds old. An empty scene is valid. During wake, the controller waits for fresh scenes before starting voice and checks freshness again before returning to awake. Voice retries microphone reads briefly from the live edge during wake. Once awake, a stalled feed fails the launch service with `detector_stalled` and faults the controller.
 
 An invariant failure appears as `INVARIANT_FAILURE` in the receipt. For example, two bottles at the time of a follow request fail a precondition. A second bottle appearing during tracking fails an invariant.
 

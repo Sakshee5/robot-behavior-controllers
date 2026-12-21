@@ -79,6 +79,15 @@ class RestTests(OfflineTestCase):
             self.advance(.02)
             sleep(.002)
 
+    def until_resumed(self, name):
+        worker = self.rt.by_name(name)
+        limit = monotonic() + 4
+        while worker.paused:
+            self.assertIsNone(self.rt.fault)
+            self.assertLess(monotonic(), limit, name)
+            self.advance(.02)
+            sleep(.002)
+
     def test_nap_cancels_work_blocks_others_and_wakes(self):
         self.make()
         action = self.rt.start("acknowledge", {"cycles": 1})
@@ -112,6 +121,61 @@ class RestTests(OfflineTestCase):
         self.until("awake")
         self.assertTrue(self.rt.by_name("detect_objects").handler.ready())
         self.assertTrue(self.rt.by_name("detect_face").handler.ready())
+
+    def test_lamp_rechecks_camera_after_voice_reopens(self):
+        self.make(extra=("detect_objects", "voice_session"))
+        nap = self.rt.start("rest", {"duration_s": 60})
+        self.until("asleep")
+        objects = self.rt.by_name("detect_objects").handler
+        self.worker.connected.is_set.return_value = False
+        self.advance(60)
+        self.until_resumed("voice_session")
+        # Hold the last scene still while audio connects.
+        objects.close()
+        self.worker.connected.is_set.return_value = True
+        self.advance(3)
+        self.assertIsNone(self.rt.fault)
+        self.assertEqual(self.rt.rest.mode, "waking")
+        self.assertTrue(self.rt.ready_producer("voice_session").ready())
+        objects.tracks.update(self.now, 1.5, [])
+        self.until("awake")
+        self.assertEqual(self.rt.get(nap["run_id"])["status"], "SUCCESS")
+        self.advance(2.01)
+        self.assertEqual(self.rt.fault, "detect_objects: detector_stalled")
+
+    def test_lamp_wake_timeout_returns_devices_to_rest(self):
+        self.make(extra=("detect_objects", "voice_session"))
+        nap = self.rt.start("rest", {"duration_s": 60})
+        self.until("asleep")
+        objects = self.rt.by_name("detect_objects")
+        with patch.object(objects.handler, "_sample"):
+            self.rt.rest.wake()
+            self.until_resumed("detect_objects")
+            self.advance(objects.spec.timeouts.ready_s + .01)
+            self.until("faulted")
+        receipt = self.rt.get(nap["run_id"])
+        self.assertEqual(receipt["reason"], "worker_restart_failed")
+        self.assertIn("detect_objects", receipt["detail"])
+        self.assertIsNotNone(self.robot.rest_owner)
+        self.assertTrue(objects.paused)
+        self.assertTrue(self.rt.by_name("voice_session").paused)
+
+    def test_persistent_microphone_failure_keeps_adapter_detail(self):
+        self.make(extra=("voice_session",))
+        voice = self.rt.by_name("voice_session")
+        self.rt.start("rest", {"duration_s": 60})
+        self.until("asleep")
+        microphone = self.robot.microphone
+        microphone.read_since.side_effect = RuntimeError("No recent microphone samples")
+        self.rt.rest.wake()
+        self.until_resumed("voice_session")
+        limit = monotonic() + 4
+        while self.rt.rest.mode != "faulted":
+            self.assertLess(monotonic(), limit, self.rt.rest.mode)
+            self.advance(.1)
+            sleep(.002)
+        self.assertIn("No recent microphone samples", self.rt.get(voice.id)["detail"])
+        self.assertIsNotNone(self.robot.rest_owner)
 
     def test_reconnect_does_not_reopen_devices_until_wake(self):
         self.make()

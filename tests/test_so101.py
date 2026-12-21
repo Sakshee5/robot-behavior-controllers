@@ -115,6 +115,36 @@ class ArmTests(OfflineTestCase):
             self.assertEqual(voice.tools.personality, "playful")
             self.assertEqual(self.laptop.camera.open.call_count, 2)
 
+    def test_timed_nap_waits_for_fresh_camera_and_microphone(self):
+        with self.laptop_runtime() as (rt, _):
+            nap = rt.start("rest", {"duration_s": 60})
+            self.until(rt, "asleep")
+            objects = rt.by_name("detect_objects")
+            microphone = self.laptop.microphone
+            microphone.read_since.reset_mock()
+            microphone.read_since.side_effect = [RuntimeError("No recent microphone samples"), (42, ())]
+            self.now += 60
+            self.until(rt, "waking")
+            # Deliver the first result after its frame has already expired.
+            with patch.object(objects.handler, "_sample"):
+                limit = monotonic() + 4
+                while objects.paused:
+                    self.assertLess(monotonic(), limit, rt.fault)
+                    self.now += .02
+                    rt.tick()
+                    sleep(.002)
+            objects.handler.tracks.update(self.now - 3, 1.5, [])
+            rt.tick()
+            self.assertIsNone(rt.fault)
+            self.assertEqual(rt.rest.mode, "waking")
+            microphone.read_since.assert_not_called()
+            objects.handler.tracks.update(self.now, 1.5, [])
+            self.until(rt, "awake")
+            self.assertEqual(rt.get(nap["run_id"])["status"], "SUCCESS")
+            self.assertEqual([call.args for call in microphone.read_since.call_args_list], [(None,), (None,)])
+            for name in ("detect_face", "detect_objects", "voice_session"):
+                self.assertTrue(rt.ready_producer(name).ready())
+
     def test_failed_arm_suspend_still_closes_laptop(self):
         with self.laptop_runtime() as (rt, _), patch.object(self.arm, "set_rest", side_effect=RuntimeError("busy")):
             nap = rt.start("rest", {"duration_s": 60})

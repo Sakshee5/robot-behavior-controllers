@@ -127,20 +127,30 @@ class RestControl:
             raise
 
     def restart_workers(self):
-        workers = self.workers()
-        for worker in workers:
+        # As at launch, let each service become ready before starting the next.
+        # In particular, finish camera/model startup before opening live audio.
+        resumed = []
+        for worker in self.workers():
+            if self.runtime.closing:
+                return
             if worker.paused:
                 worker.inbox.clear()
                 worker.paused = False
                 if worker.handler_started:
                     worker.handler.start()
                 worker.record("resumed")
-        while workers and not self.runtime.closing:
-            if self.runtime.fault or any(w.phase == Phase.TERMINATED for w in workers):
-                raise BehaviorFailure("worker_restart_failed")
-            if all(w.handler_started and w.handler.ready() for w in workers):
-                break
-            yield
+            resumed.append(worker)
+            deadline = self.runtime.clock() + worker.spec.timeouts.ready_s
+            while not self.runtime.closing:
+                if self.runtime.fault or any(w.phase == Phase.TERMINATED for w in resumed):
+                    raise BehaviorFailure("worker_restart_failed", self.runtime.fault)
+                # Opening another device can temporarily starve earlier streams.
+                pending = next((w for w in resumed if not w.handler_started or not w.handler.ready()), None)
+                if pending is None:
+                    break
+                if self.runtime.clock() >= deadline:
+                    raise BehaviorFailure("worker_restart_failed", f"{pending.name}: wake readiness timeout")
+                yield
 
     def release(self, run):
         if run is self.run:
