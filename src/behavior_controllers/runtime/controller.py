@@ -49,6 +49,20 @@ class Runtime:
         self.data_dir = data_dir
         self.notices = []
 
+    @property
+    def action_block_reason(self):
+        """Without a rest controller the mode stays awake for the whole session."""
+        if not self.ready:
+            return "controller_unavailable"
+        if self.rest.mode != "awake":
+            return "robot_resting"
+        return None
+
+    @property
+    def can_trigger_actions(self):
+        """Launch, cleanup children and wake itself do not need this permission."""
+        return self.action_block_reason is None
+
     def __enter__(self):
         lock = FileLock(str(Path(gettempdir()) / f"robot-profile-{self.plan.robot}.lock"), timeout=0)
         try:
@@ -165,7 +179,9 @@ class Runtime:
     def start(self, name, arguments=None):
         if name not in self.plan.entries or EXPLICIT not in self.plan.entries[name].spec.activation.triggers:
             raise ValueError(f"Unavailable explicit behavior: {name}")
-        yielding = self._advance_foreground()
+        # A request made during wake must not become valid just because
+        # advancing the foreground would complete the transition.
+        yielding = self._advance_foreground() if self.can_trigger_actions else []
         if not self.ready:
             raise RuntimeError(self.fault or "Profile not running")
         run = self.spawn(name, {} if arguments is None else arguments, "explicit")
@@ -182,8 +198,8 @@ class Runtime:
         try:
             if run.depth > self.max_depth:
                 raise BehaviorFailure("max_depth_exceeded")
-            if not parent and not run.spec.launch and self.rest.mode != "awake":
-                raise BehaviorFailure("robot_resting")
+            if not parent and not run.spec.launch and (reason := self.action_block_reason):
+                raise BehaviorFailure(reason)
             run.paused = self.rest.starts_paused(run)
             run.arguments = validate_payload(run.spec.interface.arguments, arguments, defaults=True)
             run.handler = (run.spec.execution.handler or BehaviorHandler)(BehaviorContext(self, run), run.spec)
@@ -245,7 +261,7 @@ class Runtime:
         return yielding
 
     def _dispatch_background(self, yielding):
-        if self.ready and self.rest.mode == "awake":
+        if self.can_trigger_actions:
             self.resources.dispatch_optional(self.active.values())
         self.events.dispatch_yielding(yielding)
 

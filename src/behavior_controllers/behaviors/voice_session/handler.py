@@ -18,11 +18,13 @@ class VoiceSession(BehaviorHandler):
         self.pending_notices = {}
         self.messages = deque(maxlen=64)
         self.just_woke = self.ctx.device_mode == "waking"
+        self.mic_retry_delays = iter((.1, .2, .4, .8, 1.6))
         self.retries = 0
         self.connect()
 
     def connect(self):
         self.cursor = None
+        self.mic_retry_at = None
         self.audio = VoiceAudio(
             self.microphone["sample_rate"], self.speaker["sample_rate"], enabled=not self.ctx.lent_resources
         )
@@ -58,14 +60,34 @@ class VoiceSession(BehaviorHandler):
         if not self.worker.connected.is_set():
             return
 
-        self.cursor, blocks = self.ctx.read_since("audio.input", self.cursor)
-        self.audio.receive(blocks)
+        if self.mic_retry_at is not None and self.ctx.clock() < self.mic_retry_at:
+            return
+        waking = self.ctx.device_mode == "waking"
+        try:
+            # Probe at the live edge through the first awake tick. Do not
+            # forward speech captured while other services were starting.
+            cursor = None if self.just_woke else self.cursor
+            self.cursor, blocks = self.ctx.read_since("audio.input", cursor)
+        except RuntimeError:
+            # A reopened microphone can briefly lack recent samples. Back off
+            # at the live edge and preserve the adapter error if it persists.
+            delay = next(self.mic_retry_delays, None) if waking else None
+            if delay is None:
+                raise
+            self.cursor = None
+            self.mic_retry_at = self.ctx.clock() + delay
+            return
+        self.mic_retry_at = None
         speaker_available = not self.ctx.lent_resources
         if speaker_available:
             if self.operation is None:
                 self.operation = self.ctx.start("stream_audio", {})
             if self.ctx.finished(self.operation):
                 raise BehaviorFailure("voice_playback_stopped")
+        if not self.ctx.can_trigger_actions:
+            return
+        self.audio.receive(blocks)
+        if speaker_available:
             samples = self.audio.take_output()
             if samples is not None:
                 self.operation.append(samples)
@@ -73,7 +95,7 @@ class VoiceSession(BehaviorHandler):
         if self.tools.speech.is_set():
             self.tools.speech.clear()
             self.ctx.sleep.activity()
-        if self.just_woke and self.ctx.device_mode == "awake":
+        if self.just_woke:
             self.tools.commentary({"event": "woke_up"})
             self.just_woke = False
         if speaker_available and self.messages:
@@ -91,8 +113,7 @@ class VoiceSession(BehaviorHandler):
                 data.update(behavior=source.name, run_id=notice.source_run_id)
             self.tools.commentary(data)
         self.pending_notices.clear()
-        if self.ctx.accepting_requests:
-            self.tools.service()
+        self.tools.service()
 
     def close(self):
         try:

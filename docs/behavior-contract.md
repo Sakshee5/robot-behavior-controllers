@@ -33,6 +33,12 @@ A run owns cancellation. Calling `runtime.cancel(run_id)` requests an exit. A ha
 
 Use [BehaviorContext](../src/behavior_controllers/runtime/behavior_context.py) for controller access. For example, `ctx.trigger` identifies the start path, `ctx.requested` identifies a user request, and `ctx.trigger_event` identifies the initiating event. Use `ctx.request()` for profile-authorized delegations. An active launch service declaring `Communication(controls_runs=True)` can also call `ctx.active_runs()`, `ctx.get_run(id)` and `ctx.cancel_run(id)` for independent tasks. Launch services and children remain protected.
 
+### Permission to start independent actions
+
+Use `ctx.can_trigger_actions` when deciding whether to consume a detection or submit work. The runtime enforces the same rule even if a handler never checks it. The controller must have finished startup and be awake. Faults and shutdown close this permission. Services can still initialize, report readiness and run required cleanup. The wake command remains available during rest.
+
+Rest is optional. A profile without a rest controller, such as `turtlebot3/companion`, stays awake and requires no sleep settings or provider rest methods. A scheduler can run reminders in either kind of profile. `ctx.accepting_requests` reports controller availability and can remain true during rest.
+
 ### Device rest and resource loans
 
 Device rest pauses entire workers. A loan changes ownership of specific outputs while the lender keeps polling. The two mechanisms have separate declarations.
@@ -40,6 +46,8 @@ Device rest pauses entire workers. A loan changes ownership of specific outputs 
 - One independent root can set `Execution(controls_rest=True, handler=...)` and require `all_sessions("rest_control")`. It drains other independent tasks, pauses workers, puts providers to rest and runs its setup. Its exit restores providers and workers after cleanup. Use `ctx.set_rest_reason()` to report its current reason.
 - A device-free launch service can set `continue_during_rest=True` to keep running. Its live dependencies must also stay active. Scheduled sleep requires such a service to emit an event that activates the rest controller. Resolution checks the declared relationship when building the profile plan.
 - Other launch services stop polling during rest. An already started service receives `close()` followed by `start()` on the same instance on wake. A service that boots paused waits for wake before its first start. Keep `close()` safe after a previous pause and during shutdown.
+- During wake, the controller calls independent services' `start()` hooks in the same tick so their background work overlaps. A service with declared producer dependencies waits for those producers to become ready. Keep each hook short and use `ready()` to report when startup finishes.
+- Each resumed service has its own `ready_s` deadline. The controller checks all services on every tick. If a ready service loses readiness during wake, it gets a new readiness deadline. The rest controller's cleanup deadline still bounds the entire wake. If a service fails or times out, the controller attempts to put the devices back to sleep and reports a fault.
 
 A service that pauses during device rest must use a handler. Closing a parent alone would leave its active children running. The resolver rejects a launch composition that would need to pause. Ordinary compositions and device-free services that continue during rest remain supported.
 

@@ -31,11 +31,16 @@ class DetectFace(CameraWorker):
         if self.ctx.clock() - stamp > self.encounter.max_sample_gap_s:
             return
         self.output = FaceScene(stamp, targets)
-        if self.encounter.observe(stamp, bool(targets), present):
+        # A wake needs fresh scenes before it can accept a greeting. Keep
+        # observing without latching the encounter until a fresh awake frame.
+        if self.encounter.observe(stamp, bool(targets), present, allow_alert=self.ctx.can_trigger_actions):
             self.alerts.append(stamp)
 
     def poll(self):
         super().poll()
+        if not self.ctx.can_trigger_actions:
+            self.alerts.clear()
+            return
         while self.alerts:
             stamp = self.alerts.popleft()
             if 0 <= self.ctx.clock() - stamp <= self.configuration["max_scene_age_s"]:

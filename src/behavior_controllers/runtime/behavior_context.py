@@ -31,7 +31,13 @@ class BehaviorContext:
 
     @property
     def accepting_requests(self):
+        """Controller availability, including when only wake is allowed."""
         return self.runtime.ready
+
+    @property
+    def can_trigger_actions(self):
+        """Whether the lifecycle permits new independent actions right now."""
+        return self.runtime.can_trigger_actions
 
     @property
     def closing(self):

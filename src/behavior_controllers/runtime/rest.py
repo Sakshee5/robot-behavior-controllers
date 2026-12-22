@@ -127,19 +127,38 @@ class RestControl:
             raise
 
     def restart_workers(self):
+        # Launch runs retain the plan's topological order. Their start hooks
+        # initiate asynchronous work, so only declared dependencies need to wait.
         workers = self.workers()
-        for worker in workers:
-            if worker.paused:
-                worker.inbox.clear()
-                worker.paused = False
-                if worker.handler_started:
-                    worker.handler.start()
-                worker.record("resumed")
+        deadlines = {}
         while workers and not self.runtime.closing:
             if self.runtime.fault or any(w.phase == Phase.TERMINATED for w in workers):
-                raise BehaviorFailure("worker_restart_failed")
-            if all(w.handler_started and w.handler.ready() for w in workers):
-                break
+                raise BehaviorFailure("worker_restart_failed", self.runtime.fault)
+            pending = set()
+            for worker in workers:
+                if worker.paused:
+                    if worker.entry.services & pending:
+                        pending.add(worker.name)
+                        continue
+                    worker.inbox.clear()
+                    worker.paused = False
+                    if worker.handler_started:
+                        worker.handler.start()
+                    worker.record("resumed")
+                    deadlines[worker.name] = self.runtime.clock() + worker.spec.timeouts.ready_s
+                # Recheck everyone on each tick. A scene can expire while
+                # another worker is still connecting.
+                if worker.handler_started and worker.handler.ready():
+                    if deadlines.pop(worker.name, None) is not None:
+                        worker.record("wake_ready")
+                    continue
+                pending.add(worker.name)
+                now = self.runtime.clock()
+                deadline = deadlines.setdefault(worker.name, now + worker.spec.timeouts.ready_s)
+                if now >= deadline:
+                    raise BehaviorFailure("worker_restart_failed", f"{worker.name}: wake readiness timeout")
+            if not pending:
+                return
             yield
 
     def release(self, run):

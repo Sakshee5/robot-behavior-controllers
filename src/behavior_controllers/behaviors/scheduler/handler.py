@@ -16,8 +16,8 @@ class Scheduler(BehaviorHandler):
         if not ctx.accepting_requests:
             return
         bedtime = ctx.booting_asleep or ctx.sleep.due()
-        awake = ctx.device_mode == "awake" and not bedtime
-        if bedtime and ctx.device_mode == "awake" and ctx.clock() >= self.retry_at:
+        awake = ctx.can_trigger_actions and not bedtime
+        if bedtime and ctx.can_trigger_actions and ctx.clock() >= self.retry_at:
             self.retry_at = ctx.clock() + 5
             ctx.emit("sleep_due", {"mode": "sleep"})
         for notice in self.output.advance(awake):

@@ -33,7 +33,7 @@ class Detect(CameraWorker):
         super().poll()
         ctx = self.ctx
         scene = self.output
-        if not ctx.accepting_requests or ctx.device_mode != "awake":
+        if not ctx.can_trigger_actions:
             self.samples.clear()
             return
         follow = ctx.active_arguments("follow_object")

@@ -15,6 +15,7 @@ class Observation:
     observed_at: float
     payload: dict
     path: tuple
+    can_trigger_actions: bool
 
     def matches(self, selector):
         return selector.event == self.event and selector.source in ("", self.source)
@@ -35,7 +36,12 @@ class EventDispatcher:
         if len(self.events) >= 1024:
             raise ValueError("Event queue full")
         stamp = self.runtime.clock() if observed_at is None else observed_at
-        self.events.append(Observation(event, run.name, run.id, stamp, deepcopy(payload), run.event_path))
+        # A service can publish earlier in the same tick that completes wake.
+        # Capture eligibility now, before dispatch sees the new state.
+        self.events.append(Observation(
+            event, run.name, run.id, stamp, deepcopy(payload), run.event_path,
+            can_trigger_actions=self.runtime.can_trigger_actions,
+        ))
 
     def pending(self, event):
         return any(observation.event == event for observation in self.events)
@@ -46,17 +52,25 @@ class EventDispatcher:
         self.deferred.clear()
         # Deliver a snapshot so handlers cannot reenter the controller recursively.
         for _ in range(len(self.events)):
+            if not self.runtime.ready:
+                return []
             observation = self.events.popleft()
+            allow_actions = observation.can_trigger_actions and self.runtime.can_trigger_actions
             for run in self.runtime.active.values():
+                if not allow_actions and not run.spec.execution.continue_during_rest:
+                    continue
                 if (run.phase in (Phase.RUNNING, Phase.SUSPENDED) and not run.cancel_reason and not run.paused
                         and run.started_at <= observation.observed_at and run.name not in observation.path
                         and any(observation.matches(t) for t in run.spec.communication.listens)):
                     run.inbox.append(deepcopy(observation))
                     run.record(f"received:{observation.event}")
+            if not allow_actions:
+                continue
             delivered = set()
             for name, trigger in self.subscriptions:
-                if not self.runtime.ready:
-                    return []
+                # An earlier subscriber may have started rest in this pass.
+                if not self.runtime.can_trigger_actions:
+                    break
                 if (
                     name not in observation.path
                     and name not in delivered
@@ -72,7 +86,7 @@ class EventDispatcher:
     def dispatch_yielding(self, yielding):
         rt = self.runtime
         for name, observation in yielding:
-            if not rt.ready or rt.rest.mode != "awake":
+            if not rt.can_trigger_actions:
                 self.deferred.clear()
                 break
             claims = rt.plan.entries[name].resources.required

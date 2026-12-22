@@ -115,6 +115,47 @@ class ArmTests(OfflineTestCase):
             self.assertEqual(voice.tools.personality, "playful")
             self.assertEqual(self.laptop.camera.open.call_count, 2)
 
+    def test_timed_nap_waits_for_fresh_camera_and_microphone(self):
+        with self.laptop_runtime() as (rt, _):
+            nap = rt.start("rest", {"duration_s": 60})
+            self.until(rt, "asleep")
+            objects = rt.by_name("detect_objects")
+            microphone = self.laptop.microphone
+            microphone.read_since.reset_mock()
+
+            def read_since(cursor):
+                if microphone.read_since.call_count == 1:
+                    raise RuntimeError("No recent microphone samples")
+                return 42, ()
+
+            microphone.read_since.side_effect = read_since
+            self.now += 60
+            self.until(rt, "waking")
+            # Deliver the first result after its frame has already expired.
+            with patch.object(objects.handler, "_sample"):
+                limit = monotonic() + 4
+                while objects.paused:
+                    self.assertLess(monotonic(), limit, rt.fault)
+                    self.now += .02
+                    rt.tick()
+                    sleep(.002)
+            objects.handler.tracks.update(self.now - 3, 1.5, [])
+            rt.tick()
+            self.assertIsNone(rt.fault)
+            self.assertEqual(rt.rest.mode, "waking")
+            # Voice connected and probed the microphone without waiting for
+            # object detection. Both must recover before the nap can finish.
+            microphone.read_since.assert_called_once_with(None)
+            self.assertFalse(rt.by_name("voice_session").paused)
+            objects.handler.tracks.update(self.now, 1.5, [])
+            self.until(rt, "awake")
+            self.assertEqual(rt.get(nap["run_id"])["status"], "SUCCESS")
+            self.assertGreaterEqual(microphone.read_since.call_count, 2)
+            self.assertTrue(all(call.args == (None,) for call in microphone.read_since.call_args_list))
+            for name in ("detect_face", "detect_objects", "voice_session"):
+                self.assertTrue(rt.ready_producer(name).ready())
+                self.assertIn("wake_ready", rt.by_name(name).receipt()["events"])
+
     def test_failed_arm_suspend_still_closes_laptop(self):
         with self.laptop_runtime() as (rt, _), patch.object(self.arm, "set_rest", side_effect=RuntimeError("busy")):
             nap = rt.start("rest", {"duration_s": 60})
@@ -154,6 +195,78 @@ class ArmTests(OfflineTestCase):
             self.assertTrue(self.arm.resting and self.laptop.resting)
             self.assertEqual(rt.rest.mode, "faulted")
             self.assertTrue(rt.by_name("detect_face").paused)
+
+    def test_face_seen_while_waking_greets_only_after_nap_completes(self):
+        with self.laptop_runtime() as (rt, model):
+            nap = rt.start("rest", {"duration_s": 60})
+            self.until(rt, "asleep")
+            self.worker.connected.is_set.return_value = False
+            self.now += 60
+            self.until(rt, "waking")
+            limit = monotonic() + 4
+            while rt.by_name("voice_session").paused:
+                self.assertIsNone(rt.fault)
+                self.assertLess(monotonic(), limit)
+                self.now += .02
+                rt.tick()
+                sleep(.002)
+
+            face = rt.by_name("detect_face").handler
+            face.close()
+            model.classify.return_value = (((.75, .4, 1.5),), True)
+            for delta in (.1, .6):
+                self.now += delta
+                face.process(model, self.now, None)
+                rt.tick()
+            self.assertEqual(rt.rest.mode, "waking")
+            self.assertFalse(any(row["name"] == "greet_person" for row in rt.history.values()))
+            self.assertNotIn("face_alert", rt.by_name("detect_face").receipt()["events"])
+
+            self.worker.connected.is_set.return_value = True
+            self.until(rt, "awake")
+            self.assertEqual(rt.get(nap["run_id"])["status"], "SUCCESS")
+            self.assertIsNone(rt.by_name("greet_person"))
+            self.now += .2
+            face.process(model, self.now, None)
+            rt.tick()
+            self.assertEqual(rt.by_name("greet_person").trigger, "event")
+
+    def test_final_wake_tick_cannot_replay_alerts_or_commands(self):
+        with self.laptop_runtime() as (rt, _):
+            rt.start("rest", {"duration_s": 60})
+            self.until(rt, "asleep")
+            self.worker.connected.is_set.return_value = False
+            rt.rest.wake()
+            limit = monotonic() + 4
+            detectors = ("detect_face", "detect_objects")
+            while (rt.by_name("voice_session").paused
+                   or not all(rt.by_name(name).handler.ready() for name in detectors)):
+                self.assertIsNone(rt.fault)
+                self.assertLess(monotonic(), limit)
+                self.now += .02
+                rt.tick()
+                sleep(.002)
+
+            self.assertEqual(rt.rest.mode, "waking")
+            voice = rt.by_name("voice_session").handler
+            self.assertFalse(voice.ctx.can_trigger_actions)
+            rt.by_name("detect_face").handler.ctx.emit("face_alert")
+            rt.by_name("detect_objects").handler.ctx.emit("object_alert", {"object": "book"})
+            ticket = voice.ctx.request("neutral", {}, "early", requested=True)
+            self.assertEqual(ticket.receipt()["detail"], "robot_resting")
+            item = {"type": "function_call", "call_id": "early", "name": "run_behavior",
+                    "arguments": json.dumps({"name": "spin", "arguments": {}})}
+            voice.tools.observe({"delegation_id": "early", "event": {"type": "response.output_item.done", "item": item}})
+            self.worker.connected.is_set.return_value = True
+            self.assertEqual(rt.start("spin")["reason"], "robot_resting")
+            rt.tick()
+            self.assertTrue(voice.ctx.can_trigger_actions)
+            voice.tools.observe({"delegation_id": "early", "event": {"type": "response.completed"}})
+            rt.tick()
+            self.assertFalse(any(r["trigger"] in ("event", "delegated") for r in rt.history.values()))
+            self.assertFalse(any(r.trigger in ("event", "delegated") for r in rt.active.values()))
+            self.assertNotIn("received:face_alert", rt.by_name("voice_session").receipt()["events"])
+            self.assertEqual(rt.start("spin")["status"], "RUNNING")
 
     def test_face_encounter_greets_once_and_returns_to_neutral(self):
         with self.laptop_runtime() as (rt, model):

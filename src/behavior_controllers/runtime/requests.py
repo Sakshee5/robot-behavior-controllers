@@ -3,8 +3,6 @@
 from collections import deque
 from copy import deepcopy
 
-from ..schema.lifecycle import Phase
-
 
 class Ticket:
     def __init__(self, source, call_id, requested):
@@ -32,25 +30,33 @@ class Requests:
         return {name: self.runtime.plan.entries[name].spec for name in source.entry.delegates}
 
     def active(self, source):
-        return (self.runtime.ready and not source.cancel_reason and not source.paused
-                and source.phase in (Phase.RUNNING, Phase.SUSPENDED))
+        # A continuing service can inspect and cancel runs during rest.
+        # Starting another root requires the separate lifecycle permission.
+        return self.runtime.ready and source.live and not source.paused
 
     def submit(self, source, name, arguments, call_id, *, requested):
         if name not in source.entry.delegates:
             raise ValueError(f"Unavailable delegated behavior: {name}")
         if type(requested) is not bool or not isinstance(call_id, str) or not 0 < len(call_id) <= 256:
             raise ValueError("Invalid request origin")
+        ticket = Ticket(source, call_id, requested)
+        if reason := self.runtime.action_block_reason:
+            # Do not enqueue work that could escape on the final wake tick.
+            ticket.error = reason
+            return ticket
         if not self.active(source):
             raise ValueError("Inactive requester")
         if len(self.pending) >= 64:
             raise ValueError("Request queue full")
-        ticket = Ticket(source, call_id, requested)
         self.pending.append((source, name, deepcopy(arguments), ticket))
         return ticket
 
     def dispatch(self):
         for _ in range(len(self.pending)):
             source, name, arguments, ticket = self.pending.popleft()
+            if reason := self.runtime.action_block_reason:
+                ticket.error = reason
+                continue
             if not self.active(source) or name in source.event_path:
                 ticket.error = "Inactive or recursive request"
                 continue
