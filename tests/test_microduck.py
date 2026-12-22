@@ -21,12 +21,12 @@ class MicroduckTests(TestCase):
         self.assertEqual(plan.state_stream, ("duck", "duck.state"))
         entries = plan.entries
         self.assertEqual(entries["walk"].resources.required, {"duck.legs": "write"})
-        self.assertEqual(entries["acknowledge"].resources.required, {"duck.head": "write"})
-        for name in ("sit", "stand", "neutral"):
+        self.assertEqual(set(entries), {"walk", "sit", "stand", "neutral", "excited"})
+        for name in ("sit", "stand", "neutral", "excited"):
             self.assertEqual(entries[name].resources.required,
                              {"duck.head": "write", "duck.legs": "write"})
         self.assertEqual(set(entries["neutral"].resources.interrupts),
-                         {"walk", "spin", "acknowledge", "curious", "excited", "shy"})
+                         {"walk", "excited"})
 
     def test_walk_form_uses_sim_limits(self):
         plan, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)

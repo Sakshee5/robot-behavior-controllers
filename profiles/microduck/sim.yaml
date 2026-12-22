@@ -1,28 +1,12 @@
 behaviors:
   - walk
-  - spin
   - sit
   - stand
-  - acknowledge
-  - curious
-  - excited
-  - shy
   - neutral
-
-settings:
-  acknowledge:
-    cycles: 1
+  - excited
 
 interrupts:
   - requester: neutral
     owner: walk
   - requester: neutral
-    owner: spin
-  - requester: neutral
-    owner: acknowledge
-  - requester: neutral
-    owner: curious
-  - requester: neutral
     owner: excited
-  - requester: neutral
-    owner: shy

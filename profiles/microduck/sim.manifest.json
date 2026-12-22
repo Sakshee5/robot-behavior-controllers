@@ -22,41 +22,6 @@
         }
       },
       "operations": {
-        "nod": {
-          "input": "empty.v1",
-          "output": "playback.v1",
-          "claims": {
-            "duck.head": "write"
-          }
-        },
-        "curious": {
-          "input": "empty.v1",
-          "output": "playback.v1",
-          "claims": {
-            "duck.head": "write"
-          }
-        },
-        "excited": {
-          "input": "empty.v1",
-          "output": "playback.v1",
-          "claims": {
-            "duck.head": "write"
-          }
-        },
-        "shy": {
-          "input": "empty.v1",
-          "output": "playback.v1",
-          "claims": {
-            "duck.head": "write"
-          }
-        },
-        "spin": {
-          "input": "empty.v1",
-          "output": "playback.v1",
-          "claims": {
-            "duck.legs": "write"
-          }
-        },
         "walk": {
           "input": "walk.v1",
           "output": "playback.v1",
@@ -103,6 +68,14 @@
           }
         },
         "neutral": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "excited": {
           "input": "empty.v1",
           "output": "playback.v1",
           "claims": {
