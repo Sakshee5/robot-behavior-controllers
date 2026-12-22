@@ -283,19 +283,26 @@
             "audio.input": "read"
           },
           "sample_rate": 24000,
-          "ordered": true,
-          "on_demand": true,
-          "browser_port": 8767
+          "ordered": true
         }
       },
       "operations": {
-        "stream_audio": {
-          "input": "empty.v1",
-          "output": "audio-stream.v1",
+        "play_audio": {
           "claims": {
             "audio.output": "write"
           },
-          "sample_rate": 24000
+          "sample_rate": 24000,
+          "input": "mono-f32.v1",
+          "output": "empty.v1"
+        },
+        "stream_audio": {
+          "claims": {
+            "audio.output": "write"
+          },
+          "sample_rate": 24000,
+          "input": "empty.v1",
+          "output": "audio-stream.v1",
+          "drainable": true
         }
       }
     }

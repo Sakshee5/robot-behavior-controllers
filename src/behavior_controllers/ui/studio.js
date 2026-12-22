@@ -1,5 +1,4 @@
 import {configure, label} from './arguments.js';
-import {setupVoice, enableVoice} from './voice.js';
 import {createViews} from './views.js';
 
 const $ = id => document.getElementById(id);
@@ -462,7 +461,6 @@ async function refresh() {
       catalog = nextCatalog;
       $('robot').textContent = [catalog.robot_id,catalog.config].filter(Boolean).join('/');
       buildLibrary();
-      setupVoice(catalog);
       views.setup(catalog.visualizations, catalog.camera_preview ? catalog.catalog_id : null);
     }
     const next = JSON.stringify(state);
@@ -480,7 +478,6 @@ async function refresh() {
       } else if (state.ready && state.temporary_wake) health('Awake temporarily', '');
       $('wake').hidden = !state.ready || !resting || state.mode === 'waking';
       enableActions(state.ready && !resting);
-      enableVoice(state.ready && !resting);
       const previous = current?.reminder_notices?.at(-1);
       const notices = state.reminder_notices || [];
       if (current?.catalog_id === state.catalog_id && notices.at(-1)?.occurred_at !== previous?.occurred_at) {
@@ -496,7 +493,6 @@ async function refresh() {
     }
   } catch (error) {
     signature = null;
-    enableVoice(false);
     health('Offline','error',error.message + ' · Retrying connection…');
     enableActions(false);
   }

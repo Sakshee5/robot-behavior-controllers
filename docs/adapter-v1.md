@@ -208,10 +208,6 @@ The protocol version describes the wire format. Each provider's `version` descri
 
 When `audio.input` advertises `ordered: true`, call `session.read_since("audio.input", None)` to establish a cursor. Subsequent calls return the next cursor and blocks in order. The lamp retains 25 blocks and reports a buffer overrun for an expired cursor. Ordinary `latest()` readers remain independent.
 
-An ordered input can opt into `on_demand: true`. Startup probes `read_since(name, None)` instead of requesting a live sample. Return `(0, ())` while disconnected and for a cursor from an earlier connection. Within a conversation use positive, increasing cursors. The voice service waits for a connection before starting the model and ends the conversation on cursor zero. Keep existing always-on microphones on their normal cursor contract.
-
-For Studio's laptop audio control, advertise `browser_port` on this input. Use a loopback WebSocket restricted to the Studio origin. The browser sends 480 mono float32 samples per binary frame at 24 kHz. Return binary speech at the same rate and text messages `connecting`, `ready` and `flush` for player state. Allow a single active browser and discard pending audio on disconnect. See the [Microduck integration](microduck.md#talk-to-microduck).
-
 The detector's `object-tracks.v1` is a behavior output. Its immutable scene carries timestamp, image aspect and tracks with IDs, normalized boxes and last seen times. It is checked as a producer dependency. SDKs do not need to implement detection.
 
 ## Adding another provider

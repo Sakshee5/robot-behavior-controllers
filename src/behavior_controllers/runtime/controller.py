@@ -84,13 +84,7 @@ class Runtime:
                     break
                 for check in entry.spec.dependencies.streams:
                     try:
-                        provider = entry.bindings[check.name].provider
-                        stream = self.plan.manifests[provider]["streams"][check.name]
-                        if stream.get("ordered") and stream.get("on_demand"):
-                            # A browser microphone cannot supply a sample before user consent.
-                            self.sessions[provider].read_since(check.name, None)
-                        else:
-                            self.sessions[provider].latest(check.name)
+                        self.sessions[entry.bindings[check.name].provider].latest(check.name)
                     except Exception as exc:
                         raise RuntimeError(f"{entry.spec.name} -> {check.name}: {exc}") from exc
             for name in self.plan.order:

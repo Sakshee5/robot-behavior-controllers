@@ -55,17 +55,11 @@ The [companion profile](../profiles/microduck/companion.yaml) adds the shared `v
 DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh companion
 ```
 
-Open [Studio](http://127.0.0.1:8765/) in a browser on the laptop with the mic and speakers. If the simulator runs on another computer, forward all three loopback ports from the laptop first. Replace `sim-host` with the SSH destination.
-
-```bash
-ssh -N -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 -L 8767:127.0.0.1:8767 sim-host
-```
-
-Choose **Start talking**, grant microphone access and wait for **Listening**. The browser uses the laptop's selected input and default output. Audio goes to OpenAI through the controller during the session and API charges can apply. The key stays on the controller. The viewer's **Sound** switch independently enables native duck calls. Headphones help when using both.
+Once the controller reports ready, speak directly to the laptop. The adapter opens the default PulseAudio microphone and speakers. As on TurtleBot, `voice_session` starts at launch and runs even with Studio closed. The controller sends microphone audio to OpenAI for the session and API charges can apply. Stop the launcher with Ctrl+C to end it. The viewer's **Sound** switch only affects native duck calls.
 
 Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [expressive personality](../src/behavior_controllers/behaviors/voice_session/prompts/personalities/expressive/interaction.md) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
 
-**Stop talking** or close the tab to release the mic, discard queued speech and end the conversation. Closing voice does not cancel a motion already accepted by the controller. Use the trace to stop a run. Only one tab can talk at a time. If the mic level stays flat, check the browser's input selection. A silent host audio device cannot capture speech.
+If the duck cannot hear you, check `pactl info` on the adapter host. A default source of `auto_null.monitor` indicates a dummy device. Select a working microphone and output before launching. Use the default sim profile to run without audio or credentials.
 
 ## Growing the same controller across embodiments
 
@@ -73,7 +67,7 @@ Keep the robot, scene, sensor sources and conversational endpoint independently 
 
 | Capability | Boundary to reuse | Microduck integration still needed |
 | --- | --- | --- |
-| Conversation | `voice_session` reads ordered `audio.input` and writes `stream_audio` | Studio supplies laptop audio. A hardware deployment can bind another provider to these interfaces. |
+| Conversation | `voice_session` reads ordered `audio.input` and writes `stream_audio` | The adapter supplies laptop audio. A hardware deployment can bind another provider to these interfaces. |
 | Expression sounds | `duck.voice` reserves one native vocalization | Coordinate with the speech output when they share a speaker. Use one playback path and pause or lower speech during a chirp. Keep listening independent of speaker ownership. |
 | Vision and range | Shared `camera.rgb` frames and a separate timestamped range stream | Publish the rendered or physical camera through the same image contract. Preserve zone validity, units, capture times and sensor pose on depth frames. Keep overhead simulator coordinates outside the planner. |
 | Named destinations | `base.pose` with `localized-pose2d.v1` and `navigate_to` with `map-pose2d.v1` | Supply localization, map identity, path following, obstacle checks, loss handling and cancellation. Claim the same legs as walking and tricks. |
