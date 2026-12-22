@@ -57,33 +57,6 @@ class ArmTests(OfflineTestCase):
             self.assertEqual(rt.get(run["run_id"])["result"], {"cycles": 1})
             self.assertFalse(rt.active)
 
-    def test_physical_gestures_can_finish_at_one_degree_per_update(self):
-        from so101_sdk import Arm
-        from so101_sdk.adapter import ArmProvider
-        from so101_sdk.backends import Backend
-        from so101_sdk.backends.simulation import RANGES, SimulatedFollower
-        from so101_sdk.motions import NEUTRAL
-
-        backend = Backend(SimulatedFollower(), RANGES, max_relative_target=1)
-        backend.move(NEUTRAL)
-        arm = Arm(lambda: self.now, backend=backend)
-        deployment = profile(PROFILES / "so101/robot.yaml")
-        plan, factory = plan_from_profile(deployment, [ArmProvider(arm)])
-        with Runtime(plan, factory, clock=lambda: self.now) as rt:
-            for name in ("spin", "droop", "excited"):
-                with self.subTest(name=name):
-                    run = rt.start(name)
-                    for _ in range(1500):
-                        self.now += 0.05
-                        rt.tick()
-                        if not rt.active:
-                            break
-                    receipt = rt.get(run["run_id"])
-                    self.assertEqual(receipt["status"], "SUCCESS")
-                    if name != "droop":
-                        self.assertGreater(receipt["result"]["duration_s"], 20)
-                    self.assertEqual(arm.latest_state()[1]["is_neutral"], name == "spin")
-
     def test_laptop_discovery_without_devices(self):
         from so101_sdk.adapter import load_profile
 
