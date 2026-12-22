@@ -27,9 +27,11 @@ from . import (
     set_light,
     set_reminder,
     shy,
+    sit,
     spin,
     stand,
     voice_session,
+    walk,
 )
 
 CATALOG = {
@@ -53,6 +55,7 @@ CATALOG = {
         curious.SPEC,
         excited.SPEC,
         shy.SPEC,
+        sit.SPEC,
         spin.SPEC,
         droop.SPEC,
         stand.SPEC,
@@ -63,6 +66,7 @@ CATALOG = {
         greet_person.SPEC,
         scheduler.SPEC,
         voice_session.SPEC,
+        walk.SPEC,
         idle_motion.SPEC,
     )
 }
