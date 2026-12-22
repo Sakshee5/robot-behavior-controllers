@@ -13,16 +13,23 @@ from websockets.asyncio.client import connect
 
 URL = "wss://api.openai.com/v1/live/sessions"
 PROMPTS = Path(__file__).with_name("prompts")
-PERSONALITIES = {path.parent.name: path.parent for path in PROMPTS.glob("personalities/*/interaction.md")}
+
+
+def prompt_sets(root):
+    return {folder.name: folder for folder in root.iterdir()
+            if folder.is_dir() and all((folder / name).is_file()
+                                       for name in ("interaction.md", "delegation.md"))}
+
+
+PROMPT_SETS = prompt_sets(PROMPTS)
 
 
 def session_start(tools, sample_rate):
     def prompt(name):
         base = (PROMPTS / name).read_text(encoding="utf-8").strip()
-        style = PERSONALITIES[tools.personality] / name
-        extra = style.read_text(encoding="utf-8").strip() if style.is_file() else ""
+        extra = (PROMPT_SETS[tools.prompt_set] / name).read_text(encoding="utf-8").strip()
         actions = ", ".join(tools.command_names) or "none"
-        return base.replace("{personality}", extra).replace("{actions}", actions).replace("{identity}", tools.identity)
+        return base.replace("{instructions}", extra).replace("{actions}", actions).replace("{identity}", tools.identity)
 
     return {"type": "session.start", "session": {
         "model": "gpt-live-1", "instructions": prompt("interaction.md"),

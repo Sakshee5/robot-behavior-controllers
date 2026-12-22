@@ -11,6 +11,7 @@ import cv2
 from behavior_adapter import schemas
 
 from .explorer import render
+from .schema.lifecycle import BehaviorFailure
 
 UI = Path(__file__).parent / "ui"
 
@@ -101,34 +102,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(rt.resources.snapshot())
         if path == "/api/v1/state":
             rt.tick()
-            state = None
-            include_pose = parse_qs(url.query).get("pose") != ["0"]
-            state_error = None
-            if rt.plan.state_stream:
-                provider, stream = rt.plan.state_stream
-                required = rt.plan.manifests[provider]["streams"][stream].get("required_for_actions", False)
-                if provider in rt.sessions and (include_pose or required):
-                    try:
-                        sample = rt.sessions[provider].latest(stream)[1]
-                        if include_pose:
-                            state = sample
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        if not required:
-                            return self.send_data({"error": str(exc)}, status=503)
-                        state_error = str(exc) or "Robot state unavailable"
+            try:
+                status = rt.action_status(parse_qs(url.query).get("pose") != ["0"])
+            except BehaviorFailure as exc:
+                return self.send_data({"error": str(exc)}, status=503)
             return self.send_data(
                 {
                     "robot_id": rt.plan.robot,
                     "catalog_id": self.server.catalog_id,
-                    "ready": rt.ready and state_error is None,
+                    **status,
                     "mode": rt.rest.mode,
                     "rest_reason": rt.rest.run.rest_reason if rt.rest.run else None,
                     "sleep_enabled": rt.sleep.window.enabled,
                     "temporary_wake": rt.sleep.override_until is not None,
                     "reminder_notices": rt.notices,
-                    "health": "UNAVAILABLE" if state_error and rt.ready else rt.health,
-                    "fault": rt.fault or state_error,
-                    "state": state,
                     "resources": rt.resources.snapshot(),
                     "active": [r.receipt() for r in rt.active.values()],
                     "history": [

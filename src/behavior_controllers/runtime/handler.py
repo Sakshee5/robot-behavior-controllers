@@ -54,6 +54,10 @@ class BehaviorHandler:
         """Report launch-service readiness at startup, after wake and for dependents."""
         return True
 
+    def ready_to_close(self) -> bool:
+        """Poll a committed output during finalization without blocking other runs."""
+        return True
+
     def close(self) -> None:
         """Stop owned work even after partial setup, failed start or prior service pause."""
         self.stop_operation()

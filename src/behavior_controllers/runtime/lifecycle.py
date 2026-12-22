@@ -24,7 +24,12 @@ def acquire(run):
     runtime = run.runtime
     run.transition(Phase.ACQUIRING)
     run.category = Category.RESOURCE
+    # A request may have waited for admission or for another owner to settle.
+    waiting = False
     while True:
+        if waiting:
+            runtime.check_action_state(run)
+        waiting = True
         if runtime.fault and not run.parent:
             raise BehaviorFailure("controller_fault", runtime.fault, category=Category.DEPENDENCY)
         if runtime.clock() - run.started_at >= run.spec.timeouts.acquisition_s:
@@ -37,8 +42,9 @@ def acquire(run):
             run.acquired = True
             return
         except BehaviorFailure as exc:
-            waiting = exc.reason == "resource_busy" and run.spec.resources.policy.wait
-            if exc.reason == "interrupt_pending" or waiting:
+            if exc.reason == "interrupt_pending" or (
+                exc.reason == "resource_busy" and run.spec.resources.policy.wait
+            ):
                 yield
             else:
                 raise
@@ -101,6 +107,14 @@ def finish(run):
     try:
         run.runtime.resources.end_optional(run)
     except BehaviorFailure as exc:
+        run.fail(exc, Category.CLEANUP)
+        run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
+    try:
+        if run.handler_started:
+            while not run.handler.ready_to_close():
+                yield
+    except Exception as exc:  # noqa: BLE001 - still attempt close after an unconfirmed stop
+        run.runtime.resources.unsafe_outputs.update(run.started_writes)
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     try:

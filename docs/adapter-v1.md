@@ -76,7 +76,7 @@ Here is one entry in `providers` for a camera-only deployment.
 - All names are local to a robot. A client can display `lamp_noodle/camera.rgb`. A profile chooses its robot from its parent folder. The controller YAML selects behaviors and can set [loan permissions](behavior-contract.md#resource-ownership-and-concurrency).
 - Resources identify contention. Stream names identify data. Operation names identify calls. Reads share across behaviors. A write excludes readers and other writers. Multiple interfaces can refer to the same resource. Merge claims for one invocation and take the stronger access. A run must acquire all its claims before starting an operation.
 - Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
-- Optionally mark one shared read stream per robot with `"role": "state"`. Its payload must be JSON serializable. The state API reads it only from an open provider and returns `null` when pose data is omitted. Set `"required_for_actions": true` on a state stream when action admission requires live telemetry. The API then probes the stream even with `pose=0`, reporting `ready: false` and a fault during an outage. The adapter must still check freshness before sending a command.
+- Optionally mark one shared read stream per robot with `"role": "state"`. Its payload must be JSON serializable. The state API reads it only from an open provider and returns `null` when pose data is omitted. Set `"required_for_actions": true` when this provider's required writes depend on live telemetry. Resolution marks those behaviors and their compositions with `requires_state`. The runtime checks freshness before admission and again while waiting. Studio receives the same restriction through `blocked_actions`, even with `pose=0`. A transient outage leaves independent providers such as laptop audio running. The adapter must still check freshness before sending a command.
 
 ## Requirements checked before opening a session
 
@@ -175,6 +175,10 @@ Each `sway` cycle takes empty arguments and returns a `playback.v1` handle. It s
 4. The controller arbitrates resource claims among its behaviors. A direct SDK command bypasses the controller and replaces the affected outputs, even across clients. A partially interrupted action remains running while its other outputs play, then reports `cancelled`. Background readers can call `latest` concurrently. No provider is allowed to move the body merely to validate an interface.
 
 ### Cancellation
+
+Some finite operations reach a point where stopping immediately is impossible. For a same-name SDK playback, return `"committed": true` in each running poll from that point until release is possible. The controller will keep polling in `FINALIZING` after a stop request, with claims held and other services still ticking. Report completion only once the device has settled. Reserve enough `cleanup_s` in the behavior for the longest committed interval.
+
+Leave the flag off during interruptible preparation. A cancellation here must prevent dispatch. Calling `cancel()` directly during commitment must raise if release cannot be confirmed immediately. Optional effects and loans require synchronous release.
 
 The controller can release claims as soon as cleanup returns, or during a run when it stops an [optional operation](behavior-contract.md#optional-operations). A successful `handle.cancel() -> None` therefore means this operation has relinquished its outputs. Calling it again must be harmless, even after a replacement starts. A subsequent poll reports `cancelled` if cancellation stopped the operation, or `completed` if it already finished.
 

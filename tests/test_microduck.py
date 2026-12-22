@@ -1,18 +1,22 @@
 """Verify Microduck profile resolution without the simulator or a running server."""
 
+import json
 from contextlib import nullcontext
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
 from time import monotonic
+from urllib.request import urlopen
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from behavior_adapter import schemas
+from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.voice_session.live import session_start
 from behavior_controllers.behaviors.voice_session.tools import definitions
-from behavior_controllers.deployment import build
+from behavior_controllers.deployment import build, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.schema.dependencies import operation, stream
@@ -77,8 +81,7 @@ class MicroduckTests(TestCase):
         self.assertEqual(plan.entries["voice_session"].resources.required,
                          {"audio.input": "read", "audio.output": "write"})
 
-    @patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
-    def test_companion_starts_voice_without_studio(self, worker):
+    def companion(self):
         plan, _ = build(PROFILES / "microduck/companion.yaml", robot_port=None)
         plan.robot = "duck_voice_fixture"
         for key, manifest in plan.manifests.items():
@@ -86,9 +89,15 @@ class MicroduckTests(TestCase):
             device.describe.return_value = manifest
             device.open.return_value = nullcontext(device)
             plan.providers[key] = device
+        plan.providers["duck"].latest.return_value = (0, {})
         laptop = plan.providers["laptop"]
         laptop.read_since.return_value = (1, ())
         laptop.start.return_value.poll.return_value = {"status": "running"}
+        return plan, laptop
+
+    @patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+    def test_companion_starts_voice_without_studio(self, worker):
+        plan, laptop = self.companion()
         with Runtime(plan, None) as runtime:
             self.assertTrue(runtime.ready)
             worker.return_value.start.assert_called_once()
@@ -102,6 +111,94 @@ class MicroduckTests(TestCase):
             laptop.read_since.assert_called_with("audio.input", 1)
         worker.return_value.close.assert_called_once()
         laptop.start.return_value.cancel.assert_called_once()
+
+    @patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+    def test_telemetry_blocks_motion_before_acquisition_and_recovers(self, worker):
+        plan, laptop = self.companion()
+        duck = plan.providers["duck"]
+        duck.latest.side_effect = RuntimeError("state link lost")
+        with Runtime(plan, None) as rt:
+            voice = rt.by_name("voice_session")
+            motion = rt.start("walk")
+            request = voice.handler.ctx.request("cheer", {}, "call-1", requested=True)
+            rt.tick()
+            for receipt in (motion, request.receipt()):
+                self.assertEqual(receipt["reason"], "state_unavailable")
+                self.assertEqual(receipt["category"], "DEPENDENCY_FAILURE")
+                self.assertNotIn("acquiring", receipt["events"])
+            self.assertTrue(rt.ready)
+            self.assertIs(rt.by_name("voice_session"), voice)
+            duck.start.assert_not_called()
+            worker.return_value.close.assert_not_called()
+            laptop.read_since.assert_called_with("audio.input", 1)
+            with Server(rt, 0) as server:
+                thread = Thread(target=server.serve_forever, args=(.01,))
+                thread.start()
+                try:
+                    url = f"http://127.0.0.1:{server.server_port}/api/v1/state?pose=0"
+                    with urlopen(url, timeout=2) as response:
+                        status = json.load(response)
+                    self.assertTrue(status["ready"])
+                    self.assertEqual(status["health"], "DEGRADED")
+                    self.assertEqual(status["fault"], "state link lost")
+                    self.assertEqual(set(status["blocked_actions"]), set(plan.entries) - {"voice_session"})
+                    duck.latest.side_effect = None
+                    duck.latest.return_value = (0, {})
+                    with urlopen(url, timeout=2) as response:
+                        self.assertEqual(json.load(response)["blocked_actions"], [])
+                finally:
+                    server.shutdown()
+                    thread.join()
+            duck.start.assert_not_called()
+            duck.start.return_value.poll.return_value = {"status": "running"}
+            self.assertEqual(rt.start("walk")["status"], "RUNNING")
+
+    @patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+    def test_cancelling_a_committed_action_keeps_claims_and_services_running(self, worker):
+        plan, laptop = self.companion()
+        handle = plan.providers["duck"].start.return_value
+        handle.poll.return_value = {"status": "running", "committed": True}
+        now = 0
+        with Runtime(plan, None, clock=lambda: now) as rt:
+            for action, duration in (("sit", 2.2), ("cheer", 3.4), ("devastated", 8.6)):
+                with self.subTest(action=action):
+                    handle.poll.return_value = {"status": "running", "committed": True}
+                    key = rt.start(action)["run_id"]
+                    cancelled = rt.cancel(key)
+                    self.assertEqual(cancelled["phase"], "FINALIZING")
+                    self.assertEqual(cancelled["status"], "RUNNING")
+                    self.assertEqual(cancelled["resources"]["held"], plan.entries[action].resources.required)
+                    calls = laptop.read_since.call_count
+                    now += duration
+                    rt.tick()
+                    self.assertGreater(laptop.read_since.call_count, calls)
+                    self.assertEqual(rt.start("laugh")["reason"], "resource_busy")
+                    handle.poll.return_value = {"status": "completed", "result": {}}
+                    rt.tick()
+                    self.assertEqual(rt.get(key)["status"], "CANCELLED")
+                    self.assertFalse(rt.get(key)["resources"]["held"])
+                    self.assertTrue(rt.ready)
+            worker.return_value.close.assert_not_called()
+
+    def test_stalled_commitment_faults_at_the_cleanup_deadline(self):
+        plan, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
+        plan.robot = "duck_deadline_fixture"
+        device = Mock(spec_set=["describe", "open", "latest", "start"])
+        device.describe.return_value = plan.manifests["duck"]
+        device.open.return_value = nullcontext(device)
+        device.latest.return_value = (0, {})
+        device.start.return_value.poll.return_value = {"status": "running", "committed": True}
+        plan.providers["duck"] = device
+        now = 0
+        with Runtime(plan, None, clock=lambda: now) as rt:
+            key = rt.start("cheer")["run_id"]
+            self.assertEqual(rt.cancel(key)["phase"], "FINALIZING")
+            now += plan.entries["cheer"].spec.timeouts.cleanup_s
+            with self.assertLogs(level="ERROR"):
+                rt.tick()
+            self.assertEqual(rt.get(key)["reason"], "cleanup_timeout")
+            self.assertFalse(rt.ready)
+            self.assertEqual(rt.health, "ASSISTANCE_REQUIRED")
 
     def test_walk_form_uses_sim_limits(self):
         plan, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
@@ -125,7 +222,7 @@ class DuckContractTests(ProviderContract, TestCase):
 
         robot = Mock()
         robot.latest.return_value = monotonic(), {
-            "policy": "walk", "head": [0] * 4, "move": {}, "odom": {}, "loop": {},
+            "policy": "walk", "head": [0] * 4, "move": {"applied": [0.0] * 3}, "odom": {}, "loop": {},
             "safety": {"fallen": False, "limp": False, "picked_up": False},
         }
         return DuckProvider(connection=lambda: nullcontext(lambda: robot))
@@ -133,6 +230,30 @@ class DuckContractTests(ProviderContract, TestCase):
     def test_inventory_matches_offline_profile(self):
         plan, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
         self.assertEqual(plan.manifests["duck"], self.make_provider().describe())
+
+    def test_interruption_waits_for_committed_hop_but_cancels_preparation(self):
+        provider = self.make_provider()
+        plan, _ = plan_from_profile(profile(PROFILES / "microduck/sim.yaml"), [provider])
+        plan.robot = "duck_policy_fixture"
+        with Runtime(plan, None) as rt:
+            robot = rt.sessions["duck"].current()
+            first = rt.start("excited")["run_id"]
+            rt.cancel(first)
+            self.assertFalse(any(c.args[0] == "do" for c in robot.command.call_args_list))
+            second = rt.start("excited")["run_id"]
+            motion = rt.sessions["duck"].active
+            motion.start -= 1.1
+            rt.tick()
+            robot.latest.return_value[1]["policy"] = "happy-hop"
+            neutral = rt.start("neutral")["run_id"]
+            rt.tick()
+            self.assertEqual(rt.get(second)["phase"], "FINALIZING")
+            self.assertEqual(rt.get(neutral)["phase"], "ACQUIRING")
+            robot.latest.return_value[1]["policy"] = "walk"
+            motion.start -= 2.3
+            rt.tick()
+            self.assertEqual(rt.get(second)["reason"], "interrupted")
+            self.assertEqual(rt.get(neutral)["status"], "SUCCESS")
 
     def test_companion_inventory(self):
         from microduck_adapter.audio import AudioProvider

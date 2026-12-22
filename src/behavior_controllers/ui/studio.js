@@ -300,9 +300,12 @@ function buildLibrary() {
   $('filter').oninput();
   enableActions(false);
 }
-function enableActions(enabled) {
-  for (const button of $('actions').querySelectorAll('button')) button.disabled = !enabled;
-  $('parameters').querySelector('.primary').disabled = !enabled;
+function enableActions(enabled, blocked = []) {
+  for (const row of $('actions').querySelectorAll('.action')) {
+    const unavailable = !enabled || blocked.includes(row.dataset.name);
+    for (const button of row.querySelectorAll('button')) button.disabled = unavailable;
+  }
+  $('parameters').querySelector('.primary').disabled = !enabled || blocked.includes($('options').dataset.name);
 }
 
 function renderResources(active, resources) {
@@ -477,7 +480,7 @@ async function refresh() {
         if (state.ready) health(state.mode === 'asleep' ? (state.rest_reason === 'nap' ? 'Napping' : 'Sleeping') : label(state.mode), '');
       } else if (state.ready && state.temporary_wake) health('Awake temporarily', '');
       $('wake').hidden = !state.ready || !resting || state.mode === 'waking';
-      enableActions(state.ready && !resting);
+      enableActions(state.ready && !resting, state.blocked_actions);
       const previous = current?.reminder_notices?.at(-1);
       const notices = state.reminder_notices || [];
       if (current?.catalog_id === state.catalog_id && notices.at(-1)?.occurred_at !== previous?.occurred_at) {

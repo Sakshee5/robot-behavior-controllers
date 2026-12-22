@@ -6,7 +6,7 @@ sleep:
 
 settings:
   voice_session:
-    personality: playful
+    prompt_set: noodle
     identity: SO-101, a desktop robot arm with an expressive wrist and gripper
 
 behaviors:

@@ -112,7 +112,7 @@ class ArmTests(OfflineTestCase):
             rt.rest.wake()
             self.until(rt, "awake")
             self.assertIsNot(voice.tools, tools)
-            self.assertEqual(voice.tools.personality, "playful")
+            self.assertEqual(voice.tools.prompt_set, "noodle")
             self.assertEqual(self.laptop.camera.open.call_count, 2)
 
     def test_timed_nap_waits_for_fresh_camera_and_microphone(self):

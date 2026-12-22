@@ -6,7 +6,7 @@ sleep:
 
 settings:
   voice_session:
-    personality: playful
+    prompt_set: noodle
     identity: Noodle, a small desk lamp with an expressive shade and light
 
 behaviors:

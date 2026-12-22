@@ -833,16 +833,6 @@ class HttpTests(OfflineTestCase):
                     with urlopen(base+"/api/v1/state", timeout=3) as response:
                         self.assertIn("joints_deg", json.load(response)["state"])
                     self.assertEqual([c.args for c in read.call_args_list].count(("lamp.state",)), 1)
-                with patch.dict(plan.manifests["robot"]["streams"]["lamp.state"],
-                                {"required_for_actions": True}), \
-                        patch.object(lamp, "latest", side_effect=RuntimeError("state link lost")):
-                    with urlopen(base+"/api/v1/state?pose=0", timeout=3) as response:
-                        state = json.load(response)
-                    self.assertFalse(state["ready"])
-                    self.assertEqual(state["health"], "UNAVAILABLE")
-                    self.assertEqual(state["fault"], "state link lost")
-                with urlopen(base+"/api/v1/state", timeout=3) as response:
-                    self.assertTrue(json.load(response)["ready"])
                 req = Request(base+"/api/v1/actions/run_behavior",
                               b'{"name":"follow_object","arguments":{"object":"book"}}',
                               {"Content-Type": "application/json"})

@@ -38,4 +38,4 @@ behaviors = "behavior_controllers.__main__:main"
 
 [tool.setuptools.package-data]
 behavior_controllers = ["ui/*", "behaviors/voice_session/prompts/*.md",
-                        "behaviors/voice_session/prompts/personalities/*/*.md"]
+                        "behaviors/voice_session/prompts/*/*.md"]

@@ -136,6 +136,7 @@ function reminderFields(container, spec) {
 
 export function configure(spec, run) {
   const dialog = document.getElementById('options');
+  dialog.dataset.name = spec.name;
   const container = document.getElementById('fields');
   const error = document.getElementById('validation');
   document.getElementById('dialog-title').textContent = spec.presentation?.title || label(spec.name);

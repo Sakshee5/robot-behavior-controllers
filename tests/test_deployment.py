@@ -12,7 +12,8 @@ from behavior_controllers import __main__ as cli
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.playback import playback_behavior
 from behavior_controllers.behaviors.voice_session.live import (
-    PERSONALITIES,
+    PROMPT_SETS,
+    prompt_sets,
     session_start,
 )
 from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
@@ -155,31 +156,45 @@ class ProfileFormatTests(unittest.TestCase):
                 rt.tick()
             self.assertEqual(rt.get(run["run_id"])["result"], {"cycles": 5})
 
-    def test_playful_prompts_preserve_identity_and_permissions(self):
+    def test_catalog_prompts_preserve_identity_and_permissions(self):
         ctx = Mock()
         ctx.commands.return_value = {"acknowledge": CATALOG["acknowledge"]}
         session = CATALOG["voice_session"]
         with self.assertRaises(ValueError):
-            configure(session, {"personality": "../other"})
+            configure(session, {"prompt_set": "../other"})
         config = configure(session, {"identity": "Atlas"}).configuration.values
-        self.assertEqual(config["personality"], "playful")
-        tools = BehaviorTools(ctx, config["identity"], config["personality"])
+        self.assertEqual(config["prompt_set"], "noodle")
+        tools = BehaviorTools(ctx, config["identity"], config["prompt_set"])
         wire = session_start(tools, 24000)["session"]
         planner = wire["delegation"]["responses"]
         self.assertIn("Atlas", wire["instructions"])
         self.assertIn("Atlas", planner["instructions"])
         for filename, prompt in (("interaction.md", wire["instructions"]), ("delegation.md", planner["instructions"])):
-            self.assertIn((PERSONALITIES["playful"] / filename).read_text(encoding="utf8").strip(), prompt)
+            self.assertIn((PROMPT_SETS["noodle"] / filename).read_text(encoding="utf8").strip(), prompt)
         self.assertIn("Use run_behavior for one action at a time", planner["instructions"])
         self.assertEqual(planner["tools"], list(tools.definitions.values()))
 
-    def test_personality_can_use_only_the_shared_planner(self):
-        with TemporaryDirectory() as folder, patch.dict(PERSONALITIES, quiet=Path(folder)):
-            (Path(folder) / "interaction.md").write_text("Speak softly.", encoding="utf8")
-            tools = BehaviorTools(Mock(commands=lambda: {}), "Atlas", "quiet")
-            session = session_start(tools, 24000)["session"]
-            self.assertIn("Speak softly.", session["instructions"])
-            self.assertNotIn("{personality}", session["delegation"]["responses"]["instructions"])
+    def test_prompt_sets_require_both_files_and_allow_custom_names(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "microduck-angry"
+            path.mkdir()
+            (path / "interaction.md").write_text("Speak gruffly.", encoding="utf8")
+            self.assertEqual(prompt_sets(Path(folder)), {})
+            (path / "delegation.md").write_text("Choose one gesture.", encoding="utf8")
+            self.assertEqual(prompt_sets(Path(folder)), {path.name: path})
+
+    def test_swapping_prompts_preserves_the_robots_identity_and_tools(self):
+        ctx = Mock(commands=lambda: {"acknowledge": CATALOG["acknowledge"]})
+        sessions = [session_start(BehaviorTools(ctx, "Atlas", name), 24000)["session"]
+                    for name in ("noodle", "microduck")]
+        first, second = sessions
+        self.assertNotEqual(first["instructions"], second["instructions"])
+        self.assertIn("Atlas", second["instructions"])
+        a, b = [s["delegation"]["responses"] for s in sessions]
+        self.assertNotEqual(a["instructions"], b["instructions"])
+        self.assertEqual(a["tools"], b["tools"])
+        self.assertIn(CATALOG["acknowledge"].description, str(b["tools"]))
+        self.assertNotIn("cheer", str(b["tools"]))
 
     def test_behavior_queries_use_all_required_outputs_only(self):
         resources = ResourceManager(clock=lambda: 1.)
@@ -204,6 +219,38 @@ class ProfileFormatTests(unittest.TestCase):
         self.assertEqual(ctx.free_period_for("gesture"), FreePeriod(9., "turn", 4))
         self.assertIsNone(ctx.free_period_for("missing"))
         self.assertFalse(ctx.foreground_busy_for("missing"))
+
+    def test_queued_writes_recheck_telemetry_before_acquiring(self):
+        device = provider()
+        device.describe.return_value["streams"]["position"]["required_for_actions"] = True
+        device.latest.return_value = (0, {})
+        device.start.return_value.poll.return_value = {"status": "running"}
+        spec = replace(PARK, concurrency=replace(PARK.concurrency, policy="queue"))
+        plan = resolve("cart", ["park"], {"park": spec}, [device])
+        with Runtime(plan, None) as rt:
+            first = rt.start("park")
+            second = rt.start("park")
+            self.assertEqual(second["phase"], "ACQUIRING")
+            device.latest.side_effect = RuntimeError("odometry lost")
+            rt.cancel(first["run_id"])
+            rt.tick()
+            self.assertEqual(rt.get(second["run_id"])["reason"], "state_unavailable")
+            device.start.assert_called_once()
+
+    def test_lost_feedback_during_finalization_marks_outputs_unsafe(self):
+        device = provider()
+        handle = device.start.return_value
+        handle.poll.return_value = {"status": "running", "committed": True}
+        plan = resolve("cart", ["park"], {"park": PARK}, [device])
+        with Runtime(plan, None) as rt:
+            run = rt.start("park")
+            rt.cancel(run["run_id"])
+            handle.poll.side_effect = RuntimeError("lost device")
+            with self.assertLogs(level="ERROR"):
+                rt.tick()
+            handle.cancel.assert_called_once()
+            self.assertEqual(rt.health, "ASSISTANCE_REQUIRED")
+            self.assertEqual(rt.resources.unsafe_outputs, {"wheels"})
 
     def test_repetition_deadline_is_per_cycle(self):
         device = provider()
@@ -415,6 +462,9 @@ class ManifestTests(unittest.TestCase):
     def test_state_stream_is_optional_unique_and_read_only(self):
         device = provider()
         streams = device.describe.return_value["streams"]
+        with patch.dict(streams["position"], required_for_actions="yes"):
+            with self.assertRaisesRegex(ValueError, "required_for_actions"):
+                plan_for("cart", ["park"], [device])
         streams["other"] = streams["position"]
         with self.assertRaisesRegex(ValueError, "Multiple robot state"):
             plan_for("cart", ["park"], [device])

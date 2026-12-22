@@ -27,6 +27,7 @@ A declaration chooses one main implementation, either a handler or a composition
 | `ready()` | Checked for launch services at startup, wake and dependency use. | Report readiness quickly. Services declaring a live output expose it as `output`. |
 | `suspend(resources)` | A permitted transfer is being prepared. | Save progress and synchronously stop writes to these keys. The argument is a frozen set. Pending keys are absent from `self.ctx.lent_resources`. |
 | `resume(resources)` | These keys have returned or a transfer is rolling back. | Check `self.ctx.lent_resources` for keys still on loan. A lender may finish or be cancelled without seeing a return. |
+| `ready_to_close()` | Polled in finalization after a successful start, within the cleanup budget. | Default true. Return false while a committed operation still owns outputs. Poll it briefly and keep other runs moving. |
 | `close()` | Normal finalization of an acquired run closes the handler before declared cleanup. | Stop owned work even if setup or start failed. The base method stops `self.operation`. A paused launch service can also be closed off the controller thread during device rest. |
 
 A run owns cancellation. Calling `runtime.cancel(run_id)` requests an exit. A handler's own helpers such as `steer()` are invisible to the controller. Calling `stop_operation()` cancels just the primary adapter handle and leaves the run alive. A composition runs its child tree in place of the main handler's start and poll loop.

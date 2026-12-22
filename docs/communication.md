@@ -77,18 +77,20 @@ The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts on
 
 The standard install includes the WebSocket client. `voice_session` needs access to its configured models and an ordered microphone stream. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
 
-### Voice personality
+### Voice prompt catalog
 
-Choose a voice style independently of the robot's identity in the controller profile. This is an example for a deployment that enables `voice_session`.
+Select a folder independently of the robot identity. For example, an arm can use Noodle's prompts.
 
 ```yaml
 settings:
   voice_session:
     identity: Atlas, a desktop robot arm
-    personality: playful
+    prompt_set: noodle
 ```
 
-Both laptop profiles use `playful`, the only bundled personality and the default. To add another style, create a folder under [personalities](../src/behavior_controllers/behaviors/voice_session/prompts/personalities) with an `interaction.md` for conversational style and an optional `delegation.md` for gesture preferences. The folder name becomes a supported setting. Unknown styles fail profile resolution. Both prompts keep the shared instructions, and the resolved plan controls which tools and actions are available.
+Each folder under [prompts](../src/behavior_controllers/behaviors/voice_session/prompts) needs both `interaction.md` for conversation and `delegation.md` for choosing actions. The shared templates at the catalog root keep the rules for tool calls and reporting outcomes. The bundled pairs are `noodle` (default) and `microduck`. To add `microduck-angry`, create that folder with both files and restart the controller. An unknown or incomplete selection fails profile resolution.
+
+Any profile can reuse any pair. The profile's `delegations` determine tool access. Behavior descriptions, profile overrides and argument schemas supply the individual tool descriptions separately. Keep device names, hardware limits and available actions out of prompt preferences.
 
 ### How a spoken request reaches the lamp
 

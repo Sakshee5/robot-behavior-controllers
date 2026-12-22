@@ -30,7 +30,7 @@ behaviors:
 settings:
   voice_session:
     identity: Microduck, a tiny simulated biped with an expressive beak and a laptop microphone and speaker
-    personality: expressive
+    prompt_set: microduck
 
 delegations:
   - source: voice_session

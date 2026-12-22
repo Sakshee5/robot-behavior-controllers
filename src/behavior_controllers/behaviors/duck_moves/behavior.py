@@ -1,12 +1,13 @@
 """When to choose a single legged skill or a voiced expression."""
 
-from ...schema.behavior import Presentation
+from ...schema.behavior import Presentation, Timeouts
 from ..helpers.playback import playback_behavior
 
 
 def skill(name, description):
     return playback_behavior(
         name, description=description + " Start from standing and wait for balance to return.",
+        timeouts=Timeouts(execution_s=20, cleanup_s=10),
         presentation=Presentation(group="Tricks"),
     )
 
@@ -14,6 +15,7 @@ def skill(name, description):
 def expression(name, description):
     return playback_behavior(
         name, description=description + " Start from standing. Plays a voiced expression.",
+        timeouts=Timeouts(execution_s=20, cleanup_s=10),
         presentation=Presentation(group="Expressions"),
     )
 

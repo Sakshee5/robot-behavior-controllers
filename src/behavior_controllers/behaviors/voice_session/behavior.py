@@ -13,7 +13,7 @@ from ...schema.behavior import (
 from ...schema.dependencies import Dependencies, operation, stream
 from ...schema.triggers import on_event
 from .handler import VoiceSession
-from .live import PERSONALITIES
+from .live import PROMPT_SETS
 
 SPEC = launch_service(
     name="voice_session",
@@ -28,7 +28,7 @@ SPEC = launch_service(
     ),
     configuration=settings(
         identity={"type": "string", "minLength": 1, "maxLength": 300, "default": "a robot"},
-        personality={"type": "string", "enum": sorted(PERSONALITIES), "default": "playful"},
+        prompt_set={"type": "string", "enum": sorted(PROMPT_SETS), "default": "noodle"},
         max_notice_age_s=seconds(2),
         reconnects={"type": "integer", "minimum": 0, "default": 2},
     ),

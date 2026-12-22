@@ -28,7 +28,7 @@ Choose **Orbit** to follow the duck, **Overhead** to see the layout, **Head view
 
 The viewer reads MuJoCo directly. Pollen's `robotd` balances at zero commanded velocity, looks around and yawns between requests. The policy label `walk` also means standing balance. Check the velocity and active runs before interpreting it as travel.
 
-The adapter separately subscribes to `robot.state`. A stale or disconnected stream makes Studio unavailable for new actions. The adapter reopens both sockets and waits for fresh feedback. A motion interrupted by connection loss stays bound to the old session and fails. It is never replayed. Check the current posture before repeating it, since a native expression or skill already sent to the daemon may still finish.
+The adapter separately subscribes to `robot.state`. A stale or disconnected stream blocks new motion requests from Studio, voice and the API before acquisition. Voice can still answer questions. The adapter reopens both sockets and waits for fresh feedback. A motion interrupted by connection loss stays bound to the old session and fails. It is never replayed. Check the current posture before repeating it, since a native expression or skill already sent to the daemon may still finish.
 
 ## Give the duck a reaction
 
@@ -45,7 +45,7 @@ Click **Sound off** inside the simulator to enable browser playback. Leave it of
 | Play with a prop | Kick left, Kick right, Ground pick |
 | Move or change posture | Walk, Sit, Stand, Neutral |
 
-The 13 native expressions play with a synchronized beak and voice. **Devastated** leaves the duck seated. Use **Stand** before another expression or trick. A committed timeline keeps playing even if you cancel the controller run, so wait for it to finish. Running is a short burst and can veer off course. Kicks and ground picks have no object detection or success sensor.
+The 13 native expressions play with a synchronized beak and voice. **Devastated** leaves the duck seated. Use **Stand** before another expression or trick. If you stop a committed timeline, the run stays in `FINALIZING` with its claims held until the motion settles. Voice continues during this interval. Running is a short burst and can veer off course. Kicks and ground picks have no object detection or success sensor.
 
 ## Talk to Microduck
 
@@ -57,7 +57,7 @@ DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh companion
 
 Once the controller reports ready, speak directly to the laptop. The adapter opens the default PulseAudio microphone and speakers. As on TurtleBot, `voice_session` starts at launch and runs even with Studio closed. The controller sends microphone audio to OpenAI for the session and API charges can apply. Stop the launcher with Ctrl+C to end it. The viewer's **Sound** switch only affects native duck calls.
 
-Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [expressive personality](../src/behavior_controllers/behaviors/voice_session/prompts/personalities/expressive/interaction.md) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
+Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [Microduck prompt pair](../src/behavior_controllers/behaviors/voice_session/prompts/microduck) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
 
 If the duck cannot hear you, check `pactl info` on the adapter host. A default source of `auto_null.monitor` indicates a dummy device. Select a working microphone and output before launching. Use the default sim profile to run without audio or credentials.
 

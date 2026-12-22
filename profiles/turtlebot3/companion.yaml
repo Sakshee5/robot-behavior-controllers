@@ -19,7 +19,7 @@ behaviors:
 settings:
   voice_session:
     identity: TurtleBot, a simulated mobile companion with a laptop microphone and speaker
-    personality: playful
+    prompt_set: noodle
   named_places:
     home:
       map_id: "1a152c827692ff144da99763a229716f4df891460368de4ba4bee3f17dc5ab47"
