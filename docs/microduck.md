@@ -22,7 +22,7 @@ DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh
 
 The first apartment launch downloads [Pollen's original six-room layout](https://github.com/pollen-robotics/microduck_rl/blob/96a6d9b4b4947d7d96ab5957dfef2029bbb77a73/src/mjlab_microduck/robot/microduck/apartment.xml). The adapter combines its static walls, floors and furniture with the current robot model. Loose objects are omitted because the viewer receives only the duck's pose. The overhead marker shows the simulator's position. It does not measure localization accuracy. The duck can hit furniture, drift or fall near stairs. Use short walks here and the flat floor for gait tests.
 
-Choose **Orbit** to follow the duck, **Overhead** to see the layout, **Head view** for a reconstructed first-person view or **Depth** for the simulated 8×8 time-of-flight readings in metres. The depth grid reads the body simulator directly. These views are for inspection. The controller currently publishes only the duck state stream.
+Choose **Orbit** to follow the duck, **Overhead** to see the layout, **Head view** for a reconstructed first-person view or **Depth** for the simulated 8×8 time-of-flight readings in metres. The depth grid reads the body simulator directly. These views are for inspection. The duck state stream carries motion feedback.
 
 ## When the viewer moves without a run
 
@@ -47,19 +47,33 @@ Click **Sound off** inside the simulator to enable browser playback. Leave it of
 
 The 13 native expressions play with a synchronized beak and voice. **Devastated** leaves the duck seated. Use **Stand** before another expression or trick. A committed timeline keeps playing even if you cancel the controller run, so wait for it to finish. Running is a short burst and can veer off course. Kicks and ground picks have no object detection or success sensor.
 
-## Choosing an action by voice later
+## Talk to Microduck
 
-The [behavior family](../src/behavior_controllers/behaviors/duck_moves/behavior.py) describes when to use each action. The profile's `descriptions` mapping tailors shared actions to this duck. Studio, Explorer and the voice planner all read the resulting descriptions. Other robots keep their existing cues.
+The [companion profile](../profiles/microduck/companion.yaml) adds the shared `voice_session` service. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file. Launch from this checkout with
 
-A future voice session could play a curious, good-natured duck that celebrates small victories with a chirp and saves the big jumps for big news. Pick one reaction at a time. Reserve teasing and mock anger for invited play. Respect requests for silence or stillness. The current profile has no conversational audio stream or LLM session. Enabling one later requires an audio provider and explicit delegation targets.
+```bash
+DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh companion
+```
+
+Open [Studio](http://127.0.0.1:8765/) in a browser on the laptop with the mic and speakers. If the simulator runs on another computer, forward all three loopback ports from the laptop first. Replace `sim-host` with the SSH destination.
+
+```bash
+ssh -N -L 8765:127.0.0.1:8765 -L 8766:127.0.0.1:8766 -L 8767:127.0.0.1:8767 sim-host
+```
+
+Choose **Start talking**, grant microphone access and wait for **Listening**. The browser uses the laptop's selected input and default output. Audio goes to OpenAI through the controller during the session and API charges can apply. The key stays on the controller. The viewer's **Sound** switch independently enables native duck calls. Headphones help when using both.
+
+Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [expressive personality](../src/behavior_controllers/behaviors/voice_session/prompts/personalities/expressive/interaction.md) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
+
+**Stop talking** or close the tab to release the mic, discard queued speech and end the conversation. Closing voice does not cancel a motion already accepted by the controller. Use the trace to stop a run. Only one tab can talk at a time. If the mic level stays flat, check the browser's input selection. A silent host audio device cannot capture speech.
 
 ## Growing the same controller across embodiments
 
-Keep the robot, scene, sensor sources and conversational endpoint independently selectable. Use a separate companion profile when enabling voice, so the manual simulator stays usable without audio devices, credentials or a model connection.
+Keep the robot, scene, sensor sources and conversational endpoint independently selectable. The companion profile adds voice separately so the manual simulator stays usable without audio devices, credentials or a model connection.
 
 | Capability | Boundary to reuse | Microduck integration still needed |
 | --- | --- | --- |
-| Conversation | `voice_session` reads ordered `audio.input` and writes `stream_audio` | Bind a laptop audio provider for simulation or a robot audio bridge for hardware. A remote Studio tab needs a browser audio bridge to use its own devices. |
+| Conversation | `voice_session` reads ordered `audio.input` and writes `stream_audio` | Studio supplies laptop audio. A hardware deployment can bind another provider to these interfaces. |
 | Expression sounds | `duck.voice` reserves one native vocalization | Coordinate with the speech output when they share a speaker. Use one playback path and pause or lower speech during a chirp. Keep listening independent of speaker ownership. |
 | Vision and range | Shared `camera.rgb` frames and a separate timestamped range stream | Publish the rendered or physical camera through the same image contract. Preserve zone validity, units, capture times and sensor pose on depth frames. Keep overhead simulator coordinates outside the planner. |
 | Named destinations | `base.pose` with `localized-pose2d.v1` and `navigate_to` with `map-pose2d.v1` | Supply localization, map identity, path following, obstacle checks, loss handling and cancellation. Claim the same legs as walking and tricks. |

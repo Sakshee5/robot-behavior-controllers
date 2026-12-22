@@ -88,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data((UI / "index.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/explorer":
             return self.send_data(render(rt.plan).encode(), "text/html; charset=utf-8")
-        if path in ("/studio.css", "/studio.js", "/arguments.js", "/views.js"):
+        if path in ("/studio.css", "/studio.js", "/arguments.js", "/views.js", "/voice.js", "/duplex.js"):
             mime = "text/css" if path.endswith(".css") else "text/javascript"
             return self.send_data((UI / path[1:]).read_bytes(), mime + "; charset=utf-8")
         if path == "/api/v1/actions":

@@ -1,0 +1,77 @@
+behaviors:
+  - walk
+  - sit
+  - stand
+  - neutral
+  - excited
+  - flamingo
+  - polite_bow
+  - moonwalk
+  - mad_spin
+  - running
+  - kick_left
+  - kick_right
+  - ground_pick
+  - cheer
+  - curious
+  - laugh
+  - "yes"
+  - yes_fast
+  - "no"
+  - mmh
+  - sad
+  - devastated
+  - impatient
+  - angry
+  - defiant
+  - mock
+  - voice_session
+
+settings:
+  voice_session:
+    identity: Microduck, a tiny simulated biped with an expressive beak and a laptop microphone and speaker
+    personality: expressive
+
+delegations:
+  - source: voice_session
+    targets:
+      - walk
+      - sit
+      - stand
+      - neutral
+      - excited
+      - flamingo
+      - polite_bow
+      - moonwalk
+      - mad_spin
+      - running
+      - kick_left
+      - kick_right
+      - ground_pick
+      - cheer
+      - curious
+      - laugh
+      - "yes"
+      - yes_fast
+      - "no"
+      - mmh
+      - sad
+      - devastated
+      - impatient
+      - angry
+      - defiant
+      - mock
+
+descriptions:
+  walk: Walk forward or turn for a short time when asked to move. Start standing. Stop after the chosen duration.
+  sit: Lower into a seat for a rest or a request to sit. Stay seated until Stand or Neutral.
+  stand: Rise from sitting when asked to get up or before a standing action. Wait for balance before continuing.
+  neutral: Stop walking or settle after excitement. Center the head and stand still. A committed hop finishes first.
+  excited: Celebrate big news or a request to jump with several two-foot hops. Start standing. Choose cheer for a vocal reaction with planted feet.
+  curious: Tilt the head with an inquisitive call when something surprising invites a closer look. Start standing. This expression cannot inspect an object.
+
+interrupts:
+  - requester: neutral
+    owner: walk
+  - requester: neutral
+    owner: excited

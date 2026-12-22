@@ -24,7 +24,7 @@ Start with the [behavior template](template/) and the [handler contract](docs/be
 
 ## Try Microduck in Behavior Studio
 
-[Walk a simulated Microduck](docs/microduck.md) with Pollen's pretrained policies. Turn on sound in the viewer for **Cheer**, then try **Excited** for two-foot hops.
+[Walk a simulated Microduck](docs/microduck.md) with Pollen's pretrained policies. Turn on sound in the viewer for **Cheer**, then try **Excited** for two-foot hops. The [companion profile](docs/microduck.md#talk-to-microduck) lets you request these actions with your laptop mic and hear spoken replies.
 
 ## Try the SO-101 arm
 
