@@ -37,5 +37,6 @@ where = ["src"]
 behaviors = "behavior_controllers.__main__:main"
 
 [tool.setuptools.package-data]
-behavior_controllers = ["ui/*", "behaviors/voice_session/prompts/*.md",
-                        "behaviors/voice_session/prompts/personalities/*/*.md"]
+behavior_controllers = ["ui/*", "behaviors/voice_session_live/prompts/*.md",
+                        "behaviors/voice_session_realtime/prompts/*.md",
+                        "behaviors/voice_session_live/prompts/personalities/*/*.md"]

@@ -73,27 +73,35 @@ Raw frames and audio use binary buffers. [Capture frame](../src/behavior_control
 
 ## Voice sessions and permissions
 
-The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session/handler.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
+The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session_live/handler.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session_live/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/helpers/voice/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
 
-The standard install includes the WebSocket client. `voice_session` needs access to its configured models and an ordered microphone stream. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
+The standard install includes the WebSocket client. Both services require an ordered microphone stream and access to the selected models. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
+
+### Choose a voice service
+
+All shipped profiles use `voice_session_live`. If you have an older profile, rename `voice_session` to `voice_session_live` throughout that profile.
+
+To use [Realtime](../src/behavior_controllers/behaviors/voice_session_realtime/realtime.py), replace `voice_session_live` with `voice_session_realtime` in the controller YAML under `behaviors`, `settings`, each delegation `source` and each loan `lender`. Leave the targets, borrowers and adapter configuration unchanged. Restart the controller. Enable only one voice service because both need the speaker.
+
+Realtime defaults to `gpt-realtime`. To select a compatible model, set `settings.voice_session_realtime.model`. Realtime uses [one system prompt](../src/behavior_controllers/behaviors/voice_session_realtime/prompts/system.md) and the session's conversation history. The controller requests a reply after the server commits speech, returns tool results to the conversation and discards queued speech on interruption. A reconnect starts a fresh conversation.
 
 ### Voice personality
 
-Choose a voice style independently of the robot's identity in the controller profile. This is an example for a deployment that enables `voice_session`.
+Choose a voice style independently of the robot's identity in the controller profile. This is an example for a deployment that enables `voice_session_live`.
 
 ```yaml
 settings:
-  voice_session:
+  voice_session_live:
     identity: Atlas, a desktop robot arm
     personality: playful
 ```
 
-Both laptop profiles use `playful`, the only bundled personality and the default. To add another style, create a folder under [personalities](../src/behavior_controllers/behaviors/voice_session/prompts/personalities) with an `interaction.md` for conversational style and an optional `delegation.md` for gesture preferences. The folder name becomes a supported setting. Unknown styles fail profile resolution. Both prompts keep the shared instructions, and the resolved plan controls which tools and actions are available.
+Both laptop profiles use `playful`, the only bundled personality and the default. To add another Live style, create a folder under [personalities](../src/behavior_controllers/behaviors/voice_session_live/prompts/personalities) with an `interaction.md` for conversational style and an optional `delegation.md` for gesture preferences. The folder name becomes a supported setting. Unknown styles fail profile resolution. Both prompts keep the shared instructions, and the resolved plan controls which tools and actions are available.
 
 ### How a spoken request reaches the lamp
 
-1. Each controller profile lists the commands for `voice_session` under `delegations`. The resolver validates these targets and generates the tool schema from their descriptions, arguments and allowed triggers.
-2. [Voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py) buffer calls until the delegation completes successfully. Failed, incomplete and cancelled delegations are discarded. Duplicate call IDs are ignored.
+1. Each controller profile lists the commands for the selected voice service under `delegations`. The resolver validates these targets and generates the tool schema from their descriptions, arguments and allowed triggers.
+2. [Live](../src/behavior_controllers/behaviors/voice_session_live/tools.py) waits for a completed delegation. [Realtime](../src/behavior_controllers/behaviors/voice_session_realtime/tools.py) accepts completed function calls from a successful response. Both use the [same controller code](../src/behavior_controllers/behaviors/helpers/voice/behavior_execution.py) to ignore duplicate call IDs, validate arguments and request actions.
 3. The controller thread evaluates each request under the [profile's resource rules](lifecycle.md#which-behavior-gets-control). Voice requests on behalf of the user have the same privileges as Studio. Automatic service calls, including scheduled cues, can only interrupt under an automatic rule and cannot borrow or replace. A delegated receipt records `source_run_id`, `call_id` and `requested`.
 4. The controller starts the action as an independent root or reuses an eligible run. An independent action reserves only its own resources for its own lifetime. Its [request ticket](../src/behavior_controllers/runtime/requests.py) retains the receipt even after the controller evicts it from recent history. The receipt for a new run records the source run ID and tool call ID.
 

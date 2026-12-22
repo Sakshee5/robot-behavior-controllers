@@ -1,0 +1,32 @@
+def tool(name, description, parameters):
+    return {"type": "function", "name": name, "strict": False,
+            "description": description, "parameters": parameters}
+
+
+def form(required=(), **properties):
+    return {"type": "object", "required": list(required), "additionalProperties": False,
+            "properties": properties}
+
+
+def definitions(commands):
+    run_id = {"type": "string", "minLength": 1}
+    tools = {
+        "list_active_runs": tool("list_active_runs", "List independent running or suspended tasks and their IDs.", form()),
+        "get_run": tool("get_run", "Check a task by ID. Results are available for delegated behaviors.",
+                        form(["run_id"], run_id=run_id)),
+        "cancel_run": tool("cancel_run", "Stop one independent task by run ID.",
+                           form(["run_id"], run_id=run_id)),
+    }
+    if commands:
+        variants = []
+        for name, spec in commands.items():
+            variants.append(form(
+                ["name"],
+                name={"type": "string", "enum": [name], "description": spec.description},
+                arguments=spec.interface.arguments,
+                wait_for_completion={"type": "boolean", "default": False,
+                                     "description": "Wait for the final result instead of returning the start receipt."},
+            ))
+        tools["run_behavior"] = tool("run_behavior", "Start one available behavior. Use {} for empty arguments.",
+                                     {"type": "object", "anyOf": variants})
+    return tools

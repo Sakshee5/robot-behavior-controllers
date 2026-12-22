@@ -232,7 +232,7 @@ resources:
     dance_stayin_alive: [audio.output]
     dance_uptown_funk: [audio.output]
   borrows_from:
-    voice_session: [audio.output]
+    voice_session_live: [audio.output]
   interrupts: {}
   interruptible_by: {}
 ```
@@ -261,7 +261,7 @@ interrupts:
     owner: [blink, pulse]
 ```
 
-Launch services keep required claims for the lifetime of a profile. The resolver rejects a root whose required claims conflict with a launch service unless a usable loan covers those conflicts. It includes child claims and ignores optional effects. For example, each profile with voice and music needs a speaker loan from `voice_session` to `play_music`.
+Launch services keep required claims for the lifetime of a profile. The resolver rejects a root whose required claims conflict with a launch service unless a usable loan covers those conflicts. It includes child claims and ignores optional effects. For example, each profile with voice and music needs a speaker loan from `voice_session_live` to `play_music`.
 
 Both endpoints of a loan must be distinct enabled roots with at least one common write claim. The lender must implement `suspend(resources)` and `resume(resources)`. Duplicate rules fail validation. Each rule covers all shared writes in that direction. The resolved API derives `resources.lends_to` and `resources.borrows_from` for inspection.
 
@@ -358,4 +358,4 @@ interrupts:
 
 The [profile loader](../src/behavior_controllers/profiles.py) reads `requester: *gestures` just like `requester: [acknowledge, spin]`. It expands the lists into individual permissions. Both gestures can borrow motion from Follow on request. Both can also interrupt idle motion, even on an automatic start. The asterisk refers to a specific anchor and never matches names by pattern.
 
-In the full profile, `*gestures` also appears as an owner list. The `&direct` list names the actions that can interrupt those owners. The `&dances` list is reused for motion, interruptions and speaker loans from both `voice_session` and `play_music`. A separate loan from `voice_session` grants `play_music` the speaker so it stays outside the dance motion rules. Editing an anchored list changes every rule that references it. To change just one rule, use an explicit list there. See [which behavior gets control](lifecycle.md#which-behavior-gets-control) for examples.
+In the full profile, `*gestures` also appears as an owner list. The `&direct` list names the actions that can interrupt those owners. The `&dances` list is reused for motion, interruptions and speaker loans from both `voice_session_live` and `play_music`. A separate loan from `voice_session_live` grants `play_music` the speaker so it stays outside the dance motion rules. Editing an anchored list changes every rule that references it. To change just one rule, use an explicit list there. See [which behavior gets control](lifecycle.md#which-behavior-gets-control) for examples.

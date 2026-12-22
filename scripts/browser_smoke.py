@@ -212,7 +212,7 @@ def main():
             patch.object(Microphone, "read_since", return_value=(1, ())), \
             patch.object(Microphone, "latest_block", side_effect=lambda: (monotonic(), np.zeros(960, np.float32))), \
             patch.object(Speaker, "open"), patch.object(Speaker, "stream") as speech, \
-            patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker") as live, \
+            patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker") as live, \
             patch.object(Camera, "latest_frame", side_effect=frame):
         live.return_value.connected.is_set.return_value = True
         live.return_value.active.return_value = True

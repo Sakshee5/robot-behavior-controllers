@@ -82,9 +82,9 @@ class ExplorerExportTests(unittest.TestCase):
                 deployed = render(target)
                 self.assertCountEqual(deployed, profile(target).names)
                 self.assertNotIn("salute", deployed)
-                self.assertIn("dance_gangnam", deployed["voice_session"]["resources"]["lends_to"])
+                self.assertIn("dance_gangnam", deployed["voice_session_live"]["resources"]["lends_to"])
                 self.assertEqual(deployed["play_music"]["resources"]["borrows_from"],
-                                 {"voice_session": ["audio.output"]})
+                                 {"voice_session_live": ["audio.output"]})
                 self.assertFalse(deployed["search_music"]["resources"]["borrows_from"])
                 directory = output.parent / "resolved" / "lamp_noodle" / "laptop"
                 matrix = yaml.safe_load((directory / "resources.yaml").read_text(encoding="utf8"))["behaviors"]

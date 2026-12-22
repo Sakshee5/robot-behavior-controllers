@@ -15,9 +15,9 @@ from behavior_controllers.behaviors.detect_face.handler import FaceScene
 from behavior_controllers.behaviors.helpers.encounter import Encounter
 from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
-from behavior_controllers.behaviors.voice_session.audio import VoiceAudio
-from behavior_controllers.behaviors.voice_session.live import LiveWorker, converse, session_start
-from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
+from behavior_controllers.behaviors.helpers.voice.audio import VoiceAudio
+from behavior_controllers.behaviors.voice_session_live.live import LiveWorker, converse, session_start
+from behavior_controllers.behaviors.voice_session_live.tools import BehaviorTools
 
 from helpers import LaptopTestCase, detector, music_selection
 
@@ -82,7 +82,7 @@ class ObservationTests(unittest.TestCase):
         async def run():
             await asyncio.wait_for(converse(audio, tools, "mock-key", connected), timeout=1)
 
-        with patch("behavior_controllers.behaviors.voice_session.live.connect") as connect:
+        with patch("behavior_controllers.behaviors.voice_session_live.live.connect") as connect:
             connect.return_value.__aenter__.return_value = Socket()
             asyncio.run(run())
         self.assertTrue(connected.is_set())
@@ -481,7 +481,7 @@ class LaptopTests(LaptopTestCase):
         self.assertIsNone(greeting.parent)
         self.assertEqual(greeting.receipt()["trigger_event"], "face_alert")
         self.rt.tick()
-        self.assertIs(self.rt.by_name("voice_session"), self.voice)
+        self.assertIs(self.rt.by_name("voice_session_live"), self.voice)
         self.assertEqual(json.loads(self.tools.replies.get_nowait()["content"]),
                          self.face_notice())
 
