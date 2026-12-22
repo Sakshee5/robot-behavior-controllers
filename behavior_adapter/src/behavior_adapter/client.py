@@ -33,6 +33,8 @@ class Connection:
                 if lifecycle and not self.file.closed:
                     self.sock.settimeout(3)
         if "error" in reply:
+            if action == "latest" and reply.get("retryable"):
+                raise BlockingIOError(f"{self.robot}: {reply['error']}")
             raise RuntimeError(f"{self.robot}: {reply['error']}")
         return reply, buffers
 
@@ -70,6 +72,12 @@ class RemoteOperation:
         if data.ndim != 1 or not data.size:
             raise ValueError("Expected mono samples")
         self.connection.request("append", arrays=(data,), handle=self.key)
+
+    def retarget(self, arguments):
+        """Replace the destination of an active, retargetable operation."""
+        if self.state["status"] != "running":
+            raise ValueError("Inactive operation")
+        self.connection.request("retarget", handle=self.key, arguments=arguments)
 
     def flush(self):
         self.connection.request("flush", handle=self.key)

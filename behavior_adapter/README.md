@@ -48,6 +48,12 @@ The controller can use `load_manifest(path, "cart", "office")` for offline check
 
 Requests identify the protocol version, robot, configuration and action. The handshake uses `describe` then `open` with a provider name. Sessions support `latest`, `read_since`, `start`, `poll`, `cancel`, streaming audio controls, provider-scoped rest and `close`. The [wire codec](src/behavior_adapter/wire.py) sends JSON headers followed by bounded contiguous arrays. Both processes use the same machine's monotonic clock.
 
+An operation can advertise `retargetable: true` to accept `handle.retarget(arguments)` while running. The server validates each update against the same input schema and routes it to the active handle in the owning session. Polling, cancellation and output claims stay with that handle.
+
+For retargetable wrist `look_at`, the optional `poll_hz` hint requests a steady controller polling rate (an integer from 10 to 100 Hz) independent of camera updates. Each motor step still requires an explicit poll.
+
+A provider that is reconnecting a stream can raise `BlockingIOError` from `latest`. The server marks that error as retryable and the client raises the same exception without closing the connection. Consumers can retry on their next sample interval. Other provider errors retain their usual failure handling.
+
 Services listen only on 127.0.0.1. Local clients are trusted. A transport disconnect triggers cancellation, but a local driver remains responsible for physical stopping and any independent watchdog. For motions where polling issues commands, set `background_poll = False` on the SDK session so idle clients cannot advance them.
 
 For setup, see the [adapter contract](../docs/adapter-v1.md) and [offline Explorer](../docs/lifecycle.md#offline-explorer).

@@ -143,7 +143,7 @@ class MusicTests(LaptopTestCase):
         self.now += seconds
         self.face.output = FaceScene(self.now, ((.5, .5, 1.5),))
         if face:
-            self.face.alerts.append(self.now)
+            self.face.ctx.emit("face_alert", observed_at=self.now)
         self.objects.tracks.update(self.now, 1.5, boxes)
         self.rt.tick()
         self.assertFalse(self.rt.fault, self.rt.fault)

@@ -10,6 +10,7 @@ from .model import FaceClassifier
 class FaceScene:
     timestamp: float = float("-inf")
     targets: tuple = ()
+    present: bool = False
 
     def target(self):
         x, y, aspect = self.targets[0]
@@ -22,7 +23,7 @@ class DetectFace(CameraWorker):
     def start(self):
         self.output = FaceScene()
         self.encounter = Encounter()
-        self.alerts = deque(maxlen=32)
+        self.samples = deque(maxlen=32)
         super().start()
 
     def process(self, model, stamp, frame):
@@ -30,18 +31,19 @@ class DetectFace(CameraWorker):
         # OpenCV can initialize lazily during the first detection. Skip expired observations.
         if self.ctx.clock() - stamp > self.encounter.max_sample_gap_s:
             return
-        self.output = FaceScene(stamp, targets)
-        # A wake needs fresh scenes before it can accept a greeting. Keep
-        # observing without latching the encounter until a fresh awake frame.
-        if self.encounter.observe(stamp, bool(targets), present, allow_alert=self.ctx.can_trigger_actions):
-            self.alerts.append(stamp)
+        self.output = FaceScene(stamp, targets, present)
+        self.samples.append((self.output, self.ctx.can_trigger_actions))
 
     def poll(self):
         super().poll()
-        if not self.ctx.can_trigger_actions:
-            self.alerts.clear()
-            return
-        while self.alerts:
-            stamp = self.alerts.popleft()
-            if 0 <= self.ctx.clock() - stamp <= self.configuration["max_scene_age_s"]:
+        since = self.alert_since()
+        while self.samples:
+            scene, awake = self.samples.popleft()
+            stamp = scene.timestamp
+            if not 0 <= self.ctx.clock() - stamp <= self.configuration["max_scene_age_s"]:
+                continue
+            # Preserve wake dwell without replaying a greeting captured during wake.
+            qualifies = len(scene.targets) == 1 if self.moving_camera else bool(scene.targets)
+            if self.encounter.observe(stamp, qualifies, scene.present, since=since,
+                                      allow_alert=awake and self.ctx.can_trigger_actions):
                 self.ctx.emit("face_alert", observed_at=stamp)

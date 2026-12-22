@@ -65,7 +65,7 @@ if ((Get-FileHash $large).Hash -ne "73970a0227222a6e454b7b12f8453bd228183ebc688a
 
 The usual launch command prints the selected model and execution provider. Look for `yolo26x.onnx` and `CUDAExecutionProvider` after GPU warmup. Keep YOLO26s installed for CPU fallback. An explicit `--model` override keeps the selected weights even on CPU.
 
-The controller preserves camera proportions with padding and accepts supported objects at 35% confidence. Starting an automatic follow requires a unique match at 50% or higher throughout the dwell period. YuNet runs on CPU and uses the eye and nose positions to filter out turned faces for greetings.
+The controller preserves camera proportions with padding and accepts supported objects at 35% confidence for fixed cameras and 30% for the wrist camera. Starting an automatic follow requires a unique match at 50% or higher throughout the dwell period. YuNet runs on CPU and uses the eye and nose positions to filter out turned faces for greetings.
 
 ## Choose whether to use voice
 

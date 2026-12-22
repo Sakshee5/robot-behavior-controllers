@@ -22,7 +22,7 @@ def studio_camera(runtime):
     for name, session in runtime.sessions.items():
         stream = runtime.plan.manifests[name]["streams"].get("camera.rgb")
         if stream and stream["output"] == schemas.BGR8 and set(stream["claims"].values()) == {"read"}:
-            return session, stream["claims"]
+            return session, stream
     return None
 
 
@@ -56,14 +56,15 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
             return self.send_error(403)
         rt = self.server.runtime
-        session, claims = self.server.camera
+        session, stream = self.server.camera
         if rt.can_trigger_actions and not any(
-            "write" in rt.resources.owners.get(key, {}).values() for key in claims
+            "write" in rt.resources.owners.get(key, {}).values() for key in stream["claims"]
         ):
             try:
                 stamp, frame = session.latest("camera.rgb")
                 if 0 <= rt.clock() - stamp <= 1:
-                    ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    quality = 88 if stream.get("motion_resource") else 80
+                    ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
                     if ok:
                         return self.send_data(jpeg.tobytes(), "image/jpeg")
             except (RuntimeError, ValueError, OSError, cv2.error):

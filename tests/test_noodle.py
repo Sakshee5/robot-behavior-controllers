@@ -327,7 +327,7 @@ class LaptopTests(LaptopTestCase):
         self.now += elapsed
         self.face.output = FaceScene(self.now, ((.4, .6, 1.5),))
         if face_alert:
-            self.face.alerts.append(self.now)
+            self.face.ctx.emit("face_alert", observed_at=self.now)
         self.objects.tracks.update(self.now, 1.5, boxes)
         self.rt.tick()
         self.assertFalse(self.rt.fault, self.rt.fault)
@@ -471,7 +471,7 @@ class LaptopTests(LaptopTestCase):
 
     def test_face_event_starts_greeting_and_notifies_same_session(self):
         self.face.output = FaceScene(self.now, ((.4, .6, 1.5),))
-        self.face.alerts.append(self.now)
+        self.face.ctx.emit("face_alert", observed_at=self.now)
         provider = self.rt.plan.providers["robot"]
         with patch.object(provider, "start", wraps=provider.start) as start:
             self.rt.tick()
@@ -488,7 +488,7 @@ class LaptopTests(LaptopTestCase):
     def test_greeting_origin_and_loan_preflight(self):
         self.rt.start("follow_object", {"object": "bottle"})
         follow = self.rt.by_name("follow_object")
-        self.face.alerts.append(self.now)
+        self.face.ctx.emit("face_alert", observed_at=self.now)
         self.rt.tick()
         self.assertEqual(list(self.rt.history.values())[-1]["reason"], "resource_busy")
         self.assertEqual(follow.phase, "RUNNING")
@@ -533,7 +533,7 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
         self.robot.speaker.stream.return_value.cancel.assert_called_once()
         self.voice.handler.audio.take_input()
-        self.face.alerts.append(self.now)
+        self.face.ctx.emit("face_alert", observed_at=self.now)
         self.rt.tick()
         self.rt.tick()
         self.assertTrue(self.voice.handler.audio.take_input())

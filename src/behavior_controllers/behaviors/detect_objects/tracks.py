@@ -50,6 +50,7 @@ class Candidate:
     logit: float
     winner: str
     winning_logit: float
+    cutoff_logit: float
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,8 @@ class Scene:
         return {"x": track.box.x, "y": track.box.y, "aspect": self.aspect}
 
 class ObjectTracks:
-    def __init__(self):
+    def __init__(self, *, moving_camera=False):
+        self.moving_camera = moving_camera
         self.ids = count(1)
         self.clear()
 
@@ -78,6 +80,12 @@ class ObjectTracks:
         for index, box in enumerate(boxes):
             for track in previous:
                 score = box.overlap(track.box)
+                # A small wrist step can move a narrow box completely off its old pixels.
+                # Keep this fallback below real overlap and require mutual agreement.
+                if (self.moving_camera and score < .12 and track.box.label == box.label
+                        and track.seen == self.scene.timestamp and timestamp - track.seen <= .5
+                        and hypot(box.x - track.box.x, box.y - track.box.y) <= .10):
+                    score = .12
                 if score >= .12:
                     by_track[track.id].append((score, index))
                     by_box[index].append((score, track.id))

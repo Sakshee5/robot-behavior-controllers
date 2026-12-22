@@ -41,7 +41,7 @@ class ArmTests(OfflineTestCase):
         self.arm = Arm(lambda: self.now)
         self.provider = ArmProvider(self.arm)
 
-    def test_robot_waits_for_explicit_request_and_nods_once(self):
+    def test_robot_waits_for_explicit_request_and_snaps_once(self):
         deployment = profile(PROFILES / "so101/robot.yaml")
         plan, factory = plan_from_profile(deployment, [self.provider])
         with Runtime(plan, factory, clock=lambda: self.now) as rt:
@@ -51,10 +51,19 @@ class ArmTests(OfflineTestCase):
             self.assertFalse(rt.history)
             self.assertIsNone(self.arm.active)
             run = rt.start("acknowledge")
-            self.assertEqual(self.arm.latest_state()[1]["motion"], "nod")
+            state = self.arm.latest_state()[1]
+            self.assertEqual(state["motion"], "nod")
+            before = state["joints_deg"]
+            for opening in (31, 5):
+                self.now += .2
+                rt.tick()
+                joints = self.arm.latest_state()[1]["joints_deg"]
+                self.assertAlmostEqual(joints["gripper"], opening)
+                self.assertEqual({**joints, "gripper": before["gripper"]}, before)
             self.now += 1
             rt.tick()
             self.assertEqual(rt.get(run["run_id"])["result"], {"cycles": 1})
+            self.assertEqual(self.arm.latest_state()[1]["joints_deg"], before)
             self.assertFalse(rt.active)
 
     def test_laptop_discovery_without_devices(self):

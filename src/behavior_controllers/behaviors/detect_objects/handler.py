@@ -7,7 +7,7 @@ from .tracks import ObjectTracks
 
 class Detect(CameraWorker):
     def start(self):
-        self.tracks = ObjectTracks()
+        self.tracks = ObjectTracks(moving_camera=self.moving_camera)
         self.samples = deque(maxlen=16)
         self.last_observed = float("-inf")
         config = self.configuration
@@ -16,6 +16,8 @@ class Detect(CameraWorker):
         super().start()
 
     def model(self):
+        if self.moving_camera:
+            return self.ctx.model_factory(wrist=True)
         return self.ctx.model_factory()
 
     def process(self, model, stamp, frame):
@@ -39,6 +41,7 @@ class Detect(CameraWorker):
         follow = ctx.active_arguments("follow_object")
         if scene.timestamp <= self.last_observed and follow is None:
             return
+        since = self.alert_since()
         now = ctx.clock()
         fresh_s = self.configuration["alert_fresh_s"]
         # The camera can produce several scenes between ticks. An intermediate
@@ -46,7 +49,7 @@ class Detect(CameraWorker):
         while self.samples and self.samples[0].timestamp < scene.timestamp:
             sample = self.samples.popleft()
             if sample.timestamp > self.last_observed and 0 <= now - sample.timestamp <= fresh_s:
-                self.encounters.observe(sample, available=False)
+                self.encounters.observe(sample, available=False, since=since)
         if not 0 <= now - scene.timestamp <= fresh_s:
             return
         self.last_observed = scene.timestamp
@@ -54,7 +57,7 @@ class Detect(CameraWorker):
         # next fresh frame if a greeting is pending or foreground motion is busy.
         available = (follow is None and not ctx.event_pending("face_alert")
                      and not ctx.foreground_busy_for("follow_object"))
-        label = self.encounters.observe(scene, available=available,
+        label = self.encounters.observe(scene, available=available, since=since,
                                         following=follow["object"] if follow else None)
         if label:
             ctx.emit("object_alert", {"object": label}, observed_at=scene.timestamp)

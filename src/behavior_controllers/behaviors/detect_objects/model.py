@@ -1,7 +1,8 @@
-"""Local YOLO26 detections from the timestamped, fixed webcam stream."""
+"""Local YOLO26 detections from the timestamped camera stream."""
 
 import ctypes
 import logging
+import os
 import sys
 from importlib.metadata import PackageNotFoundError, distribution
 from time import monotonic
@@ -25,7 +26,6 @@ COCO_LABELS = (
     "scissors", "teddy bear", "hair drier", "toothbrush",
 )
 PHONE_CLASS = COCO_LABELS.index("cell phone")
-TRACKING_LOGIT = np.log(.35 / .65)
 logger = logging.getLogger(__name__)
 
 
@@ -33,7 +33,7 @@ def _percent(logit):
     return f"{100 * np.exp(-np.logaddexp(0., -float(logit))):.3g}%"
 
 
-def _candidates(logits, winners, scores, accepted):
+def _candidates(logits, winners, scores, accepted, cutoff):
     """Keep one score per target, including targets that missed the cutoff."""
     if not len(winners):
         return ()
@@ -43,7 +43,7 @@ def _candidates(logits, winners, scores, accepted):
     for label, name in enumerate(COCO_LABELS):
         if name in TRACKABLE:
             i = accepted.get(label, best[label])
-            candidates.append(Candidate(name, float(logits[i, label]), COCO_LABELS[winners[i]], float(scores[i])))
+            candidates.append(Candidate(name, float(logits[i, label]), COCO_LABELS[winners[i]], float(scores[i]), cutoff))
     return tuple(candidates)
 
 
@@ -53,15 +53,15 @@ def confidence_summary(candidates, label):
     candidate = next((c for c in candidates if c.label == label), None)
     if candidate is None:
         return "no boxes proposed"
-    parts = [f"confidence {_percent(candidate.logit)}", f"cutoff {_percent(TRACKING_LOGIT)}"]
-    if candidate.logit < TRACKING_LOGIT:
+    parts = [f"confidence {_percent(candidate.logit)}", f"cutoff {_percent(candidate.cutoff_logit)}"]
+    if candidate.logit < candidate.cutoff_logit:
         parts.append("below cutoff")
     if candidate.winner != label:
         parts.append(f"higher score on same box: {candidate.winner} {_percent(candidate.winning_logit)}")
     return " | ".join(parts)
 
 
-def _debug_summary(logits, winners, scores, tracked_count):
+def _debug_summary(logits, winners, scores, tracked_count, cutoff):
     if not len(winners):
         return "no boxes proposed"
     # Collapse repeated proposals for the same label so they don't hide other objects.
@@ -72,7 +72,7 @@ def _debug_summary(logits, winners, scores, tracked_count):
             peaks[name] = score
     candidates = []
     for rank, (name, score) in enumerate(sorted(peaks.items(), key=lambda item: -item[1])):
-        accepted = name in TRACKABLE and score >= TRACKING_LOGIT
+        accepted = name in TRACKABLE and score >= cutoff
         if rank < 5 or accepted:
             status = "accepted" if accepted else "below cutoff" if name in TRACKABLE else "unsupported"
             candidates.append(f"{name} {_percent(score)} ({status})")
@@ -82,7 +82,7 @@ def _debug_summary(logits, winners, scores, tracked_count):
     phone = f"best cell phone {_percent(logits[i, PHONE_CLASS])}"
     if winners[i] != PHONE_CLASS:
         phone += f" (same box won by {COCO_LABELS[winners[i]]} {_percent(scores[i])})"
-    return f"{tracked_count} boxes accepted at {_percent(TRACKING_LOGIT)} cutoff | {', '.join(candidates)} | {phone}"
+    return f"{tracked_count} boxes accepted at {_percent(cutoff)} cutoff | {', '.join(candidates)} | {phone}"
 
 
 def _cuda_session(ort, path, options):
@@ -127,11 +127,12 @@ def _letterbox(frame):
 class Yolo26:
     """Read the ONNX Community export with normalized center boxes and COCO logits."""
 
-    def __init__(self, path, *, cpu_fallback=None):
+    def __init__(self, path, *, cpu_fallback=None, wrist=False):
         import onnxruntime as ort
 
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
+        self.cutoff = np.log(.30 / .70) if wrist else np.log(.35 / .65)
+        options.intra_op_num_threads = min(6, max(1, (os.cpu_count() or 2) // 2)) if wrist else 2
         self.session = _cuda_session(ort, path, options)
         if self.session is None:
             path = cpu_fallback or path
@@ -149,20 +150,21 @@ class Yolo26:
         detections = []
         accepted = {}
         for i, label in enumerate(labels):
-            if COCO_LABELS[label] in TRACKABLE and scores[i] >= TRACKING_LOGIT:
+            if COCO_LABELS[label] in TRACKABLE and scores[i] >= self.cutoff:
                 x, y, width, height = boxes[0, i] * 640
                 x1, x2 = np.clip(((x - left - width / 2) / w, (x - left + width / 2) / w), 0, 1)
                 y1, y2 = np.clip(((y - top - height / 2) / h, (y - top + height / 2) / h), 0, 1)
                 if x2 <= x1 or y2 <= y1:
                     continue
+                box = Box(COCO_LABELS[label], float((x1 + x2) / 2), float((y1 + y2) / 2),
+                          float(x2 - x1), float(y2 - y1), float(1 / (1 + np.exp(-scores[i]))))
                 if label not in accepted or scores[i] > scores[accepted[label]]:
                     accepted[label] = i
-                detections.append(Box(COCO_LABELS[label], float((x1 + x2) / 2), float((y1 + y2) / 2),
-                                      float(x2 - x1), float(y2 - y1), float(1 / (1 + np.exp(-scores[i])))))
-        self.last_candidates = _candidates(logits, labels, scores, accepted)
+                detections.append(box)
+        self.last_candidates = _candidates(logits, labels, scores, accepted, self.cutoff)
         if logger.isEnabledFor(logging.DEBUG):
             now = monotonic()
             if now >= self.next_debug_at:
-                logger.debug("YOLO: %s", _debug_summary(logits, labels, scores, len(detections)))
+                logger.debug("YOLO: %s", _debug_summary(logits, labels, scores, len(detections), self.cutoff))
                 self.next_debug_at = now + 1.
         return detections

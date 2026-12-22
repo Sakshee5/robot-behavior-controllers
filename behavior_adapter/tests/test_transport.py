@@ -104,6 +104,17 @@ class TransportTests(unittest.TestCase):
                 self.assertFalse(dest.flags.writeable)
             np.testing.assert_array_equal(session.latest("one.sample")[1], values[0])
 
+    def test_reconnecting_stream_preserves_the_session_and_real_errors(self):
+        sample = np.zeros((2, 3, 3), dtype=np.uint8)
+        self.a.session.latest.side_effect = [BlockingIOError("reconnecting"), (3., sample), RuntimeError("broken")]
+        one, _ = connect("cart", self.port)
+        with one.open() as session:
+            with self.assertRaisesRegex(BlockingIOError, "reconnecting"):
+                session.latest("one.sample")
+            self.assertEqual(session.latest("one.sample")[0], 3.)
+            with self.assertRaisesRegex(RuntimeError, "broken"):
+                session.latest("one.sample")
+
     def test_discovery_and_rest_require_an_explicit_session_for_control(self):
         with _connection("cart", self.port, "demo") as channel:
             reply = channel.discover()

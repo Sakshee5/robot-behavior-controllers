@@ -12,11 +12,13 @@ class Encounter:
         self.absent_since = None
         self.latched = False
 
-    def observe(self, timestamp, qualifies, present, *, allow_alert=True):
+    def observe(self, timestamp, qualifies, present, *, allow_alert=True, since=float("-inf")):
+        if timestamp < since:
+            return False
         if self.last_sample is not None:
             if timestamp <= self.last_sample:
                 return False
-            if timestamp - self.last_sample > self.max_sample_gap_s:
+            if self.last_sample < since or timestamp - self.last_sample > self.max_sample_gap_s:
                 # Missing camera time is evidence of neither presence nor departure.
                 self.qualifying_since = self.absent_since = None
         self.last_sample = timestamp
