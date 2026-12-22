@@ -37,8 +37,8 @@ The [saved inventory](../profiles/microduck/sim.manifest.json) contains the oper
 uv run --locked python scripts/render_behavior_diagram.py microduck/sim
 ```
 
-Run the optional provider contract tests with the adapter checkout on `PYTHONPATH`.
+Run the optional provider contract tests with both local packages installed in a temporary environment.
 
 ```bash
-PYTHONPATH="$HOME/microduck_adapter" uv run --locked python -m unittest discover -s tests -p test_microduck.py
+uv run --locked --with-editable ./behavior_adapter --with-editable "$HOME/microduck_adapter" python -m unittest discover -s tests -p test_microduck.py
 ```
