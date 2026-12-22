@@ -54,7 +54,7 @@ Use `metadata=` on a stream or operation to validate its descriptor against a JS
 
 If the caller selects something from an earlier run, declare the run ID in the argument schema as a required string. Add `results={"search_id": "search_music"}` to `Dependencies` and read `self.ctx.results["search_id"]` during `prepare()`. Validate the selected item there. For data produced within a single sequence use `Call.save_as` and `inputs`. For a continuously running producer use `ready` and `ctx.output()`. See [dependency choices](behavior-contract.md#which-dependency-belongs-where).
 
-Studio generates forms from the resolved argument schema. For the built-in specialized controls use `Presentation(form="track_picker")`, `form="nap"` or `form="reminder"`. The track picker gets its search action from `dependencies.results.search_id`. Each custom form expects the corresponding behavior's argument shape.
+Studio generates forms from the resolved argument schema. For the built-in specialized controls use `Presentation(form="music_picker")`, `form="nap"` or `form="reminder"`. The music picker gets its search action from `dependencies.results.search_id`. Each custom form expects the corresponding behavior's argument shape.
 
 ## Add a handler using the existing lifecycle
 

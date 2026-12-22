@@ -22,18 +22,34 @@ Place one bottle in view. Open **Follow object**, select `bottle` and start foll
 
 ## Music
 
-You can ask Noodle to play a song or use **Play music** in the [local web dashboard](http://127.0.0.1:8765/). Both use the same [search and playback behaviors](api.md#music-requests).
+Studio uses [search_music and play_music](api.md#music-requests). The Web API reads catalog and library data. [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) handles audio on the controller computer, including when the browser is closed.
 
-- Leave **Sway when free** checked to let Noodle sway during playback. Uncheck it for audio alone.
-- **Search Audius** sends the song title and optional artist to [Audius](https://docs.audius.co/api/). Choose a recording by title and artist to start playback. Search leaves the speaker free, even if there is only one match. **Stop search** or closing the dialog cancels a pending search.
+### Connect Spotify
 
-### Music by voice
+1. Create a Web API app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Register the exact redirect URI `http://127.0.0.1:8888/callback`.
+2. Add `SPOTIFY_CLIENT_ID=your_client_id` to the controller's `.env` file. Run `uv run spotify-login` and authorize read access to saved tracks, playlists, top tracks and recent history. Restart the controller after changing its environment. Keep the token file under `~/.behavior_controllers/` private.
+3. Generate a separate Soloist API key with Premium. Download the [official build](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) for your system and extract it to `build/soloist/`. Soloist builds expire after 90 days. Update the binary in place and keep the data directory.
+4. In PowerShell, save the key once at the hidden prompt. Then start the receiver. On subsequent starts, run only the second command.
 
-Try “Play Jenny by Steve Aoki and 3LAU without swaying.” For a song request, Noodle searches Audius, plays a clear match and asks which recording you mean if several fit. “Search for Jenny” asks for results only. You can then choose a track in conversation.
+```powershell
+.\build\soloist\soloist.exe setup-api-key
+.\build\soloist\soloist.exe --device-name Noodle --ws 127.0.0.1:0 --integrator-name behavior_controllers
+```
 
-For music you requested in this conversation, say “Stop the music” to end playback or “Cancel the search” while waiting. You can always use **Stop** on the active run in Studio. The laptop microphone keeps sending audio to OpenAI and may pick up the song. Noodle can hear requests while playing, but its spoken replies are muted until playback ends.
+5. Open the Spotify app on the same local network and select **Noodle** in Spotify Connect. Soloist [stores the pairing](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication). Check `.\build\soloist\soloist.exe ctl status` for a running, logged-in receiver. Leave it running while using music. The controller never falls back to another device.
 
-The standard install includes PyAV. Use a lamp SDK that supports [streaming and sway](adapter-v1.md#music-playback). Public tracks need no Audius key. You can add `AUDIUS_API_KEY` to `.env` for higher rate limits. Only searches and track selections contact Audius. Playback uses the lamp speaker and supports one track at a time. Spotify libraries, playlists and queues are unsupported.
+Use the same OS account for Soloist and the controller. On macOS and Linux run the equivalent `./build/soloist/soloist` commands. When using a custom Soloist `--data-dir`, set `SOLOIST_DATA_DIR` to that directory for the controller. The controller reads `ws.addr` and `ws.port` to discover the [local WebSocket](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api). Keep it on IPv4 loopback because Soloist provides no WebSocket authentication.
+
+### Play music
+
+- Choose **Track**, **Album**, **Artist** or **Playlist**, enter a query, then select a result. **My playlists** can browse saved playlists or filter by name. Availability depends on the Spotify account and catalog.
+- Choose **Liked**, **Top tracks** or **Recently played** for direct playback. Pick the number of songs and, for top tracks, the period. Shuffle rearranges this batch. Duplicate tracks count once.
+- Set repeat, shuffle and optional volume before playing. Blank volume keeps the current level. **Sway when free** appears only when the robot supports it.
+- **Stop search** cancels lookup. **Stop** pauses the session. A manual pause, transfer or change outside the selection ends the run. A queued song may remain in Spotify. Turn off Spotify autoplay and clear any existing queue when you want silence after the selection.
+
+### Voice delegation
+
+The profiles expose both behaviors to voice. [Spotify's developer policy, section III.3](https://developer.spotify.com/policy) restricts assistant and voice control, including [private single-user projects](https://community.spotify.com/forum/en/discussion/7565489/personal-voice-assistant-to-play-spotify-in-my-car-policy-iii-3). Soloist has no confirmed exemption. To disable voice access to these actions, remove them from `voice_session` delegation targets. The microphone can capture music during playback and sends audio to OpenAI while voice is running. Spoken replies stay muted during the speaker loan.
 
 ## Automatic behaviors and voice
 

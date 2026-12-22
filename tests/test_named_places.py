@@ -349,7 +349,7 @@ class PlacesTests(unittest.TestCase):
         self.call("cancel_run", "stop", run_id=patrol)
         self.assertEqual(self.rt.get(patrol)["status"], "CANCELLED")
         self.assertEqual(self.rt.get(replies["song"]["run_id"])["status"], "RUNNING")
-        self.stream.cancel.assert_not_called()
+        self.rt.by_name("play_music").handler.worker.close.assert_not_called()
 
     def test_dwell_survives_an_errand_and_default_patrol_repeats(self):
         self.teach()
@@ -395,7 +395,7 @@ class PlacesTests(unittest.TestCase):
         self.teach()
         patrol = self.start("patrol", places=["Desk"])["run_id"]
         song = self.start("play_music", **music_selection(self, self.rt))["run_id"]
-        music = self.stream
+        music = self.rt.by_name("play_music").handler.worker
         self.send("go_to_place", "trip", wait=True, name="home")
         self.assertEqual(self.rt.get(patrol)["phase"], "SUSPENDED")
         self.arrive()
@@ -404,7 +404,7 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.rt.get(patrol)["phase"], "RUNNING")
         self.assertEqual(self.goal["x"], -1)
         self.assertEqual(self.rt.resources.snapshot()["audio.output"], {song: "write"})
-        music.cancel.assert_not_called()
+        music.close.assert_not_called()
 
     def test_unconfirmed_loan_stop_latches_fault(self):
         self.start("patrol", places=["home"])

@@ -88,7 +88,7 @@ The resolver checks operation and stream schema IDs and access, along with the o
 
 Enable public producers in the profile. Resolution verifies the graph before opening devices. Startup launches only services in dependency order. A service being ready means it can answer requests. A fresh pose or a unique visible target is still a task-specific requirement.
 
-A result dependency maps a required string argument to an enabled explicit behavior. For example, `Dependencies(results={"search_id": "search_music"})` requires the caller to supply a successful search run ID. During validation the controller copies its result into `ctx.results["search_id"]`. The run must still be in this controller's bounded history. A missing, failed, running, expired or wrong-producer reference fails with `result_unavailable` before any loan or interruption. Playback checks the selected track separately and returns `invalid_selection` for a mismatch. The controller never starts a search implicitly.
+A result dependency maps a string argument to an enabled explicit behavior. The argument schema decides when that reference is required. For example, `Dependencies(results={"search_id": "search_music"})` checks a successful search run ID for a selection. Direct personal collections omit the argument and skip the lookup. During validation the controller copies its result into `ctx.results["search_id"]`. The run must still be in this controller's bounded history. A missing, failed, running, expired or wrong-producer reference fails with `result_unavailable` before any loan or interruption. Playback checks the selected item separately and returns `invalid_selection` for a mismatch. The controller never starts a search implicitly.
 
 Use a child `Call` for work owned by the parent. Use delegation to request an independent root, and events to announce observations. A profile loan determines whether one root can temporarily use another root's output.
 
@@ -175,7 +175,7 @@ Deadlines are cooperative. The work budget starts at creation and includes admis
 
 `timeouts.execution_s` includes admission and setup. Short lamp playbacks and greetings allow 20 seconds, including the default five-second acquisition budget. Idle motion lasts at most ten seconds and also has a 20-second limit. Pointing allows 45 seconds to cover admission, aiming and a hold of up to 30 seconds. Dances keep their 60-second budget. Search has 15 seconds. Exit steps have separate budgets.
 
-A single timeout would cut off valid long requests for up to 1,000 repetitions. Acknowledge, blink and pulse use `configuration.values.cycle_timeout_s` (15 seconds by default) for each pending SDK operation. Music streaming checks for a stall of `configuration.values.stall_s` (15 seconds by default) because recording lengths vary. The stall timer restarts when a speaker loan ends. Rest follows the requested nap duration or sleep window. Ongoing services use readiness and health checks.
+A single timeout would cut off valid long requests for up to 1,000 repetitions. Acknowledge, blink and pulse use `configuration.values.cycle_timeout_s` (15 seconds by default) for each pending SDK operation. Spotify playback checks for a stall of `configuration.values.stall_s` (15 seconds by default) because recording lengths vary. The stall timer restarts when a speaker loan ends. Rest follows the requested nap duration or sleep window. Ongoing services use readiness and health checks.
 
 ## Profiles
 
@@ -237,7 +237,7 @@ resources:
   interruptible_by: {}
 ```
 
-Read `dependencies.operations` to see which calls produced these claims. Each operation and stream has a `resolved` section containing `available`, `provider` and `claims`. When the adapter omits `sway`, its declaration remains visible with `available: false`, a null provider and empty claims. The `resources.optional` map is then empty. Playback still uses `stream_audio`.
+Read `dependencies.operations` to see which calls produced these claims. Each operation and stream has a `resolved` section containing `available`, `provider` and `claims`. When the adapter omits `sway`, its declaration remains visible with `available: false`, a null provider and empty claims. The `resources.optional` map is then empty. Playback still reserves the `stream_audio` output to mute speech. Soloist renders the audio locally.
 
 A **loan** temporarily transfers an exclusive write to a permitted borrower during admission. The lender and borrower see the same resource names under `lends_to` and `borrows_from`. An **interruption** requests cancellation of the entire conflicting owner. That run immediately stops being eligible for reuse. It still counts toward the instance limit until cleanup releases its resources, so a duplicate can receive `already_running` during this interval. A healthy suspended lender remains eligible for reuse. Both sides see the conflicting resources and `automatic` flag under `interrupts` and `interruptible_by`. Stopping an optional effect releases only that effect. Its handler can ask again later.
 

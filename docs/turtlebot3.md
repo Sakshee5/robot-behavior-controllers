@@ -38,7 +38,7 @@ The voice planner can call the behaviors below through `run_behavior`. The compa
 
 Voice can use `list_active_runs` and `get_run` to identify tasks. Voice can stop any independent task through `cancel_run`, including a Studio trip. Studio also offers **Stop**.
 
-1. Choose **Play music**, search Audius by song title and select a recording. Voice keeps the microphone and lends the speaker to music. Use **Stop** in Studio to end playback. To test voice control, request a song by title and artist, then say “Stop the music.”
+1. [Connect Spotify Premium](behavior-studio.md#connect-spotify), choose **Play music**, search Spotify by song title and select a recording. Voice keeps the microphone and lends the speaker to music. Use **Stop** in Studio to end playback. See [voice delegation](behavior-studio.md#voice-delegation) for Spotify restrictions.
 2. Try “Remind me in two minutes to stretch” and “What reminders do I have?” You can also create, list and cancel reminders in Studio. A reminder due during music appears in Studio and waits for the speaker before the voice session can announce it.
 3. Run **Navigate to** during playback. Motion uses a separate resource. Raw map coordinates are available through Studio and the controller API. Voice uses saved names.
 

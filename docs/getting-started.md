@@ -105,7 +105,7 @@ To check the profile without starting a conversation, run `uv run behaviors chec
 ## Try the music and nod example
 
 1. Open [Behavior Studio](http://127.0.0.1:8765/) and select **Play music**.
-2. Enter a song title and select **Search Audius**. Leave **Sway when free** checked and choose a recording. This requires an internet connection.
+2. [Connect Spotify Premium](behavior-studio.md#connect-spotify), enter a song title and select **Search Spotify**. Leave **Sway when free** checked and choose a recording. This requires an internet connection.
 3. As soon as Noodle starts swaying, select **Acknowledge**. Watch the neck switch from swaying to nodding and back while the song continues.
 4. Open [**Behavior trace**](lifecycle.md#read-a-run-in-studio) to see what started each behavior, which resources it claimed and when.
 

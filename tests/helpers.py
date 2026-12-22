@@ -19,20 +19,18 @@ LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
 
 
 def music_selection(test, runtime, worker=None):
-    """Run a real search and feed playback one offline decoder chunk."""
+    """Run a real search and simulate a Spotify playback update."""
     if worker is None:
-        workers = patch("behavior_controllers.behaviors.play_music.handler.Worker")
+        workers = patch("behavior_controllers.music.worker.Worker")
         worker = workers.start()
         test.addCleanup(workers.stop)
-    track = {"id": "abc", "title": "Clouds", "artist": "Mira"}
+    track = {"id": "abc", "title": "Clouds", "type": "track", "subtitle": "Mira"}
     worker.return_value.read.return_value = ("results", [track])
     search = runtime.start("search_music", {"query": track["title"]})
     test.assertEqual(search["status"], "SUCCESS", search)
     worker.return_value = Mock()
-    worker.return_value.read.side_effect = [
-        ("samples", np.linspace(-.1, .1, 4800, dtype=np.float32)), ("end", None),
-    ]
-    return {"search_id": search["run_id"], "track_id": track["id"]}
+    worker.return_value.read.return_value = ("playing", None)
+    return {"source": "selection", "search_id": search["run_id"], "item_id": track["id"]}
 
 
 def laptop_devices(clock):

@@ -10,8 +10,9 @@ from ...schema.behavior import (
     seconds,
     settings,
 )
-from ...schema.dependencies import Dependencies, operation, stream
+from ...schema.dependencies import Dependencies, stream
 from ...schema.triggers import on_event
+from ..helpers.playback import speaker_output
 from .handler import VoiceSession
 from .live import PERSONALITIES
 
@@ -40,14 +41,7 @@ SPEC = launch_service(
                 metadata=schemas.audio_metadata(ordered=True),
             ),
         ),
-        operations=(
-            operation(
-                "stream_audio",
-                output=schemas.AUDIO_STREAM,
-                access="write",
-                metadata=schemas.audio_metadata(),
-            ),
-        ),
+        operations=(speaker_output(),)
     ),
     communication=Communication(controls_runs=True, listens=(
         on_event("face_alert"), on_event("object_follow_started"), on_event("reminder_due"),

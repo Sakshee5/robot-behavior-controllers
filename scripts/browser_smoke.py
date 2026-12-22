@@ -158,45 +158,57 @@ def check_explorer(page, plan):
     explorer.close()
 
 
-def check_music_search(page):
-    # Exercise Studio through the real loopback API, with no provider or hardware access.
-    with patch("behavior_controllers.behaviors.play_music.handler.Worker") as worker, \
-            patch.object(Speaker, "stream") as stream:
+def check_music_search(page, stream):
+    # Keep the working voice stream mock when speech resumes after Stop.
+    stream.reset_mock()
+    with patch("behavior_controllers.music.worker.Worker") as worker:
         page.locator('#actions [data-name="play_music"] .launch').click()
         worker.return_value.read.return_value = None
         page.locator("#song").fill("Clouds")
-        page.get_by_role("button", name="Search Audius").click()
+        page.get_by_role("button", name="Search Spotify").click()
         expect(page.locator("#stop-search")).to_be_visible()
         page.locator("#stop-search").click()
         expect(page.locator("#music-status")).to_have_text("Search stopped.")
         expect(page.locator("#runs")).not_to_contain_text("Search music")
         stream.assert_not_called()
 
-        tracks = [{"id": "abc", "title": "Clouds", "artist": "Mira"},
-                  {"id": "def", "title": "Clouds", "artist": "Kai"}]
+        tracks = [{"id": "abc", "title": "Clouds", "type": "track", "subtitle": "Mira"},
+                  {"id": "def", "title": "Clouds", "type": "track", "subtitle": "Kai"}]
         worker.return_value.read.return_value = ("results", tracks)
-        page.get_by_role("button", name="Search Audius").click()
-        expect(page.locator("#tracks button")).to_have_count(2)
+        page.get_by_role("button", name="Search Spotify").click()
+        expect(page.locator("#music-items button")).to_have_count(2)
         stream.assert_not_called()
-        worker.return_value.read.side_effect = [("samples", np.zeros(4800, np.float32)), ("end", None)]
-        sink = stream.return_value
-        state = dict(status="running", result={}, rendered_frames=0, queued_frames=0, available_frames=48000)
-        sink.poll.return_value = state
-        sink.append.side_effect = lambda samples: state.update(rendered_frames=1, queued_frames=len(samples) - 1)
-        page.locator("#tracks button").filter(has_text="Kai").click()
+        worker.return_value = MagicMock()
+        worker.return_value.read.return_value = ("playing", None)
+        page.locator("#music-items button").filter(has_text="Kai").click()
         expect(page.locator("#runs")).to_contain_text("Play music")
-        assert worker.call_args.args[1] == "def"
+        assert worker.call_args.args[1] == tracks[1]
         motion = page.frame_locator("iframe").locator("#motion")
         expect(motion).to_have_text("sway")
         page.locator('#actions [data-name="acknowledge"] .launch').click()
         expect(motion).to_have_text("nod")
         expect(motion).to_have_text("sway", timeout=12000)
-        stream.assert_called_once()
-        sink.cancel.assert_not_called()
+        stream.assert_not_called()
         page.locator("#runs .entry").filter(has_text="Play music").get_by_role("button", name="Stop").click()
         expect(page.locator("#runs")).not_to_contain_text("Play music")
         expect(page.locator("#recent")).to_contain_text("Cancelled")
-        sink.cancel.assert_called_once()
+        worker.return_value.close.assert_called_once()
+
+        page.locator('#actions [data-name="play_music"] .launch').click()
+        page.locator("#music-kind").select_option("top_tracks")
+        page.locator("#music-period").select_option("short_term")
+        page.locator("#music-limit").fill("12")
+        page.locator("#music-shuffle").check()
+        page.locator("#music-volume").fill("35")
+        page.get_by_role("button", name="Play collection").click()
+        expect(page.locator("#runs")).to_contain_text("Play music")
+        _, selection, opts = worker.call_args.args
+        assert selection is None and opts == {
+            "source": "top_tracks", "time_range": "short_term", "limit": 12,
+            "shuffle": True, "volume": 35, "repeat": "off",
+        }
+        page.locator("#runs .entry").filter(has_text="Play music").get_by_role("button", name="Stop").click()
+        expect(page.locator("#runs")).not_to_contain_text("Play music")
 
 
 def main():
@@ -321,7 +333,8 @@ def main():
                     expect(sim.locator("#preview")).to_be_visible()
 
                     expect(page.locator('#actions [data-name="search_music"]')).to_have_count(0)
-                    check_music_search(page)
+                    check_music_search(page, speech)
+                    expect(page.locator("#health")).to_contain_text("Ready")
                     assert not errors, errors
                     browser.close()
         print("Read-only simulator, camera preview, service and controller passed")

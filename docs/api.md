@@ -49,7 +49,7 @@ $music.resources | ConvertTo-Json -Depth 8
 
 The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior) lists requirements and permissions. A receipt reports `resources.held` (root reservations or a child grant), `borrowed_from` and `lent_to` keyed by resource with the other run's name and ID, plus `optional_held` and `optional_errors`. Each loan reports its immediate neighbor. A suspended run can show both `borrowed_from` and `lent_to` for the same output while the last borrower holds it. Completed runs have released ownership.
 
-For `trigger: delegated`, `requested` distinguishes a user command from an automatic service request. Both carry `source_run_id` and `call_id`. For `play_music`, send a retained successful `search_music` run ID as `search_id` and a matching `track_id`. Repeat the search if the reference has expired.
+For `trigger: delegated`, `requested` distinguishes a user command from an automatic service request. Both carry `source_run_id` and `call_id`. For `play_music` with `source: selection`, send a retained successful `search_music` run ID as `search_id` and a matching `item_id`. Repeat the search if the reference has expired.
 
 ### Migrating catalog clients
 
@@ -97,11 +97,26 @@ An eligible repeated request for the same target reuses its run ID. Requesting a
 
 ## Music requests
 
-Send these requests to `POST /api/v1/actions/run_behavior`. Search and playback have separate run IDs. To stop either one, send its `run_id` to `POST /api/v1/actions/cancel_run`.
+[Connect Spotify and pair Soloist](behavior-studio.md#connect-spotify) before playback. Send requests to `POST /api/v1/actions/run_behavior`. Search and playback have separate run IDs. To stop either one, send its `run_id` to `POST /api/v1/actions/cancel_run`.
 
-1. Send `{"name":"search_music","arguments":{"query":"Clouds Mira"}}`. Poll `GET /api/v1/runs/{run_id}` until the search finishes. A successful response contains up to eight public, playable recordings in `result.tracks`.
-2. After the user chooses a recording, send `{"name":"play_music","arguments":{"search_id":"search-run-id","track_id":"abc"}}`. Replace `search-run-id` with the successful search’s `run_id` and `abc` with the chosen entry’s `id`. If the result has expired, search again.
+**Choose a specific item.** Search by `type` and `query`. The catalog supports `track` (default), `album`, `artist` and `playlist`. For `my_playlists`, the name filter is optional. To browse personal tracks, specify `liked`, `top_tracks` or `recently_played` without a query. Search returns up to `limit` items, 1–10 with a default of 8.
 
-On robots that support sway, `sway` defaults to `true`. Include `"sway":false` alongside both IDs for audio alone.
+```json
+{"name":"search_music","arguments":{"type":"album","query":"Kind of Blue Miles Davis"}}
+```
+
+Poll `GET /api/v1/runs/{run_id}` for success. Each entry in `result.items` has an `id`, `type`, `title` and `subtitle`. Pass the search run ID and one matching item ID. Repeat the search if the result has expired.
+
+```json
+{"name":"play_music","arguments":{"source":"selection","search_id":"search-run-id","item_id":"chosen-id"}}
+```
+
+**Play a personal collection.** Use `liked`, `top_tracks` or `recently_played` directly without IDs. The controller requests up to `limit` tracks, 1–50 with a default of 20. Only `top_tracks` accepts `time_range`, for both browsing and playback. Choose `short_term`, `medium_term` (default) or `long_term`.
+
+```json
+{"name":"play_music","arguments":{"source":"top_tracks","time_range":"short_term","limit":12,"shuffle":true}}
+```
+
+All sources accept `shuffle` (default false), `repeat` (`off`, `track`, `context`) and optional `volume` (0–100). `sway` defaults to true on robots that support it. One run spans the selected context or batch. Playback always targets the paired local Soloist receiver.
 
 For the dashboard and voice equivalents, see [Music in Behavior Studio](behavior-studio.md#music).

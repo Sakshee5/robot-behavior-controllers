@@ -23,6 +23,8 @@ class BehaviorContext:
         self.model_factory = runtime.model_factory
         self.results = {}
         for argument, producer in run.spec.dependencies.results.items():
+            if argument not in run.arguments:
+                continue
             receipt = runtime.history.get(run.arguments[argument])
             if not receipt or receipt["name"] != producer or receipt["status"] != "SUCCESS":
                 raise BehaviorFailure("result_unavailable", f"{argument} requires a successful {producer} run",

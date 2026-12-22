@@ -340,7 +340,7 @@ class ProfileTests(OfflineTestCase):
         self.assertEqual(music.resources.borrows_from, {"voice_session": ["audio.output"]})
         self.assertFalse(plan.entries["search_music"].resources.required)
         speaker = plan.providers["robot"].robot.speaker
-        with patch("behavior_controllers.behaviors.play_music.handler.Worker") as worker, Runtime(plan, factory) as rt:
+        with patch("behavior_controllers.music.worker.Worker") as worker, Runtime(plan, factory) as rt:
             worker.assert_not_called()
             speaker.play.assert_not_called()
             speaker.stream.assert_called_once()
@@ -350,8 +350,8 @@ class ProfileTests(OfflineTestCase):
             selection = music_selection(self, rt, worker)
             run = rt.start("play_music", selection)
             self.assertEqual(run["status"], "RUNNING", run)
-            self.assertEqual(speaker.stream.call_count, 2)
-            self.assertEqual(worker.call_args.args[1], selection["track_id"])
+            speaker.stream.assert_called_once()
+            self.assertEqual(worker.call_args.args[1]["id"], selection["item_id"])
             self.assertEqual(rt.cancel(run["run_id"])["status"], "CANCELLED")
 
     def test_laptop_start_permissions(self):

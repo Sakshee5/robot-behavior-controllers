@@ -198,9 +198,8 @@ def validate_results(spec, entries):
     schema = spec.interface.arguments
     for argument, producer in spec.dependencies.results.items():
         prop = schema.get("properties", {}).get(argument)
-        if (not isinstance(prop, dict) or prop.get("type") != "string"
-                or argument not in schema.get("required", ())):
-            raise ValueError(f"{spec.name}: {argument} must be a required string for a previous result")
+        if not isinstance(prop, dict) or prop.get("type") != "string":
+            raise ValueError(f"{spec.name}: {argument} must be a declared string for a previous result")
         if producer not in entries or EXPLICIT not in entries[producer].spec.activation.triggers:
             raise ValueError(f"{spec.name} -> {producer}: result requires an enabled explicit producer")
 

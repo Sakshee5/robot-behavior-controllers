@@ -160,22 +160,22 @@ class OptionalFeaturesTests(unittest.TestCase):
             runtime.tick()
             self.assertEqual(run["resources"]["held"], {"speaker": "write"})
             self.assertEqual(runtime.get(run["run_id"])["status"], "RUNNING")
-            speaker.start.assert_called_once()
-            self.assertEqual(speaker.start.call_args.args[0], "stream_audio")
+            speaker.start.assert_not_called()
         broken = device("motor", "axis", operations={
             "sway": {"input": schemas.EMPTY, "output": "wrong", "claims": {"axis": "write"}}})
         with self.assertRaisesRegex(ValueError, "sway: incompatible"):
             plan_for("fixture", ["search_music", "play_music"], [speaker, broken])
 
-    def test_music_requires_a_drainable_speaker_and_valid_rates_without_opening(self):
+    def test_music_reserves_output_without_requiring_a_drainable_stream(self):
         stream = {"input": schemas.EMPTY, "output": schemas.AUDIO_STREAM, "claims": {"speaker": "write"},
                   "sample_rate": 48000, "drainable": True}
         sway = {"input": schemas.EMPTY, "output": schemas.PLAYBACK, "claims": {"axis": "write"}}
         providers = [device("sink", "speaker", operations={"stream_audio": stream}),
                      device("motor", "axis", operations={"sway": sway})]
         plan_for("fixture", ["search_music", "play_music"], providers)
-        for desc, field, value in ((stream, "drainable", False), (stream, "drainable", None),
-                                   (stream, "sample_rate", 0), (stream, "sample_rate", 192001)):
+        stream.pop("drainable")
+        plan_for("fixture", ["search_music", "play_music"], providers)
+        for desc, field, value in ((stream, "sample_rate", 0), (stream, "sample_rate", None)):
             old = desc.pop(field)
             if value is not None:
                 desc[field] = value

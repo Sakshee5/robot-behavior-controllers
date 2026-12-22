@@ -231,7 +231,7 @@ These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.y
 | Play music | Voice session | Playback borrows the speaker. Voice keeps the microphone. Search needs no loan. |
 | Play music | Follow object | Audio starts while tracking continues. Sway waits for motion to become free. |
 | Set light | Play music | Music leaves the LED free. Playback and sway continue. |
-| Greeting, gesture or book follow | Play music | Sway yields motion. Playback continues on the same speaker handle. |
+| Greeting, gesture or book follow | Play music | Sway yields motion. Playback continues on the local Soloist receiver. |
 | User requests a dance | Play music | The dance borrows the speaker from music and takes motion from sway. Music resumes on return and can request sway again. |
 | User requests a dance | Voice session and Follow object | The dance borrows the speaker and motion together. If tracking loses the target during the dance, only voice resumes. |
 | Greeting, including an automatic one | Idle motion | A valid greeting interrupts idle motion and waits for release. A missing face fails the first check and leaves idle motion alone. |

@@ -178,12 +178,30 @@ function showReminders(items) {
   $('reminders').showModal();
 }
 
-// Search is a cancellable run. Only a click on a result starts playback.
-let musicSearch, musicPlayer;
+// Search is a cancellable run. Only an explicit selection or collection play starts audio.
+let musicSearch, musicPlayer, searchName;
+const kind = $('music-kind'), items = $('music-items'), submit = $('music-search').querySelector('button');
+const song = $('song'), period = $('music-period'), limit = $('music-limit'), volume = $('music-volume');
+function collection() {
+  return musicPlayer.interface.arguments.properties.source.enum.includes(kind.value);
+}
+function resetMusic() {
+  stopSearch();
+  items.replaceChildren();
+  const personal = collection(), mine = kind.value === 'my_playlists';
+  period.closest('label').hidden = kind.value !== 'top_tracks';
+  limit.closest('label').hidden = !personal;
+  song.hidden = personal;
+  song.required = !personal && !mine;
+  song.placeholder = mine ? 'Filter your playlists (optional)' : 'Search ' + kind.value + 's';
+  submit.textContent = personal ? 'Play collection' : mine ? 'Find playlists' : 'Search Spotify';
+  $('music-status').textContent = personal ? 'Play up to the selected number of songs.' : '';
+}
+kind.onchange = resetMusic;
 function stopSearch() {
   const request = musicSearch;
   musicSearch = null;
-  $('music-search').querySelector('button').disabled = false;
+  submit.disabled = false;
   $('stop-search').hidden = true;
   if (request?.id) api('actions/cancel_run', {run_id:request.id}).catch(error => notify(error.message));
 }
@@ -192,22 +210,35 @@ $('stop-search').onclick = () => {
   stopSearch();
   $('music-status').textContent = 'Search stopped.';
 };
-function playTrack(args) {
-  $('music').close();
+function play(args) {
+  if (!volume.reportValidity()) return;
+  if (volume.value !== '') args.volume = volume.valueAsNumber;
+  args.repeat = $('music-repeat').value;
+  args.shuffle = $('music-shuffle').checked;
   if (musicPlayer.interface.arguments.properties.sway) args.sway = $('sway').checked;
+  $('music').close();
   command('run_behavior', {name:musicPlayer.name, arguments:args});
 }
 $('music-search').onsubmit = async event => {
   event.preventDefault();
-  const query = $('song').value.trim();
-  if (!query || musicSearch) return;
+  if (musicSearch) return;
+  if (collection()) {
+    if (!limit.reportValidity()) return;
+    const options = {source:kind.value, limit:limit.valueAsNumber};
+    if (kind.value === 'top_tracks') options.time_range = period.value;
+    play(options);
+    return;
+  }
+  const args = {type:kind.value};
+  if (song.value.trim()) args.query = song.value.trim();
+  else if (song.required) return;
   const request = musicSearch = {};
-  $('tracks').replaceChildren();
-  $('music-status').textContent = 'Searching Audius…';
-  $('music-search').querySelector('button').disabled = true;
+  items.replaceChildren();
+  $('music-status').textContent = 'Searching Spotify…';
+  submit.disabled = true;
   $('stop-search').hidden = false;
   try {
-    let run = await api('actions/run_behavior', {name:musicPlayer.dependencies.results.search_id, arguments:{query}});
+    let run = await api('actions/run_behavior', {name:searchName, arguments:args});
     request.id = run.run_id;
     if (request !== musicSearch) {
       if (run.status === 'RUNNING') await api('actions/cancel_run', {run_id:request.id});
@@ -220,15 +251,15 @@ $('music-search').onsubmit = async event => {
     }
     if (request !== musicSearch) return;
     if (run.status !== 'SUCCESS') throw Error(run.detail || label(run.reason));
-    const tracks = run.result.tracks;
-    $('music-status').textContent = tracks.length ? 'Choose a recording from Audius.' : 'No public, playable matches found.';
-    for (const track of tracks) {
-      const button = add($('tracks'), 'button');
+    const matches = run.result.items;
+    $('music-status').textContent = matches.length ? 'Choose an item to play.' : 'No playable Spotify matches found.';
+    for (const item of matches) {
+      const button = add(items, 'button');
       button.append(icon('play'));
       const info = add(button,'span');
-      add(info,'strong',track.title);
-      add(info,'small',track.artist);
-      button.onclick = () => playTrack({search_id:run.run_id, track_id:track.id});
+      add(info,'strong',item.title);
+      add(info,'small',item.subtitle || label(item.type));
+      button.onclick = () => play({source:'selection', search_id:run.run_id, item_id:item.id});
     }
   } catch (error) {
     if (request === musicSearch) $('music-status').textContent = error.message;
@@ -243,7 +274,7 @@ $('music-search').onsubmit = async event => {
 function buildLibrary() {
   $('actions').replaceChildren();
   const players = Object.values(catalog.behaviors).filter(s =>
-    s.presentation?.form === 'track_picker' && s.dependencies.results.search_id);
+    s.presentation?.form === 'music_picker' && s.dependencies.results.search_id);
   const searches = new Set(players.map(s => s.dependencies.results.search_id));
   const actions = Object.values(catalog.behaviors).filter(s =>
     !searches.has(s.name) && s.activation.triggers.some(t => t.kind === 'explicit'));
@@ -264,8 +295,11 @@ function buildLibrary() {
       if (players.includes(spec)) {
         musicPlayer = spec;
         $('sway').closest('label').hidden = !spec.interface.arguments.properties.sway;
-        $('tracks').replaceChildren();
-        $('music-status').textContent = 'Search by title or artist, then choose a recording.';
+        searchName = spec.dependencies.results.search_id;
+        const types = catalog.behaviors[searchName].interface.arguments.properties.type.enum;
+        kind.replaceChildren(...types.map(type => new Option(label(type), type)));
+        volume.value = '';
+        resetMusic();
         $('music').showModal();
       } else if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
         command('run_behavior', {name:'list_reminders', arguments:{}});
