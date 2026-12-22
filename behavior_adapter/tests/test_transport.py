@@ -93,6 +93,15 @@ class TransportTests(unittest.TestCase):
             self.b.session.start.return_value.cancel.assert_not_called()
         self.b.session.start.return_value.cancel.assert_called_once()
 
+    def test_close_allows_time_for_parking_and_restores_socket_timeout(self):
+        with _connection("cart", self.port, "demo") as channel:
+            channel.request("open", "one")
+            channel.sock = Mock(wraps=channel.sock)
+            channel.request("close")
+            channel.sock.settimeout.assert_any_call(60)
+            self.assertEqual(channel.sock.gettimeout(), 3)
+            self.assertTrue(self.a.closed.is_set())
+
     def test_tuple_and_array_shapes_do_not_depend_on_stream_name(self):
         values = [np.arange(4, dtype=np.float32), np.zeros((2, 3, 3), dtype=np.uint8)]
         self.a.session.latest.side_effect = [(1.0, tuple(values)), (2.0, values[0])]

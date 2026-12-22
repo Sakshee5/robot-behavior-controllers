@@ -24,7 +24,7 @@ Start with the [behavior template](template/) and the [handler contract](docs/be
 
 ## Try the SO-101 arm
 
-[Run the SO-101 simulator in Behavior Studio](docs/so101.md). Its [laptop profile](profiles/so101/laptop.yaml) uses the same face detection, greetings, object tracking and voice behaviors as Noodle.
+[Run manual gestures on a physical SO-101 follower](docs/so101.md#physical-follower) from Studio or the HTTP API. The [simulator](docs/so101.md) uses the same face detection, greetings, object tracking and voice behaviors as Noodle.
 
 ## Meet Noodle
 
@@ -71,11 +71,11 @@ For example, the SO-101 nods with its wrist and Noodle nods with its shade. Both
 
 ## Run coordinated behaviors
 
-Follow the one-time setup for [Noodle](docs/getting-started.md) or [SO-101](docs/so101.md). Keep the controller and SDK checkouts side by side. Each SDK and its adapter share one `.venv` at the SDK root. The controller runs separately in `behavior_controllers/.venv`. `uv run` sets up the selected environment automatically.
+Follow the one-time setup for [Noodle](docs/getting-started.md) or [SO-101](docs/so101.md). Keep the controller and SDK checkouts side by side. Each SDK and its adapter share one `.venv` at the SDK root. The controller uses its own `.venv` at the controller checkout root. `uv run` sets up the selected environment automatically.
 
 > Both laptop profiles stream microphone audio to OpenAI while awake. Camera frames stay local. Noodle can also [run without voice](docs/getting-started.md#run-without-voice).
 
-Pick one robot at a time. In **terminal 1**, open the indicated folder and start the SDK. Wait for `READY`. In **terminal 2**, run the matching command from `behavior_controllers`.
+Pick one robot at a time. In **terminal 1**, open the indicated folder and start the SDK. Wait for `READY`. In **terminal 2**, run the matching command from the controller checkout (`robot-behavior-controllers` for SO-101, `behavior_controllers` for Noodle).
 
 | Robot | Terminal 1 folder | Terminal 1 command | Terminal 2 command |
 | --- | --- | --- | --- |

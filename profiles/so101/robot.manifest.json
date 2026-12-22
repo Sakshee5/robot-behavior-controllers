@@ -1,0 +1,119 @@
+{
+  "protocol": 1,
+  "robot_id": "so101",
+  "config": "robot",
+  "providers": [
+    {
+      "version": 1,
+      "robot_id": "so101",
+      "provider": "arm",
+      "rest_control": true,
+      "resources": [
+        "arm.motion",
+        "arm.state"
+      ],
+      "visualizations": [],
+      "streams": {
+        "arm.state": {
+          "output": "so101-state.v1",
+          "role": "state",
+          "claims": {
+            "arm.state": "read"
+          }
+        },
+        "body.posture": {
+          "output": "posture.v1",
+          "claims": {
+            "arm.state": "read"
+          }
+        }
+      },
+      "operations": {
+        "neutral": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "stand": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "droop": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "nod": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "curious": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "shy": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "excited": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "spin": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "sway": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "look_at": {
+          "input": "image-point.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "greet_image": {
+          "input": "image-point.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "idle_shift": {
+          "input": "idle-shift.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        }
+      }
+    }
+  ]
+}

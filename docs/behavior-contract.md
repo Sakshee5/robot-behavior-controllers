@@ -173,7 +173,7 @@ Deadlines are cooperative. The work budget starts at creation and includes admis
 
 ### Choosing deadlines
 
-`timeouts.execution_s` includes admission and setup. Short lamp playbacks and greetings allow 20 seconds, including the default five-second acquisition budget. Idle motion lasts at most ten seconds and also has a 20-second limit. Pointing allows 45 seconds to cover admission, aiming and a hold of up to 30 seconds. Dances keep their 60-second budget. Search has 15 seconds. Exit steps have separate budgets.
+`timeouts.execution_s` includes admission and setup. Most short playbacks and greetings allow 20 seconds, including the default five-second acquisition budget. Spin allows 75 seconds and Excited allows 45 seconds so a physical arm can reach each keyframe. Idle motion lasts at most ten seconds and also has a 20-second limit. Pointing allows 45 seconds to cover admission, aiming and a hold of up to 30 seconds. Dances keep their 60-second budget. Search has 15 seconds. Exit steps have separate budgets.
 
 A single timeout would cut off valid long requests for up to 1,000 repetitions. Acknowledge, blink and pulse use `configuration.values.cycle_timeout_s` (15 seconds by default) for each pending SDK operation. Music streaming checks for a stall of `configuration.values.stall_s` (15 seconds by default) because recording lengths vary. The stall timer restarts when a speaker loan ends. Rest follows the requested nap duration or sleep window. Ongoing services use readiness and health checks.
 

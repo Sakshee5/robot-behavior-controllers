@@ -6,15 +6,27 @@ from datetime import datetime
 from importlib.util import find_spec
 from pathlib import Path
 from time import monotonic, sleep
-from unittest import skipUnless
+from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from helpers import PROFILES, OfflineTestCase, detector, laptop_devices
 
 from behavior_controllers.behaviors.voice_session.live import session_start
-from behavior_controllers.deployment import plan_for, plan_from_profile
+from behavior_controllers.deployment import build, plan_for, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
+
+
+class RobotProfileTests(TestCase):
+    def test_offline_robot_inventory_is_manual_and_arm_only(self):
+        plan, factory = build(PROFILES / "so101/robot.yaml", robot_port=None)
+        self.assertIsNone(factory)
+        self.assertEqual(set(plan.providers), {"arm"})
+        self.assertFalse(plan.sleep.enabled)
+        self.assertFalse(plan.describe()["launch"])
+        self.assertEqual(
+            set(plan.entries), {"acknowledge", "curious", "droop", "excited", "neutral", "shy", "spin", "stand"}
+        )
 
 
 @skipUnless(find_spec("so101_sdk"), "Requires the SO-101 SDK")
@@ -28,6 +40,49 @@ class ArmTests(OfflineTestCase):
         self.wall = datetime(2026, 1, 1, 12).timestamp()
         self.arm = Arm(lambda: self.now)
         self.provider = ArmProvider(self.arm)
+
+    def test_robot_waits_for_explicit_request_and_nods_once(self):
+        deployment = profile(PROFILES / "so101/robot.yaml")
+        plan, factory = plan_from_profile(deployment, [self.provider])
+        with Runtime(plan, factory, clock=lambda: self.now) as rt:
+            self.now += 900
+            rt.tick()
+            self.assertFalse(rt.active)
+            self.assertFalse(rt.history)
+            self.assertIsNone(self.arm.active)
+            run = rt.start("acknowledge")
+            self.assertEqual(self.arm.latest_state()[1]["motion"], "nod")
+            self.now += 1
+            rt.tick()
+            self.assertEqual(rt.get(run["run_id"])["result"], {"cycles": 1})
+            self.assertFalse(rt.active)
+
+    def test_physical_gestures_can_finish_at_one_degree_per_update(self):
+        from so101_sdk import Arm
+        from so101_sdk.adapter import ArmProvider
+        from so101_sdk.backends import Backend
+        from so101_sdk.backends.simulation import RANGES, SimulatedFollower
+        from so101_sdk.motions import NEUTRAL
+
+        backend = Backend(SimulatedFollower(), RANGES, max_relative_target=1)
+        backend.move(NEUTRAL)
+        arm = Arm(lambda: self.now, backend=backend)
+        deployment = profile(PROFILES / "so101/robot.yaml")
+        plan, factory = plan_from_profile(deployment, [ArmProvider(arm)])
+        with Runtime(plan, factory, clock=lambda: self.now) as rt:
+            for name in ("spin", "droop", "excited"):
+                with self.subTest(name=name):
+                    run = rt.start(name)
+                    for _ in range(1500):
+                        self.now += 0.05
+                        rt.tick()
+                        if not rt.active:
+                            break
+                    receipt = rt.get(run["run_id"])
+                    self.assertEqual(receipt["status"], "SUCCESS")
+                    if name != "droop":
+                        self.assertGreater(receipt["result"]["duration_s"], 20)
+                    self.assertEqual(arm.latest_state()[1]["is_neutral"], name == "spin")
 
     def test_laptop_discovery_without_devices(self):
         from so101_sdk.adapter import load_profile

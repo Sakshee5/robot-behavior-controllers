@@ -22,7 +22,8 @@ class Connection:
         with self.lock:
             try:
                 if lifecycle:
-                    self.sock.settimeout(20)
+                    # Closing a hardware session can include multiple parking moves.
+                    self.sock.settimeout(60 if action == "close" else 20)
                 send(self.file, {"protocol": PROTOCOL, "robot_id": self.robot, "config": self.config, "action": action, "name": name, **fields}, arrays)
                 reply, buffers = receive(self.file, limit=MAX_REPLY)
             except (OSError, EOFError) as exc:
