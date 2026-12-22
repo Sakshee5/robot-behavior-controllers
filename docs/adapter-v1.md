@@ -76,7 +76,7 @@ Here is one entry in `providers` for a camera-only deployment.
 - All names are local to a robot. A client can display `lamp_noodle/camera.rgb`. A profile chooses its robot from its parent folder. The controller YAML selects behaviors and can set [loan permissions](behavior-contract.md#resource-ownership-and-concurrency).
 - Resources identify contention. Stream names identify data. Operation names identify calls. Reads share across behaviors. A write excludes readers and other writers. Multiple interfaces can refer to the same resource. Merge claims for one invocation and take the stronger access. A run must acquire all its claims before starting an operation.
 - Compare schema IDs exactly. Introduce a new schema ID when payload meaning, coordinates or units change. A future transport adapter must normalize timestamps and carry the same semantics. SDK callbacks never decide which behavior wins a conflict.
-- Optionally mark one shared read stream per robot with `"role": "state"`. Its payload must be JSON serializable. The state API reads it only if the provider is already open and the request allows pose data. Otherwise the API returns `null` for state.
+- Optionally mark one shared read stream per robot with `"role": "state"`. Its payload must be JSON serializable. The state API reads it only from an open provider and returns `null` when pose data is omitted. Set `"required_for_actions": true` on a state stream when action admission requires live telemetry. The API then probes the stream even with `pose=0`, reporting `ready: false` and a fault during an outage. The adapter must still check freshness before sending a command.
 
 ## Requirements checked before opening a session
 

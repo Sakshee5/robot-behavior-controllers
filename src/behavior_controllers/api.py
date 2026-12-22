@@ -103,22 +103,31 @@ class Handler(BaseHTTPRequestHandler):
             rt.tick()
             state = None
             include_pose = parse_qs(url.query).get("pose") != ["0"]
-            if include_pose and rt.plan.state_stream:
+            state_error = None
+            if rt.plan.state_stream:
                 provider, stream = rt.plan.state_stream
-                if provider in rt.sessions:
-                    state = rt.sessions[provider].latest(stream)[1]
+                required = rt.plan.manifests[provider]["streams"][stream].get("required_for_actions", False)
+                if provider in rt.sessions and (include_pose or required):
+                    try:
+                        sample = rt.sessions[provider].latest(stream)[1]
+                        if include_pose:
+                            state = sample
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        if not required:
+                            return self.send_data({"error": str(exc)}, status=503)
+                        state_error = str(exc) or "Robot state unavailable"
             return self.send_data(
                 {
                     "robot_id": rt.plan.robot,
                     "catalog_id": self.server.catalog_id,
-                    "ready": rt.ready,
+                    "ready": rt.ready and state_error is None,
                     "mode": rt.rest.mode,
                     "rest_reason": rt.rest.run.rest_reason if rt.rest.run else None,
                     "sleep_enabled": rt.sleep.window.enabled,
                     "temporary_wake": rt.sleep.override_until is not None,
                     "reminder_notices": rt.notices,
-                    "health": rt.health,
-                    "fault": rt.fault,
+                    "health": "UNAVAILABLE" if state_error and rt.ready else rt.health,
+                    "fault": rt.fault or state_error,
                     "state": state,
                     "resources": rt.resources.snapshot(),
                     "active": [r.receipt() for r in rt.active.values()],

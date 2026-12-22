@@ -10,12 +10,14 @@
       "resources": [
         "duck.head",
         "duck.legs",
+        "duck.voice",
         "duck.state"
       ],
       "streams": {
         "duck.state": {
           "output": "microduck-state.v1",
           "role": "state",
+          "required_for_actions": true,
           "claims": {
             "duck.state": "read"
           }
@@ -75,12 +77,193 @@
             "duck.legs": "write"
           }
         },
+        "kick_left": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "kick_right": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "ground_pick": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "flamingo": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "mad_spin": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "moonwalk": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "polite_bow": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "running": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
         "excited": {
           "input": "empty.v1",
           "output": "playback.v1",
           "claims": {
             "duck.head": "write",
             "duck.legs": "write"
+          }
+        },
+        "angry": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "cheer": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "curious": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "defiant": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "devastated": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "impatient": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "laugh": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "mmh": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "mock": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "no": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "sad": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "yes": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "yes_fast": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
           }
         }
       }
