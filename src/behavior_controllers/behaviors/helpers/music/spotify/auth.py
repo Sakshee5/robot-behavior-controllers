@@ -12,11 +12,11 @@ from spotipy.cache_handler import CacheFileHandler
 from spotipy.exceptions import SpotifyOauthError
 from spotipy.oauth2 import SpotifyPKCE
 
+from .options import COLLECTION_SCOPES
+
 REDIRECT = "http://127.0.0.1:8888/callback"
 LIBRARY_SCOPES = {
-    "liked": "user-library-read",
-    "top_tracks": "user-top-read",
-    "recently_played": "user-read-recently-played",
+    **COLLECTION_SCOPES,
     "my_playlists": "playlist-read-private playlist-read-collaborative",
 }
 SCOPES = " ".join(LIBRARY_SCOPES.values())

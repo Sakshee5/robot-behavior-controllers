@@ -1,11 +1,21 @@
-"""Music catalog and player binding shared by all music behaviors."""
+"""Shared selection and collection schemas for the configured music provider."""
 
 from . import spotify as provider
 
-__all__ = ["CATALOG_TYPES", "COLLECTIONS", "ITEM_ID", "TIME_RANGE", "provider"]
-
-CATALOG_TYPES = ("track", "album", "artist", "playlist")
-COLLECTIONS = ("liked", "top_tracks", "recently_played")
-TIME_RANGE = {"type": "string", "enum": ["short_term", "medium_term", "long_term"],
-              "description": "For top_tracks only. About four weeks, six months (default), or a year."}
+options = provider.options
 ITEM_ID = {"type": "string", "minLength": 1, "maxLength": 128}
+TIME_RANGE = {
+    "type": "string",
+    "oneOf": [{"const": value, "title": title} for value, title in options.TIME_RANGES.items()],
+}
+
+
+def collection_rules(field, *excluded):
+    # Top-level defaults are applied before validation. Keep conditional defaults
+    # on the matching branch so selections never acquire collection arguments.
+    for source in provider.COLLECTIONS:
+        properties = {field: {"const": source}, **dict.fromkeys(excluded, False)}
+        properties["time_range"] = {"default": options.DEFAULT_PERIOD} if source in options.PERIOD_SOURCES else False
+        if field == "source":
+            properties["limit"] = {"default": options.PLAY_LIMIT}
+        yield {"required": [field], "properties": properties}

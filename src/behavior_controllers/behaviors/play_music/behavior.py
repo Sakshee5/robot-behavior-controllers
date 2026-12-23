@@ -9,15 +9,15 @@ from ...schema.behavior import (
     settings,
 )
 from ...schema.dependencies import Dependencies
-from ..helpers.music import COLLECTIONS, ITEM_ID, TIME_RANGE, provider
+from ..helpers.music import ITEM_ID, TIME_RANGE, collection_rules, options, provider
 from ..helpers.playback import playback, speaker_output
 from .handler import PlayMusic
 
 SPEC = Behavior(
     name="play_music",
-    description="Play music on the local Soloist speaker. For a named track, album, artist or playlist, "
+    description="Play music on the local speaker. For a named selection, "
     "use source=selection with the search_music run_id as search_id and chosen item id as item_id. "
-    "Clarify ambiguous matches. For liked, top_tracks or recently_played use that source directly without IDs.",
+    "Clarify ambiguous matches. For personal collections use the source directly without IDs.",
     execution=Execution(handler=PlayMusic),
     interface=Interface(
         failures={
@@ -34,12 +34,12 @@ SPEC = Behavior(
                     "type": "boolean", "default": True, "x-requires-operation": "sway",
                     "description": "Set false for stillness during playback.",
                 },
-                "source": {"type": "string", "enum": ["selection", *COLLECTIONS]},
+                "source": {"type": "string", "title": provider.PLAYER, "enum": ["selection", *provider.COLLECTIONS]},
                 "search_id": {"type": "string", "minLength": 1, "maxLength": 64},
                 "item_id": ITEM_ID,
                 "time_range": TIME_RANGE,
-                "limit": {"type": "integer", "minimum": 1, "maximum": 50,
-                          "description": "Personal collections only. Up to 20 songs by default."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": options.MAX_PLAY_LIMIT,
+                          "description": "Maximum songs from a personal collection."},
                 "shuffle": {"type": "boolean", "default": False},
                 "repeat": {"type": "string", "enum": ["off", "context", "track"], "default": "off"},
                 "volume": {"type": "integer", "minimum": 0, "maximum": 100,
@@ -49,9 +49,7 @@ SPEC = Behavior(
             "anyOf": [
                 {"properties": {"source": {"const": "selection"}, "limit": False, "time_range": False},
                  "required": ["search_id", "item_id"]},
-                {"properties": {"source": {"const": "top_tracks"}, "search_id": False, "item_id": False}},
-                {"properties": {"source": {"enum": ["liked", "recently_played"]}, "search_id": False,
-                                "item_id": False, "time_range": False}},
+                *collection_rules("source", "search_id", "item_id"),
             ],
         },
     ),
@@ -59,7 +57,7 @@ SPEC = Behavior(
     dependencies=Dependencies(
         results={"search_id": "search_music"},
         operations=(
-            # Reserve the voice output during Spotify playback without opening a second stream.
+            # Reserve the voice output during music playback without opening a second stream.
             speaker_output(),
             playback("sway", availability="optional", acquisition="optional"),
         )

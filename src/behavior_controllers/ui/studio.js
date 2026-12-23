@@ -179,22 +179,50 @@ function showReminders(items) {
 }
 
 // Search is a cancellable run. Only an explicit selection or collection play starts audio.
-let musicSearch, musicPlayer, searchName;
+let musicSearch, musicPlayer, searchName, catalogName;
 const kind = $('music-kind'), items = $('music-items'), submit = $('music-search').querySelector('button');
 const song = $('song'), period = $('music-period'), limit = $('music-limit'), volume = $('music-volume');
-function collection() {
-  return musicPlayer.interface.arguments.properties.source.enum.includes(kind.value);
+function configureMusic(spec) {
+  musicPlayer = spec;
+  searchName = spec.dependencies.results.search_id;
+  const search = catalog.behaviors[searchName].interface.arguments.properties;
+  const fields = spec.interface.arguments.properties;
+  catalogName = search.type.title;
+  $('music-player').textContent = fields.source.title + ' on the local speaker';
+  kind.replaceChildren(...search.type.enum.map(type => new Option(label(type), type)));
+  kind.value = search.type.default;
+  song.maxLength = search.query.maxLength;
+  period.replaceChildren(...fields.time_range.oneOf.map(({title, const:value}) => new Option(title, value)));
+  for (const [input, field] of [[limit, fields.limit], [volume, fields.volume]]) {
+    input.min = field.minimum;
+    input.max = field.maximum;
+  }
+  volume.value = '';
+  const repeat = $('music-repeat');
+  repeat.replaceChildren(...fields.repeat.enum.map(mode => new Option(label(mode), mode)));
+  repeat.value = fields.repeat.default;
+  $('music-shuffle').checked = fields.shuffle.default;
+  $('sway').closest('label').hidden = !fields.sway;
+  $('sway').checked = !!fields.sway?.default;
+  resetMusic();
+  $('music').showModal();
 }
 function resetMusic() {
   stopSearch();
   items.replaceChildren();
-  const personal = collection(), mine = kind.value === 'my_playlists';
-  period.closest('label').hidden = kind.value !== 'top_tracks';
+  const args = musicPlayer.interface.arguments;
+  const rule = args.anyOf.find(branch => branch.properties.source.const === kind.value)?.properties;
+  const personal = !!rule?.limit, mine = kind.value === 'my_playlists';
+  period.disabled = !rule?.time_range;
+  period.closest('label').hidden = period.disabled;
+  if (!period.disabled) period.value = rule.time_range.default;
+  limit.disabled = !personal;
   limit.closest('label').hidden = !personal;
+  if (personal) limit.value = rule.limit.default;
   song.hidden = personal;
   song.required = !personal && !mine;
   song.placeholder = mine ? 'Filter your playlists (optional)' : 'Search ' + kind.value + 's';
-  submit.textContent = personal ? 'Play collection' : mine ? 'Find playlists' : 'Search Spotify';
+  submit.textContent = personal ? 'Play collection' : mine ? 'Find playlists' : 'Search ' + catalogName;
   $('music-status').textContent = personal ? 'Play up to the selected number of songs.' : '';
 }
 kind.onchange = resetMusic;
@@ -222,10 +250,10 @@ function play(args) {
 $('music-search').onsubmit = async event => {
   event.preventDefault();
   if (musicSearch) return;
-  if (collection()) {
+  if (!limit.disabled) {
     if (!limit.reportValidity()) return;
     const options = {source:kind.value, limit:limit.valueAsNumber};
-    if (kind.value === 'top_tracks') options.time_range = period.value;
+    if (!period.disabled) options.time_range = period.value;
     play(options);
     return;
   }
@@ -234,7 +262,7 @@ $('music-search').onsubmit = async event => {
   else if (song.required) return;
   const request = musicSearch = {};
   items.replaceChildren();
-  $('music-status').textContent = 'Searching Spotify…';
+  $('music-status').textContent = 'Searching ' + catalogName + '…';
   submit.disabled = true;
   $('stop-search').hidden = false;
   try {
@@ -252,7 +280,7 @@ $('music-search').onsubmit = async event => {
     if (request !== musicSearch) return;
     if (run.status !== 'SUCCESS') throw Error(run.detail || label(run.reason));
     const matches = run.result.items;
-    $('music-status').textContent = matches.length ? 'Choose an item to play.' : 'No playable Spotify matches found.';
+    $('music-status').textContent = matches.length ? 'Choose an item to play.' : 'No playable matches found.';
     for (const item of matches) {
       const button = add(items, 'button');
       button.append(icon('play'));
@@ -293,14 +321,7 @@ function buildLibrary() {
     const run = args => command('run_behavior',{name:spec.name, arguments:args});
     const options = () => {
       if (players.includes(spec)) {
-        musicPlayer = spec;
-        $('sway').closest('label').hidden = !spec.interface.arguments.properties.sway;
-        searchName = spec.dependencies.results.search_id;
-        const types = catalog.behaviors[searchName].interface.arguments.properties.type.enum;
-        kind.replaceChildren(...types.map(type => new Option(label(type), type)));
-        volume.value = '';
-        resetMusic();
-        $('music').showModal();
+        configureMusic(spec);
       } else if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
         command('run_behavior', {name:'list_reminders', arguments:{}});
       } else configure(spec,run);

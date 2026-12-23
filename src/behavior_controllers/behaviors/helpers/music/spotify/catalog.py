@@ -3,6 +3,7 @@
 import re
 
 from .auth import LIBRARY_SCOPES, SpotifyError, client, failure
+from .options import DEFAULT_PERIOD, SEARCH_LIMIT
 
 
 def _item(raw, kind):
@@ -39,7 +40,7 @@ def _playlists(api, query):
         offset += len(page["items"])
 
 
-def lookup(kind, *, query="", limit=8, time_range="medium_term"):
+def lookup(kind, *, query="", limit=SEARCH_LIMIT, time_range=DEFAULT_PERIOD):
     api = client(LIBRARY_SCOPES.get(kind))
     if kind == "my_playlists":
         rows = _playlists(api, query)
@@ -48,7 +49,7 @@ def lookup(kind, *, query="", limit=8, time_range="medium_term"):
         if kind == "top_tracks":
             rows = api.current_user_top_tracks(limit=limit, time_range=time_range)["items"]
         else:
-            fetch = api.current_user_saved_tracks if kind == "liked" else api.current_user_recently_played
+            fetch = {"liked": api.current_user_saved_tracks, "recently_played": api.current_user_recently_played}[kind]
             rows = (entry.get("track") for entry in fetch(limit=limit)["items"] if entry)
         kind = "track"
     else:

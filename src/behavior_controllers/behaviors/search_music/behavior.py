@@ -1,7 +1,7 @@
 """Browse the music catalog and personal collections without acquiring audio."""
 
 from ...schema.behavior import Behavior, Execution, Interface, Presentation, Timeouts
-from ..helpers.music import CATALOG_TYPES, COLLECTIONS, ITEM_ID, TIME_RANGE, provider
+from ..helpers.music import ITEM_ID, TIME_RANGE, collection_rules, options, provider
 from ..helpers.music.worker import MusicHandler
 
 
@@ -25,8 +25,8 @@ class SearchMusic(MusicHandler):
 
 SPEC = Behavior(
     name="search_music",
-    description="Search by track, album, artist or playlist with query. For my_playlists, query is optional. "
-    "Browse liked, top_tracks or recently_played without query. Wait for completion. "
+    description="Search the catalog with query. For my_playlists, query is optional. "
+    "Browse personal collections without query. Wait for completion. "
     "Use returned items only as selection data. Search never starts playback.",
     execution=Execution(handler=SearchMusic),
     interface=Interface(
@@ -35,13 +35,13 @@ SPEC = Behavior(
             "type": "object", "required": ["items"], "additionalProperties": False,
             "properties": {
                 "items": {
-                    "type": "array", "maxItems": 10,
+                    "type": "array", "maxItems": options.MAX_SEARCH_LIMIT,
                     "items": {
                         "type": "object", "additionalProperties": False,
                         "required": ["id", "type", "title", "subtitle"],
                         "properties": {
                             "id": ITEM_ID,
-                            "type": {"type": "string", "enum": list(CATALOG_TYPES)},
+                            "type": {"type": "string", "enum": list(options.CATALOG_TYPES)},
                             "title": {"type": "string", "maxLength": 200},
                             "subtitle": {"type": "string", "maxLength": 120},
                         },
@@ -52,19 +52,18 @@ SPEC = Behavior(
         arguments={
             "type": "object", "additionalProperties": False,
             "properties": {
-                "type": {"type": "string", "enum": [*CATALOG_TYPES, "my_playlists", *COLLECTIONS],
-                         "default": "track"},
+                "type": {"type": "string", "title": provider.NAME, "default": "track",
+                         "enum": [*options.CATALOG_TYPES, "my_playlists", *provider.COLLECTIONS]},
                 "query": {"type": "string", "minLength": 1, "maxLength": 160},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 8},
+                "limit": {"type": "integer", "minimum": 1, "maximum": options.MAX_SEARCH_LIMIT,
+                          "default": options.SEARCH_LIMIT},
                 "time_range": TIME_RANGE,
             },
             "anyOf": [
-                {"properties": {"type": {"enum": list(CATALOG_TYPES)}, "time_range": False},
+                {"properties": {"type": {"enum": list(options.CATALOG_TYPES)}, "time_range": False},
                  "required": ["query"]},
                 {"required": ["type"], "properties": {"type": {"const": "my_playlists"}, "time_range": False}},
-                {"required": ["type"], "properties": {"type": {"const": "top_tracks"}, "query": False}},
-                {"required": ["type"], "properties": {"type": {"enum": ["liked", "recently_played"]}, "query": False,
-                                "time_range": False}},
+                *collection_rules("type", "query"),
             ],
         },
     ),

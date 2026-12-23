@@ -9,9 +9,9 @@ from . import provider
 
 
 class Worker:
-    def __init__(self, target, *args, playback=False):
+    def __init__(self, target, *args):
         ctx = get_context("spawn")
-        self.playback = playback
+        self.started = False
         self.terminal = None
         self.channel, child = ctx.Pipe()
         self.process = ctx.Process(target=target, args=(child, *args), daemon=True)
@@ -28,6 +28,12 @@ class Worker:
             if not self.terminal and not self.channel.poll(timeout):
                 return None
             message = self.terminal or self.channel.recv()
+            if message[0] == "request_start":
+                # Only the controller can grant playback. Before this point
+                # cancellation is safe even with a lookup or request pending.
+                self.channel.send("start")
+                self.started = True
+                return None
         except (EOFError, OSError):
             raise BehaviorFailure("music_worker_stopped") from None
 
@@ -60,35 +66,37 @@ class Worker:
                 return
 
     def pause(self):
-        self._halt("pause", 3)
+        if self.started:
+            self._halt("pause", 3)
 
     def resume(self):
-        self._send("resume")
+        if self.started:
+            self._send("resume")
 
     def close(self):
         try:
-            if self.playback:
+            if self.started:
                 self._halt("stop", 5)
         except BehaviorFailure:
             # An ordinary provider error is sent only after playback has ended.
             if not self.terminal or self.terminal[0] != "error":
                 raise
         finally:
-            self.channel.close()
             if self.process.is_alive():
                 self.process.terminate()
             self.process.join(timeout=1)
             if self.process.is_alive():
                 self.process.kill()
                 self.process.join(timeout=1)
+            self.channel.close()
             self.process.close()
 
 
 class MusicHandler(BehaviorHandler):
     worker = None
 
-    def start_worker(self, target, *args, playback=False):
-        self.worker = Worker(target, *args, playback=playback)
+    def start_worker(self, target, *args):
+        self.worker = Worker(target, *args)
 
     def close(self):
         if self.worker:

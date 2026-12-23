@@ -79,31 +79,25 @@
   </dialog>
   <dialog id="music" aria-labelledby="music-title">
     <div class="bar"><h2 id="music-title">Play music</h2><button aria-label="Close" data-close><i data-icon="close"></i></button></div>
-    <p>Spotify Soloist · Local speaker</p>
+    <p id="music-player"></p>
     <div class="music-controls">
       <label>Browse<select id="music-kind"></select></label>
-      <label hidden>Period<select id="music-period">
-        <option value="short_term">Last 4 weeks</option>
-        <option value="medium_term" selected>Last 6 months</option>
-        <option value="long_term">Last year</option>
-      </select></label>
-      <label hidden>Song limit<input id="music-limit" type="number" min="1" max="50" value="20" required></label>
+      <label hidden>Period<select id="music-period"></select></label>
+      <label hidden>Song limit<input id="music-limit" type="number" required></label>
     </div>
     <form id="music-search">
-      <input id="song" type="search" required maxlength="160" placeholder="Title or artist" aria-label="Search query">
-      <button class="primary">Search Spotify</button>
+      <input id="song" type="search" required aria-label="Search query">
+      <button class="primary">Search</button>
     </form>
     <p role="status" id="music-status"></p>
     <div id="music-items"></div>
     <div class="music-controls">
-      <label>Repeat<select id="music-repeat">
-        <option value="off">Off</option><option value="context">Collection</option><option value="track">Track</option>
-      </select></label>
-      <label>Volume (%)<input id="music-volume" type="number" min="0" max="100" placeholder="Keep current"></label>
+      <label>Repeat<select id="music-repeat"></select></label>
+      <label>Volume (%)<input id="music-volume" type="number" placeholder="Keep current"></label>
     </div>
     <footer>
       <label><input id="music-shuffle" type="checkbox"> Shuffle</label>
-      <label><input id="sway" type="checkbox" checked> Sway when free</label>
+      <label><input id="sway" type="checkbox"> Sway when free</label>
       <button id="stop-search" hidden>Stop search</button>
     </footer>
   </dialog>

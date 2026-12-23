@@ -5,14 +5,15 @@ from time import monotonic, sleep
 
 from .auth import SpotifyError, failure
 from .catalog import lookup
+from .options import DEFAULT_PERIOD, PLAY_LIMIT
 from .transport import Soloist, connection
 
 
 def targets(selection, options):
     if selection:
         return [f"spotify:{selection['type']}:{selection['id']}"]
-    rows = lookup(options["source"], limit=options.get("limit", 20),
-                  time_range=options.get("time_range", "medium_term"))
+    rows = lookup(options["source"], limit=options.get("limit", PLAY_LIMIT),
+                  time_range=options.get("time_range", DEFAULT_PERIOD))
     if not rows:
         raise SpotifyError("empty_collection")
     uris = ["spotify:track:" + row["id"] for row in rows]
@@ -47,8 +48,19 @@ class Player:
                 sleep(.1)
         if "volume" in self.options:
             self.device.command("set_volume", volume=self.options["volume"])
-        self.device.command("play", uri=self.current)
+        self.dispatch(uri=self.current)
+
+    def dispatch(self, **fields):
+        # A lost reply does not mean Soloist ignored the command. From here
+        # cleanup must verify the receiver, including on resume.
         self.active = True
+        self.confirmed = False
+        try:
+            self.device.command("play", **fields)
+        except SpotifyError as exc:
+            if exc.args[0] == "soloist_rejected":
+                self.active = False
+            raise
 
     def configure(self):
         repeat = self.options["repeat"]
@@ -99,7 +111,7 @@ class Player:
         return False
 
     def run(self, channel):
-        # A loan or Stop can arrive during startup or a personal library lookup.
+        # A pause or Stop can follow the start grant before the first command.
         command = channel.recv() if channel.poll() else "start"
         started = False
         while command != "stop":
@@ -114,27 +126,23 @@ class Player:
                 if (not self.matches(state) or state["status"] != "paused"
                         or state["item"]["uri"] != self.paused_item):
                     return
-                self.device.command("play")
-                self.active = True
+                self.dispatch()
             else:
                 self.begin()
                 started = True
-            waiting = True
             deadline = monotonic() + 8
-            while not channel.poll(.15 if waiting else .7):
+            while not channel.poll(.7 if self.confirmed else .15):
                 state = self.device.state()
                 if self.matches(state) and state["status"] == "playing":
                     if not self.confirmed:
                         self.confirmed = True
-                        self.configure()
-                    waiting = False
+                        if self.paused_item is None:
+                            self.configure()
                     self.advance(state)
                     moving = state.get("position", {}).get("speed", 1) > 0
                     channel.send(("playing" if moving else "buffering", None))
-                elif waiting:
+                elif not self.confirmed:
                     if monotonic() >= deadline:
-                        if not self.matches(state) or state["status"] in ("idle", "paused"):
-                            self.active = False
                         raise SpotifyError("soloist_timeout")
                 elif self.matches(state) and state["status"] == "buffering":
                     channel.send(("buffering", None))
@@ -150,6 +158,9 @@ def play(channel, selection, options):
         uris = targets(selection, options)
         with connection() as socket:
             player = Player(Soloist(socket), uris, options)
+            channel.send(("request_start", None))
+            if channel.recv() != "start":
+                return
             result = ("end", None)
             try:
                 player.run(channel)

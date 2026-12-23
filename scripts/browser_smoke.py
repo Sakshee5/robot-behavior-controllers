@@ -196,6 +196,9 @@ def check_music_search(page, stream):
 
         page.locator('#actions [data-name="play_music"] .launch').click()
         page.locator("#music-kind").select_option("top_tracks")
+        expect(page.locator("#music-period")).to_have_value("medium_term")
+        expect(page.locator("#music-limit")).to_have_value("20")
+        expect(page.locator("#music-limit")).to_have_attribute("max", "50")
         page.locator("#music-period").select_option("short_term")
         page.locator("#music-limit").fill("12")
         page.locator("#music-shuffle").check()

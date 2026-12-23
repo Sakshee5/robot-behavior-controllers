@@ -17,7 +17,7 @@ class PlayMusic(MusicHandler):
                 raise BehaviorFailure("invalid_selection", "Choose an item from the referenced search.")
 
     def start(self):
-        self.start_worker(provider.play, self.selection, self.options, playback=True)
+        self.start_worker(provider.play, self.selection, self.options)
         self.progress = self.ctx.clock()
         self.playing = False
 

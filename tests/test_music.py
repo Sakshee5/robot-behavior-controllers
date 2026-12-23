@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from helpers import MUSIC_WORKER, LaptopTestCase, music_selection
 from spotipy import SpotifyException
@@ -16,16 +16,17 @@ from websockets.sync.server import serve
 
 from behavior_controllers.behaviors.detect_face.handler import FaceScene
 from behavior_controllers.behaviors.detect_objects.tracks import Box
-from behavior_controllers.behaviors.helpers.music.spotify import auth, catalog, soloist
+from behavior_controllers.behaviors.helpers.music import provider
+from behavior_controllers.behaviors.helpers.music.spotify import (
+    auth,
+    catalog,
+    options,
+    soloist,
+)
 from behavior_controllers.behaviors.helpers.music.worker import Worker
 from behavior_controllers.schema.lifecycle import BehaviorFailure
 
 TRACK = {"id": "abc", "title": "Clouds", "type": "track", "subtitle": "Mira"}
-
-
-def blocked(channel):
-    channel.send(("ready", None))
-    sleep(30)
 
 
 def state(track="abc", status="playing", active=True, context=""):
@@ -33,7 +34,15 @@ def state(track="abc", status="playing", active=True, context=""):
             "context": {"uri": context}, "status": status, "is_active": active}
 
 
+def blocked(channel, *args):
+    channel.send(("fetching", None))
+    sleep(30)
+
+
 def controlled(channel):
+    channel.send(("request_start", None))
+    if channel.recv() != "start":
+        return
     channel.send(("playing", None))
     if channel.recv() == "pause":
         channel.send(("paused", None))
@@ -83,6 +92,13 @@ class ProviderTests(unittest.TestCase):
             api.current_user_top_tracks.assert_called_once_with(limit=5, time_range="short_term")
             api.current_user_saved_tracks.assert_called_once_with(limit=5)
             api.current_user_recently_played.assert_called_once_with(limit=5)
+
+    def test_collection_defaults_reach_provider(self):
+        with patch.object(catalog, "client") as client:
+            top = client.return_value.current_user_top_tracks
+            top.return_value = {"items": [{"id": "a", "name": "Title", "artists": [{"name": "Me"}]}]}
+            soloist.targets(None, {"source": "top_tracks", "shuffle": False})
+            top.assert_called_once_with(limit=options.PLAY_LIMIT, time_range=options.DEFAULT_PERIOD)
 
     def test_missing_config_or_login_never_prompts_from_worker(self):
         channel = MagicMock()
@@ -159,8 +175,10 @@ class ProviderTests(unittest.TestCase):
             Path(tmp, "ws.port").write_text(str(server.socket.getsockname()[1]))
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            worker = Worker(soloist.play, TRACK, {"shuffle": False, "repeat": "off", "volume": 37}, playback=True)
+            worker = Worker(soloist.play, TRACK, {"shuffle": False, "repeat": "off", "volume": 37})
             try:
+                self.assertIsNone(worker.read(10))
+                self.assertTrue(worker.started)
                 self.assertEqual(worker.read(10), ("playing", None))
                 worker.pause()
                 self.assertEqual(snapshot["status"], "paused")
@@ -171,6 +189,49 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(snapshot["status"], "paused")
         self.assertEqual([x.get("uri") for x in commands if x["command"] == "play"], ["spotify:track:abc", None])
         self.assertIn({"type": "command", "command": "set_volume", "volume": 37}, commands)
+
+    def test_lost_play_or_resume_reply_still_pauses_matching_audio(self):
+        for resume in (False, True):
+            with self.subTest(resume=resume), patch.object(soloist, "connection"), \
+                    patch.object(soloist, "Soloist") as receiver:
+                channel, device = MagicMock(), receiver.return_value
+                channel.recv.side_effect = ["start", "pause", "resume"]
+                channel.poll.side_effect = [False, False, True]
+                snapshot = state(status="paused")
+                device.state.return_value = snapshot
+
+                def dispatch(command, snapshot=snapshot, resume=resume, **fields):
+                    if command == "play":
+                        snapshot["status"] = "playing"
+                        if not resume or "uri" not in fields:
+                            raise auth.SpotifyError("soloist_timeout")
+                    elif command == "pause":
+                        snapshot["status"] = "paused"
+
+                device.command.side_effect = dispatch
+                soloist.play(channel, TRACK, {"repeat": "off", "shuffle": False})
+                self.assertEqual(snapshot["status"], "paused")
+                self.assertEqual(device.command.call_args_list.count(call("pause")), 2 if resume else 1)
+                self.assertEqual(channel.send.call_args, call(("error", "soloist_timeout")))
+
+    def test_lost_play_reply_with_unreachable_receiver_is_unsafe(self):
+        channel = MagicMock()
+        channel.recv.return_value = "start"
+        channel.poll.return_value = False
+        with patch.object(soloist, "connection"), patch.object(soloist, "Soloist") as receiver:
+            device = receiver.return_value
+            device.state.side_effect = [state("old"), auth.SpotifyError("soloist_offline")]
+            device.command.side_effect = auth.SpotifyError("soloist_timeout")
+            soloist.play(channel, TRACK, {})
+        self.assertEqual(channel.send.call_args, call(("unsafe", None)))
+
+    def test_no_playback_before_controller_grant(self):
+        channel = MagicMock()
+        channel.recv.return_value = "stop"
+        with patch.object(soloist, "connection"), patch.object(soloist, "Soloist") as receiver:
+            soloist.play(channel, TRACK, {})
+        channel.send.assert_called_once_with(("request_start", None))
+        receiver.return_value.command.assert_not_called()
 
     def test_album_continues_across_tracks_and_ends_when_replaced(self):
         channel, device = MagicMock(), MagicMock()
@@ -211,8 +272,10 @@ class ProviderTests(unittest.TestCase):
             device.command.assert_not_called()
 
     def test_worker_control_round_trip(self):
-        worker = Worker(controlled, playback=True)
+        worker = Worker(controlled)
         try:
+            self.assertIsNone(worker.read(10))
+            self.assertTrue(worker.started)
             self.assertEqual(worker.read(10), ("playing", None))
             worker.pause()
             worker.resume()
@@ -221,10 +284,21 @@ class ProviderTests(unittest.TestCase):
             worker.close()
         self.assertEqual(worker.terminal, ("end", None))
 
+    def test_stop_with_unread_start_request_does_not_grant_playback(self):
+        worker = Worker(controlled)
+        try:
+            self.assertTrue(worker.channel.poll(10))
+            worker.pause()
+            worker.resume()
+        finally:
+            worker.close()
+        self.assertFalse(worker.started)
+        self.assertIsNone(worker.terminal)
+
     def test_stop_interrupts_blocked_worker(self):
         worker = Worker(blocked)
         try:
-            self.assertEqual(worker.read(10), ("ready", None))
+            self.assertEqual(worker.read(10), ("fetching", None))
         finally:
             start = monotonic()
             worker.close()
@@ -386,6 +460,19 @@ class MusicTests(LaptopTestCase):
         self.rt.history.pop(selection["search_id"])
         self.assertEqual(self.rt.start("play_music", selection)["reason"], "result_unavailable")
         self.assertFalse(self.voice.handler.ctx.lent_resources)
+
+    def test_cancel_during_collection_lookup_releases_speaker_without_fault(self):
+        with patch.object(provider, "play", blocked):
+            run = self.rt.start("play_music", {"source": "liked"})
+            self.assertEqual(run["status"], "RUNNING", run)
+            worker = self.rt.by_name("play_music").handler.worker
+            self.assertEqual(worker.read(10), ("fetching", None))
+            start = monotonic()
+            self.rt.cancel(run["run_id"])
+            self.sample(0)
+            self.assertLess(monotonic() - start, 3)
+            self.assertEqual(self.rt.get(run["run_id"])["status"], "CANCELLED")
+            self.assertFalse(self.voice.handler.ctx.lent_resources)
 
     @patch(MUSIC_WORKER)
     def test_collection_needs_no_search_and_validates_options(self, worker):
