@@ -8,10 +8,10 @@ from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
-from behavior_adapter.client import _connection
+from behavior_adapter.client import RemoteSession, _connection
 from behavior_adapter.server import Handler
 from behavior_adapter.wire import receive, send
 
@@ -103,6 +103,35 @@ class TransportTests(unittest.TestCase):
                 np.testing.assert_array_equal(src, dest)
                 self.assertFalse(dest.flags.writeable)
             np.testing.assert_array_equal(session.latest("one.sample")[1], values[0])
+
+    def test_latest_translates_clock_origins_without_refreshing_cached_frames(self):
+        frame = np.zeros(1, dtype=np.float32)
+        self.a.session.latest.side_effect = [(20.0, frame), (20.0, frame), (21.0, frame)]
+        one, _ = connect("cart", self.port)
+        with one.open() as session, patch("behavior_adapter.server.monotonic", side_effect=[20.1, 21.0, 21.1]), \
+                patch("behavior_adapter.client.monotonic", side_effect=[1000.0, 1001.0, 1001.1]):
+            first, _ = session.latest("one.sample")
+            self.assertAlmostEqual(first, 999.9)
+            self.assertEqual(session.latest("one.sample")[0], first)
+            self.assertAlmostEqual(session.latest("one.sample")[0], 1001.0)
+
+    def test_latest_preserves_pose_age_and_charges_transport_delay(self):
+        connection = Mock()
+        session = RemoteSession(connection, {"streams": {"base.pose": {}}})
+        state = {"valid": True}
+        connection.request.return_value = ({"server_time": 9000.0, "timestamp": 8999.3, "state": state}, ())
+        with patch("behavior_adapter.client.monotonic", side_effect=[10.0, 10.1]):
+            stamp, pose = session.latest("base.pose")
+        self.assertEqual(pose, state)
+        self.assertAlmostEqual(10.1 - stamp, .8)
+
+    def test_latest_keeps_native_and_legacy_timestamps(self):
+        connection = Mock()
+        session = RemoteSession(connection, {"streams": {"base.pose": {}}})
+        for timing in ({"server_time": 10.05}, {}):
+            connection.request.return_value = ({"timestamp": 9.9, "state": {}, **timing}, ())
+            with patch("behavior_adapter.client.monotonic", side_effect=[10.0, 10.1]):
+                self.assertEqual(session.latest("base.pose")[0], 9.9)
 
     def test_discovery_and_rest_require_an_explicit_session_for_control(self):
         with _connection("cart", self.port, "demo") as channel:

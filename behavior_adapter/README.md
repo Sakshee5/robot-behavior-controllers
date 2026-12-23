@@ -46,7 +46,9 @@ The controller can use `load_manifest(path, "cart", "office")` for offline check
 
 ## Protocol v1
 
-Requests identify the protocol version, robot, configuration and action. The handshake uses `describe` then `open` with a provider name. Sessions support `latest`, `read_since`, `start`, `poll`, `cancel`, streaming audio controls, provider-scoped rest and `close`. The [wire codec](src/behavior_adapter/wire.py) sends JSON headers followed by bounded contiguous arrays. Both processes use the same machine's monotonic clock.
+Requests identify the protocol version, robot, configuration and action. The handshake uses `describe` then `open` with a provider name. Sessions support `latest`, `read_since`, `start`, `poll`, `cancel`, streaming audio controls, provider-scoped rest and `close`. The [wire codec](src/behavior_adapter/wire.py) sends JSON headers followed by bounded contiguous arrays.
+
+The `latest` reply includes the sample's monotonic `timestamp` and the adapter's `server_time` immediately after the read. When the clocks have different origins, as on Windows and WSL, the client subtracts the sample age from the local request start time. This includes transport delay in freshness checks. Older adapters that omit `server_time` require a shared monotonic clock.
 
 Services listen only on 127.0.0.1. Local clients are trusted. A transport disconnect triggers cancellation, but a local driver remains responsible for physical stopping and any independent watchdog. For motions where polling issues commands, set `background_poll = False` on the SDK session so idle clients cannot advance them.
 
