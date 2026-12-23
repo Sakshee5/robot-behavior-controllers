@@ -13,7 +13,7 @@ from ....schema.behavior import (
 from ....schema.dependencies import Dependencies, stream
 from ....schema.triggers import on_event
 from ..playback import speaker_output
-from .prompts import PROMPT_SETS
+from .prompt_catalog import PROMPT_SETS
 
 
 def voice_service(name, handler, **options):
@@ -30,7 +30,7 @@ def voice_service(name, handler, **options):
         ),
         configuration=settings(
             identity={"type": "string", "minLength": 1, "maxLength": 300, "default": "a robot"},
-            prompt_set={"type": "string", "enum": sorted(PROMPT_SETS), "default": "noodle"},
+            prompt_set={"type": "string", "enum": sorted(PROMPT_SETS), "default": "expressive"},
             max_notice_age_s=seconds(2),
             reconnects={"type": "integer", "minimum": 0, "default": 2},
             **options,

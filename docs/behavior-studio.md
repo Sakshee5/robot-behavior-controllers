@@ -70,7 +70,7 @@ In Studio choose **Take a nap** and enter minutes. **Wake up** ends the nap earl
 
 Choose **Set reminder** to schedule a message once, at intervals or daily. Pick an optional object to point at when the reminder is due. **List reminders** shows upcoming reminders, recent messages and cancel buttons.
 
-By voice, Noodle can infer a useful object from the purpose of the reminder and the conversation. Name a target to be specific or ask for speech only to skip pointing. The [planner](../src/behavior_controllers/behaviors/voice_session_live/prompts/delegation.md) chooses the cue when saving the reminder. At delivery, pointing requires one fresh match and available motion. The reminder still goes to voice if pointing fails. See [reminder delivery](rest-and-reminders.md#reminder-delivery) for persistence, sleep and privacy.
+By voice, Noodle can infer a useful object from the purpose of the reminder and the conversation. Name a target to be specific or ask for speech only to skip pointing. The [planner](../src/behavior_controllers/behaviors/helpers/voice/session_templates/live_planner.md) chooses the cue when saving the reminder. At delivery, pointing requires one fresh match and available motion. The reminder still goes to voice if pointing fails. See [reminder delivery](rest-and-reminders.md#reminder-delivery) for persistence, sleep and privacy.
 
 ## Extending Studio
 

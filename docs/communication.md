@@ -81,26 +81,35 @@ The standard install includes the WebSocket client. Both services require an ord
 
 ### Choose a voice service
 
-All shipped profiles with voice use `voice_session_live`. If you have an older profile, rename `voice_session` to `voice_session_live` throughout that profile. Replace `personality: playful` with `prompt_set: noodle`.
+All shipped profiles with voice use `voice_session_live`.
 
 To use [Realtime](../src/behavior_controllers/behaviors/voice_session_realtime/realtime.py), replace `voice_session_live` with `voice_session_realtime` in the controller YAML under `behaviors`, `settings`, each delegation `source` and each loan `lender`. Leave the targets, borrowers and adapter configuration unchanged. Restart the controller. Enable only one voice service because both need the speaker.
 
-Realtime defaults to `gpt-realtime`. To select a compatible model, set `settings.voice_session_realtime.model`. Realtime uses [one system prompt](../src/behavior_controllers/behaviors/voice_session_realtime/prompts/system.md) with both instructions from the selected prompt folder and the session's conversation history. The controller requests a reply after the server commits speech, returns tool results to the conversation and discards queued speech on interruption. A reconnect starts a fresh conversation.
+Realtime defaults to `gpt-realtime`. To select a compatible model, set `settings.voice_session_realtime.model`. The controller requests a reply after the server commits speech, returns tool results to the conversation and discards queued speech on interruption. A reconnect starts a fresh conversation.
 
 ### Voice prompt catalog
 
-Select a folder independently of the robot identity. For example, an arm can use Noodle's prompts.
+Set `prompt_set` to the name of a folder in the [shared prompt catalog](../src/behavior_controllers/behaviors/helpers/voice/prompts). Any robot can use any set. For example, an arm can use the same style as Microduck while keeping its own identity and actions.
 
 ```yaml
 settings:
   voice_session_live:
     identity: Atlas, a desktop robot arm
-    prompt_set: noodle
+    prompt_set: expressive
 ```
 
-Each folder under [prompts](../src/behavior_controllers/behaviors/helpers/voice/prompts) needs both `interaction.md` for conversation and `delegation.md` for choosing actions. Each service keeps its own templates for tool calls and reporting outcomes. The bundled pairs are `noodle` (default) and `microduck`. To add `microduck-angry`, create that folder with both files and restart the controller. An unknown or incomplete selection fails profile resolution.
+All shipped robots use [expressive](../src/behavior_controllers/behaviors/helpers/voice/prompts/expressive), the default for both Live and Realtime.
 
-Any profile can reuse any pair. The profile's `delegations` determine tool access. The planner uses each behavior's declared description and resolved argument schema. Studio shows the same description. Keep device names, hardware limits and available actions out of prompt preferences.
+To add a style, copy the `expressive` folder to a new name such as `calm-guide`. Edit both plain Markdown files, select `prompt_set: calm-guide` in the active voice service's settings and restart the controller. A missing folder or missing file fails profile resolution.
+
+| File | What to write | Live | Realtime |
+| --- | --- | --- | --- |
+| `interaction.md` | Personality, purpose, tone and conversational pacing | Conversation model | Combined instructions |
+| `delegation.md` | When to act, when to stay still and how to choose among suitable actions | Planner | Combined instructions |
+
+Keep the robot's name and physical description in `identity`. The profile's `delegations` determine which actions are available. Each behavior supplies its own description and argument schema to the model that calls tools.
+
+The [session templates](../src/behavior_controllers/behaviors/helpers/voice/session_templates) supply the rules for calling tools, handling notices and reporting results. Live gives the conversation model the available action names and sends tool schemas to a separate planner. Realtime uses one model and wraps the action arguments in a `behavior` object. These rules apply to every style.
 
 ### How a spoken request reaches the lamp
 

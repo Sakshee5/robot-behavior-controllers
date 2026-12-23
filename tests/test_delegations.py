@@ -25,7 +25,7 @@ from behavior_controllers.schema.triggers import CHILD
 
 class Planner(BehaviorHandler):
     def start(self):
-        self.tools = BehaviorTools(self.ctx, "Test robot", "noodle")
+        self.tools = BehaviorTools(self.ctx, "Test robot", "expressive")
 
     def poll(self):
         if self.ctx.accepting_requests:

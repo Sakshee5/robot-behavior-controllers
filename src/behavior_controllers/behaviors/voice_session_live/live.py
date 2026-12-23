@@ -4,30 +4,23 @@ import asyncio
 import base64
 import json
 import logging
-from pathlib import Path
 from queue import Empty
 
 from websockets.asyncio.client import connect
 
-from ..helpers.voice.prompts import instructions as prompt_instructions
+from ..helpers.voice.prompt_catalog import SessionPrompts
 from ..helpers.voice.worker import VoiceWorker, run_duplex, wait_for_session
 
 URL = "wss://api.openai.com/v1/live/sessions"
-PROMPTS = Path(__file__).with_name("prompts")
 
 
 def session_start(tools, sample_rate):
-    def prompt(name):
-        base = (PROMPTS / name).read_text(encoding="utf-8").strip()
-        extra = prompt_instructions(tools.prompt_set, name)
-        actions = ", ".join(tools.command_names) or "none"
-        return base.replace("{instructions}", extra).replace("{actions}", actions).replace("{identity}", tools.identity)
-
+    prompts = SessionPrompts(tools)
     return {"type": "session.start", "session": {
-        "model": "gpt-live-1", "instructions": prompt("interaction.md"),
+        "model": "gpt-live-1", "instructions": prompts.render("live_conversation.md"),
         "audio": {"format": {"type": "audio/pcm", "rate": sample_rate}, "output": {"voice": "marin"}},
         "delegation": {"type": "responses", "responses": {
-            "model": "gpt-6.2-sol", "instructions": prompt("delegation.md"),
+            "model": "gpt-6.2-sol", "instructions": prompts.render("live_planner.md"),
             "tools": list(tools.definitions.values()),
             "parallel_tool_calls": False}}}}
 

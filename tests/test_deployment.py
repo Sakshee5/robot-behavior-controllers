@@ -11,7 +11,7 @@ from behavior_adapter import schemas
 from behavior_controllers import __main__ as cli
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.playback import playback_behavior
-from behavior_controllers.behaviors.helpers.voice.prompts import PROMPT_SETS, prompt_sets
+from behavior_controllers.behaviors.helpers.voice.prompt_catalog import PROMPT_SETS, prompt_sets
 from behavior_controllers.behaviors.voice_session_live.live import session_start
 from behavior_controllers.behaviors.voice_session_live.tools import BehaviorTools
 from behavior_controllers.deployment import build, plan_for, plan_from_profile
@@ -26,6 +26,7 @@ from behavior_controllers.schema.behavior import Behavior, Execution, Interface
 from behavior_controllers.schema.composition import Call
 from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
 from behavior_controllers.schema.resources import ResolvedResources, ResourcePolicy
+from helpers import custom_prompt_set
 
 PARK = Behavior(
     name="park",
@@ -182,20 +183,25 @@ class ProfileFormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             configure(session, {"prompt_set": "../other"})
         config = configure(session, {"identity": "Atlas"}).configuration.values
-        self.assertEqual(config["prompt_set"], "noodle")
+        self.assertEqual(config["prompt_set"], "expressive")
         tools = BehaviorTools(ctx, config["identity"], config["prompt_set"])
         wire = session_start(tools, 24000)["session"]
         planner = wire["delegation"]["responses"]
         self.assertIn("Atlas", wire["instructions"])
         self.assertIn("Atlas", planner["instructions"])
-        for filename, prompt in (("interaction.md", wire["instructions"]), ("delegation.md", planner["instructions"])):
-            self.assertIn((PROMPT_SETS["noodle"] / filename).read_text(encoding="utf8").strip(), prompt)
+        folder = PROMPT_SETS[config["prompt_set"]]
+        interaction = (folder / "interaction.md").read_text(encoding="utf8").strip()
+        delegation = (folder / "delegation.md").read_text(encoding="utf8").strip()
+        self.assertIn(interaction, wire["instructions"])
+        self.assertNotIn(delegation, wire["instructions"])
+        self.assertIn(delegation, planner["instructions"])
+        self.assertNotIn(interaction, planner["instructions"])
         self.assertIn("Use run_behavior for one action at a time", planner["instructions"])
         self.assertEqual(planner["tools"], list(tools.definitions.values()))
 
     def test_prompt_sets_require_both_files_and_allow_custom_names(self):
         with TemporaryDirectory() as folder:
-            path = Path(folder) / "microduck-angry"
+            path = Path(folder) / "gruff-coach"
             path.mkdir()
             (path / "interaction.md").write_text("Speak gruffly.", encoding="utf8")
             self.assertEqual(prompt_sets(Path(folder)), {})
@@ -204,12 +210,14 @@ class ProfileFormatTests(unittest.TestCase):
 
     def test_swapping_prompts_preserves_the_robots_identity_and_tools(self):
         ctx = Mock(commands=lambda: {"acknowledge": CATALOG["acknowledge"]})
-        sessions = [session_start(BehaviorTools(ctx, "Atlas", name), 24000)["session"]
-                    for name in ("noodle", "microduck")]
-        first, second = sessions
+        first = session_start(BehaviorTools(ctx, "Atlas", "expressive"), 24000)["session"]
+        with custom_prompt_set() as name:
+            second = session_start(BehaviorTools(ctx, "Atlas", name), 24000)["session"]
+        self.assertIn("Speak gruffly.", second["instructions"])
+        self.assertIn("Choose one gesture.", second["delegation"]["responses"]["instructions"])
         self.assertNotEqual(first["instructions"], second["instructions"])
         self.assertIn("Atlas", second["instructions"])
-        a, b = [s["delegation"]["responses"] for s in sessions]
+        a, b = [s["delegation"]["responses"] for s in (first, second)]
         self.assertNotEqual(a["instructions"], b["instructions"])
         self.assertEqual(a["tools"], b["tools"])
         self.assertIn(CATALOG["acknowledge"].description, str(b["tools"]))

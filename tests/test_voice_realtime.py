@@ -13,7 +13,7 @@ import numpy as np
 from behavior_adapter import load_manifest
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.voice.audio import VoiceAudio
-from behavior_controllers.behaviors.helpers.voice.prompts import PROMPT_SETS
+from behavior_controllers.behaviors.helpers.voice.prompt_catalog import PROMPT_SETS
 from behavior_controllers.behaviors.voice_session_realtime.playback import Playback
 from behavior_controllers.behaviors.voice_session_realtime.realtime import RealtimeWorker, session_update
 from behavior_controllers.behaviors.voice_session_realtime.tools import RealtimeTools
@@ -23,7 +23,7 @@ from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
 from behavior_controllers.schema.behavior import Behavior, Execution
-from helpers import PROFILES
+from helpers import PROFILES, custom_prompt_set
 
 VOICE = "voice_session_realtime"
 
@@ -58,7 +58,7 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         self.ctx = Mock(can_trigger_actions=True)
         self.ctx.commands.return_value = {"spin": CATALOG["spin"]}
         self.ctx.active_runs.return_value = []
-        self.tools = RealtimeTools(self.ctx, "Atlas", "noodle")
+        self.tools = RealtimeTools(self.ctx, "Atlas", "expressive")
         self.audio = VoiceAudio(24000, 24000)
         self.playback = Playback(self.audio)
         self.worker = RealtimeWorker(self.audio, self.tools, "gpt-realtime", self.playback)
@@ -86,16 +86,18 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
 
-    def test_realtime_includes_both_profile_prompts_without_changing_tools(self):
+    def test_realtime_combines_both_prompts_without_changing_tools(self):
         default = session_update(self.tools, 24000)["session"]
-        tools = RealtimeTools(self.ctx, "Atlas", "microduck")
-        session = session_update(tools, 24000)["session"]
+        with custom_prompt_set() as name:
+            session = session_update(RealtimeTools(self.ctx, "Atlas", name), 24000)["session"]
+        self.assertIn("Speak gruffly.", session["instructions"])
+        self.assertIn("Choose one gesture.", session["instructions"])
         self.assertEqual(session["tools"], default["tools"])
         self.assertIn("Atlas", session["instructions"])
         for name in ("interaction.md", "delegation.md"):
-            cue = (PROMPT_SETS["microduck"] / name).read_text(encoding="utf8").strip()
-            self.assertIn(cue, session["instructions"])
-            self.assertNotIn(cue, default["instructions"])
+            cue = (PROMPT_SETS["expressive"] / name).read_text(encoding="utf8").strip()
+            self.assertIn(cue, default["instructions"])
+            self.assertNotIn(cue, session["instructions"])
 
     def test_noodle_tool_schemas_have_object_roots_and_preserve_action_arguments(self):
         profile = PROFILES / "lamp_noodle/laptop.yaml"
@@ -103,7 +105,7 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         voice = plan.entries.get(VOICE) or plan.entries["voice_session_live"]
         commands = {name: plan.entries[name].spec for name in voice.delegates}
         self.ctx.commands.return_value = commands
-        tools = RealtimeTools(self.ctx, "Noodle", "noodle")
+        tools = RealtimeTools(self.ctx, "Noodle", "expressive")
         session = session_update(tools, 24000)["session"]
         schemas = {tool["name"]: tool["parameters"] for tool in session["tools"]}
         for name, schema in schemas.items():

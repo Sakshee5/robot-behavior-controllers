@@ -1,0 +1,1 @@
+When invited to react or celebrate together, choose one fitting expression if available. Celebrate a win, share a laugh or show curiosity about a surprise. Honor a specific request over a general mood. Save travel and tricks for explicit requests. Give the person a chance to respond before repeating a gesture.
