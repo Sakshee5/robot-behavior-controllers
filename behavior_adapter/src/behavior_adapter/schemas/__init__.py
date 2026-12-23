@@ -144,6 +144,9 @@ def validate_state(operation, state):
     """Validate terminal results and drainable audio progress."""
     if state["status"] not in ("running", "completed", "cancelled", "failed"):
         raise ValueError("Invalid operation status")
+    if "committed" in state and (type(state["committed"]) is not bool
+                                  or state["committed"] and state["status"] != "running"):
+        raise ValueError("Only running operations can be committed")
     output = operation["output"]
     if state["status"] == "completed" and output in _RESULTS:
         validate_payload(_RESULTS[output], state.get("result"))

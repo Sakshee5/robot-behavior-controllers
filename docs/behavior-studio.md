@@ -70,7 +70,23 @@ In Studio choose **Take a nap** and enter minutes. **Wake up** ends the nap earl
 
 Choose **Set reminder** to schedule a message once, at intervals or daily. Pick an optional object to point at when the reminder is due. **List reminders** shows upcoming reminders, recent messages and cancel buttons.
 
-By voice, Noodle can infer a useful object from the purpose of the reminder and the conversation. Name a target to be specific or ask for speech only to skip pointing. The [planner](../src/behavior_controllers/behaviors/voice_session_live/prompts/delegation.md) chooses the cue when saving the reminder. At delivery, pointing requires one fresh match and available motion. The reminder still goes to voice if pointing fails. See [reminder delivery](rest-and-reminders.md#reminder-delivery) for persistence, sleep and privacy.
+By voice, Noodle can infer a useful object from the purpose of the reminder and the conversation. Name a target to be specific or ask for speech only to skip pointing. The [planner](../src/behavior_controllers/behaviors/helpers/voice/session_templates/live_planner.md) chooses the cue when saving the reminder. At delivery, pointing requires one fresh match and available motion. The reminder still goes to voice if pointing fails. See [reminder delivery](rest-and-reminders.md#reminder-delivery) for persistence, sleep and privacy.
+
+## Extending Studio
+
+The profile selects behaviors. Each behavior declares its arguments, results and optional presentation. Studio builds the default form from the argument schema and shows run status in the trace. Missing or unknown presentation keys keep those defaults.
+
+Reuse an existing component when the data fits. For example, a behavior returning `{"names": ["desk", "home"]}` can display saved destinations with this declaration.
+
+```python
+presentation=Presentation(group="Navigation", icon="target", result_view="saved_places")
+```
+
+The list offers a **Go to** button only when the profile enables `go_to_place`. Other result views include `place_saved`, `location_summary`, `reminders`, `reminder_set` and `png`. The [named place commands](../src/behavior_controllers/behaviors/named_places/behavior.py) show the corresponding navigation schemas.
+
+- For a new interaction, add a reusable component under [ui/components](../src/behavior_controllers/ui/components/). Select it through `presentation.form` for inputs or `presentation.result_view` for results. Use the same key for any behavior with a compatible schema.
+- Connect input readers in [arguments.js](../src/behavior_controllers/ui/arguments.js) and register result handlers in `resultViews` in [studio.js](../src/behavior_controllers/ui/studio.js). Result handlers receive the run when the action response includes a result. Keep commands on the normal controller API.
+- For a robot's live simulator, map or camera, use [adapter visualizations](adapter-v1.md#dashboard-discovery). Studio discovers them independently of behavior forms and results.
 
 ## Understand a run
 

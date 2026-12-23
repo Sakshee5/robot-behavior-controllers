@@ -1,0 +1,310 @@
+{
+  "protocol": 1,
+  "robot_id": "microduck",
+  "config": "companion",
+  "providers": [
+    {
+      "version": 1,
+      "robot_id": "microduck",
+      "provider": "duck",
+      "resources": [
+        "duck.head",
+        "duck.legs",
+        "audio.output",
+        "duck.state"
+      ],
+      "streams": {
+        "duck.state": {
+          "output": "microduck-state.v1",
+          "role": "state",
+          "required_for_actions": true,
+          "claims": {
+            "duck.state": "read"
+          }
+        }
+      },
+      "operations": {
+        "walk": {
+          "input": "walk.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.legs": "write"
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "forward",
+                  "turn_left",
+                  "turn_right"
+                ],
+                "default": "forward"
+              },
+              "duration_s": {
+                "title": "Duration (seconds)",
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 8,
+                "default": 3
+              }
+            }
+          }
+        },
+        "sit": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "stand": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "neutral": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "kick_left": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "kick_right": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "ground_pick": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "flamingo": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "mad_spin": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "moonwalk": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "polite_bow": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "running": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "happy_hop": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "angry": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "cheer": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "curious_chirp": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "defiant": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "devastated": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "impatient": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "laugh": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "mock": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "nod": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "nod_fast": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "ponder": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "sad": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        },
+        "shake_head": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "audio.output": "write"
+          }
+        }
+      }
+    },
+    {
+      "version": 1,
+      "robot_id": "microduck",
+      "provider": "laptop",
+      "resources": [
+        "audio.input",
+        "audio.output"
+      ],
+      "streams": {
+        "audio.input": {
+          "output": "mono-f32.v1",
+          "claims": {
+            "audio.input": "read"
+          },
+          "sample_rate": 24000,
+          "ordered": true
+        }
+      },
+      "operations": {
+        "play_audio": {
+          "claims": {
+            "audio.output": "write"
+          },
+          "sample_rate": 24000,
+          "input": "mono-f32.v1",
+          "output": "empty.v1"
+        },
+        "stream_audio": {
+          "claims": {
+            "audio.output": "write"
+          },
+          "sample_rate": 24000,
+          "input": "empty.v1",
+          "output": "audio-stream.v1",
+          "drainable": true
+        }
+      }
+    }
+  ]
+}

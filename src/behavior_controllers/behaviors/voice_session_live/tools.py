@@ -8,8 +8,8 @@ from ..helpers.voice.behavior_execution import BehaviorExecution
 
 
 class BehaviorTools(BehaviorExecution):
-    def __init__(self, ctx, identity, personality):
-        super().__init__(ctx, identity, personality)
+    def __init__(self, ctx, identity, prompt_set):
+        super().__init__(ctx, identity, prompt_set)
         self.pending = {}
 
     def observe(self, envelope):

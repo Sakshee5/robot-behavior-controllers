@@ -3,23 +3,20 @@
 import asyncio
 import base64
 import json
-from pathlib import Path
 from queue import Empty
 from urllib.parse import urlencode
 
 from websockets.asyncio.client import connect
 
+from ..helpers.voice.prompt_catalog import SessionPrompts
 from ..helpers.voice.worker import VoiceWorker, run_duplex, wait_for_session
 from .turns import Turns
 
 URL = "wss://api.openai.com/v1/realtime"
-PROMPT = Path(__file__).with_name("prompts") / "system.md"
 
 
 def session_update(tools, sample_rate):
-    instructions = PROMPT.read_text(encoding="utf-8").strip().format(
-        identity=tools.identity, personality=tools.personality, actions=", ".join(tools.command_names) or "none",
-    )
+    instructions = SessionPrompts(tools).render("realtime.md")
     pcm = {"type": "audio/pcm", "rate": sample_rate}
     functions = [{key: value for key, value in definition.items() if key != "strict"}
                  for definition in tools.definitions.values()]

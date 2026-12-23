@@ -1,7 +1,9 @@
 """Shared offline fixtures for controller tests."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
@@ -9,6 +11,7 @@ from unittest.mock import MagicMock, Mock, patch
 import numpy as np
 
 from behavior_controllers.behaviors.detect_objects.tracks import Box
+from behavior_controllers.behaviors.helpers.voice.prompt_catalog import PROMPT_SETS
 from behavior_controllers.deployment import plan_for, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
@@ -18,6 +21,17 @@ PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
 RECEIVER = "behavior_controllers.behaviors.helpers.music.spotify.manage_receiver"
 MUSIC_WORKER = "behavior_controllers.behaviors.helpers.music.worker.Worker"
+
+
+@contextmanager
+def custom_prompt_set():
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "gruff-coach"
+        path.mkdir()
+        (path / "interaction.md").write_text("Speak gruffly.", encoding="utf8")
+        (path / "delegation.md").write_text("Choose one gesture.", encoding="utf8")
+        with patch.dict(PROMPT_SETS, {path.name: path}):
+            yield path.name
 
 
 def music_selection(test, runtime, worker=None):

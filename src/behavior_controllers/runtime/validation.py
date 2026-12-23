@@ -190,7 +190,8 @@ def validate_spec(spec, catalog):
         if inspect.isabstract(execution.handler):
             raise ValueError("Cannot instantiate an abstract behavior handler")
         validate_hooks(execution.handler, {
-            "__init__": 2, "prepare": 1, "refresh": 0, "start": 0, "poll": 0, "ready": 0, "close": 0,
+            "__init__": 2, "prepare": 1, "refresh": 0, "start": 0, "poll": 0, "ready": 0,
+            "ready_to_close": 0, "close": 0,
         })
     if type(execution.controls_rest) is not bool or type(execution.continue_during_rest) is not bool:
         raise ValueError("Expected boolean rest policies")

@@ -5,5 +5,5 @@ from .tools import BehaviorTools
 
 class LiveSession(VoiceSession):
     def create_worker(self):
-        self.tools = BehaviorTools(self.ctx, self.configuration["identity"], self.configuration["personality"])
+        self.tools = BehaviorTools(self.ctx, self.configuration["identity"], self.configuration["prompt_set"])
         return LiveWorker(self.audio, self.tools)

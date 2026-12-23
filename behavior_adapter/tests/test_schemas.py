@@ -73,6 +73,13 @@ class SharedContracts(unittest.TestCase):
                 schemas.playback_result("nod"), {"action": "sway", "duration_s": 1}
             )
 
+    def test_commitment_only_applies_to_running_operations(self):
+        op = {"output": schemas.PLAYBACK}
+        schemas.validate_state(op, {"status": "running", "committed": True})
+        for status, flag in (("running", 1), ("cancelled", True), ("completed", True)):
+            with self.assertRaisesRegex(ValueError, "committed"):
+                schemas.validate_state(op, {"status": status, "committed": flag})
+
     def test_audio_and_drainable_stream(self):
         samples = np.array([-1, 0, 1], np.float32)
         schemas.validate_arguments(schemas.MONO_F32, {"samples": samples})

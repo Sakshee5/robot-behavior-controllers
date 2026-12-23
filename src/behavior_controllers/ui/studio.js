@@ -1,7 +1,11 @@
-import {configure, label} from './arguments.js';
+import {configure} from './arguments.js';
+import {$, add, label} from './dom.js';
+import {showFrame} from './components/images.js';
+import {createMusicPicker} from './components/music.js';
+import {showLocation, showPlaces} from './components/places.js';
+import {showReminders} from './components/reminders.js';
 import {createViews} from './views.js';
 
-const $ = id => document.getElementById(id);
 const paths = {
   panel: 'M3 4h18v16H3z M9 4v16',
   cpu: 'M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
@@ -39,14 +43,6 @@ function icon(key) {
 document.querySelectorAll('[data-icon]').forEach(node => node.replaceWith(icon(node.dataset.icon)));
 document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => button.closest('dialog').close());
 
-function add(parent, tag, text = '', className = '') {
-  const node = document.createElement(tag);
-  node.className = className;
-  node.textContent = text;
-  parent.append(node);
-  return node;
-}
-
 async function api(endpoint, data) {
   const response = await fetch('/api/v1/' + endpoint, data ? {
     method:'POST', headers:{'Content-Type':'application/json','X-Catalog-Id':catalog.catalog_id}, body:JSON.stringify(data)
@@ -67,11 +63,15 @@ function notify(text) {
   hideMessage = setTimeout(() => $('message').hidden = true, 3500);
 }
 
-function showFrame(run) {
-  $('snapshot').src = $('download').href = 'data:image/png;base64,' + run.result.data_base64;
-  $('download').download = 'frame-' + run.run_id.slice(0,8) + '.png';
-  if (!$('capture').open) $('capture').showModal();
-}
+const configureMusic = createMusicPicker({api, command, icon, notify});
+const resultViews = new Map([
+  ['saved_places', run => showPlaces(run.result.names, catalog.behaviors, command)],
+  ['place_saved', run => notify('Saved ' + run.result.name)],
+  ['location_summary', run => showLocation(run.result, notify)],
+  ['reminders', run => showReminders(run.result.reminders, catalog.behaviors, current.reminder_notices || [], command, configure)],
+  ['reminder_set', run => notify('Reminder set for ' + new Date(run.result.next_due).toLocaleString())],
+  ['png', showFrame],
+]);
 
 const narrow = matchMedia('(max-width:970px)');
 function collapse(value) {
@@ -111,193 +111,14 @@ async function command(action, data) {
     $('scope').value = 'all';
     $('feed').scrollTop = 0;
     renderTrace();
-    if (run.name === 'list_places' && run.result) showPlaces(run.result.names);
-    else if (run.name === 'remember_place' && run.result) notify('Saved ' + run.result.name);
-    else if (run.name === 'where_am_i' && run.result) {
-      const {pose, nearest, distance_m, at} = run.result;
-      const location = nearest ? (at ? 'At ' + nearest : distance_m.toFixed(2) + ' m from ' + nearest) : 'Robot';
-      notify(location + ' · X ' + pose.x.toFixed(2) + ' · Y ' + pose.y.toFixed(2) + ' · yaw ' + pose.yaw.toFixed(2));
-    }
-    else if (run.result?.reminders) showReminders(run.result.reminders);
-    else if (run.result?.next_due) notify('Reminder set for ' + new Date(run.result.next_due).toLocaleString());
-    else if (run.result?.mime_type === 'image/png') showFrame(run);
+    const view = resultViews.get(catalog.behaviors[run.name]?.presentation?.result_view);
+    if (view && run.result) view(run);
     else notify(behaviorTitle(run.name) + ' · ' + label(run.reason || (data.run_id ? 'stopping' : run.phase.toLowerCase())));
   } catch (error) { notify(error.message); }
   finally { pending.delete(key); }
 }
 
-function showPlaces(names) {
-  const list = $('saved-places');
-  list.replaceChildren();
-  if (!names.length) add(list,'p','No places saved on this map.');
-  for (const name of names) {
-    const row = add(list,'article');
-    add(row,'strong',name);
-    if (catalog.behaviors.go_to_place) {
-      const go = add(row,'button','Go to ' + name);
-      go.onclick = () => {
-        $('places').close();
-        command('run_behavior', {name:'go_to_place', arguments:{name}});
-      };
-    }
-  }
-  $('places').showModal();
-}
-
 $('wake').onclick = () => command('wake_up', {});
-$('new-reminder').onclick = () => {
-  $('reminders').close();
-  configure(catalog.behaviors.set_reminder, args => command('run_behavior', {name:'set_reminder', arguments:args}));
-};
-function showReminders(items) {
-  const list = $('upcoming');
-  list.replaceChildren();
-  if (!items.length) add(list, 'p', 'No upcoming reminders.');
-  for (const item of items) {
-    const row = add(list, 'article');
-    if (catalog.behaviors.cancel_reminder) {
-      const cancel = add(row, 'button', 'Cancel');
-      cancel.onclick = () => {
-        $('reminders').close();
-        command('run_behavior', {name:'cancel_reminder', arguments:{id:item.id}});
-      };
-    }
-    add(row, 'strong', item.message);
-    const when = item.schedule.type === 'interval' ? 'Every ' + item.schedule.every_s / 60 + ' min' : label(item.schedule.type);
-    add(row, 'small', when + ' · ' + new Date(item.next_due).toLocaleString());
-    if (item.cue) add(row, 'small', 'Point at ' + item.cue.object);
-  }
-  const past = $('delivered');
-  past.replaceChildren();
-  const notices = current.reminder_notices || [];
-  if (notices.length) add(past, 'h3', 'Recent reminders');
-  for (const entry of [...notices].reverse()) {
-    add(past, 'p', new Date(entry.occurred_at * 1000).toLocaleTimeString() + ' · ' + entry.message);
-  }
-  $('new-reminder').hidden = !catalog.behaviors.set_reminder;
-  $('reminders').showModal();
-}
-
-// Search is a cancellable run. Only an explicit selection or collection play starts audio.
-let musicSearch, musicPlayer, searchName, catalogName;
-const kind = $('music-kind'), items = $('music-items'), submit = $('music-search').querySelector('button');
-const song = $('song'), period = $('music-period'), limit = $('music-limit'), volume = $('music-volume');
-function configureMusic(spec) {
-  musicPlayer = spec;
-  searchName = spec.dependencies.results.search_id;
-  const search = catalog.behaviors[searchName].interface.arguments.properties;
-  const fields = spec.interface.arguments.properties;
-  catalogName = search.type.title;
-  $('music-player').textContent = fields.source.title + ' on the local speaker';
-  kind.replaceChildren(...search.type.enum.map(type => new Option(label(type), type)));
-  kind.value = search.type.default;
-  song.maxLength = search.query.maxLength;
-  period.replaceChildren(...fields.time_range.oneOf.map(({title, const:value}) => new Option(title, value)));
-  for (const [input, field] of [[limit, fields.limit], [volume, fields.volume]]) {
-    input.min = field.minimum;
-    input.max = field.maximum;
-  }
-  volume.value = '';
-  const repeat = $('music-repeat');
-  repeat.replaceChildren(...fields.repeat.enum.map(mode => new Option(label(mode), mode)));
-  repeat.value = fields.repeat.default;
-  $('music-shuffle').checked = fields.shuffle.default;
-  $('sway').closest('label').hidden = !fields.sway;
-  $('sway').checked = !!fields.sway?.default;
-  resetMusic();
-  $('music').showModal();
-}
-function resetMusic() {
-  stopSearch();
-  items.replaceChildren();
-  const args = musicPlayer.interface.arguments;
-  const rule = args.anyOf.find(branch => branch.properties.source.const === kind.value)?.properties;
-  const personal = !!rule?.limit, mine = kind.value === 'my_playlists';
-  period.disabled = !rule?.time_range;
-  period.closest('label').hidden = period.disabled;
-  if (!period.disabled) period.value = rule.time_range.default;
-  limit.disabled = !personal;
-  limit.closest('label').hidden = !personal;
-  if (personal) limit.value = rule.limit.default;
-  song.hidden = personal;
-  song.required = !personal && !mine;
-  song.placeholder = mine ? 'Filter your playlists (optional)' : 'Search ' + kind.value + 's';
-  submit.textContent = personal ? 'Play collection' : mine ? 'Find playlists' : 'Search ' + catalogName;
-  $('music-status').textContent = personal ? 'Play up to the selected number of songs.' : '';
-}
-kind.onchange = resetMusic;
-function stopSearch() {
-  const request = musicSearch;
-  musicSearch = null;
-  submit.disabled = false;
-  $('stop-search').hidden = true;
-  if (request?.id) api('actions/cancel_run', {run_id:request.id}).catch(error => notify(error.message));
-}
-$('music').onclose = stopSearch;
-$('stop-search').onclick = () => {
-  stopSearch();
-  $('music-status').textContent = 'Search stopped.';
-};
-function play(args) {
-  if (!volume.reportValidity()) return;
-  if (volume.value !== '') args.volume = volume.valueAsNumber;
-  args.repeat = $('music-repeat').value;
-  args.shuffle = $('music-shuffle').checked;
-  if (musicPlayer.interface.arguments.properties.sway) args.sway = $('sway').checked;
-  $('music').close();
-  command('run_behavior', {name:musicPlayer.name, arguments:args});
-}
-$('music-search').onsubmit = async event => {
-  event.preventDefault();
-  if (musicSearch) return;
-  if (!limit.disabled) {
-    if (!limit.reportValidity()) return;
-    const options = {source:kind.value, limit:limit.valueAsNumber};
-    if (!period.disabled) options.time_range = period.value;
-    play(options);
-    return;
-  }
-  const args = {type:kind.value};
-  if (song.value.trim()) args.query = song.value.trim();
-  else if (song.required) return;
-  const request = musicSearch = {};
-  items.replaceChildren();
-  $('music-status').textContent = 'Searching ' + catalogName + '…';
-  submit.disabled = true;
-  $('stop-search').hidden = false;
-  try {
-    let run = await api('actions/run_behavior', {name:searchName, arguments:args});
-    request.id = run.run_id;
-    if (request !== musicSearch) {
-      if (run.status === 'RUNNING') await api('actions/cancel_run', {run_id:request.id});
-      return;
-    }
-    while (run.status === 'RUNNING') {
-      await new Promise(resolve => setTimeout(resolve, 180));
-      if (request !== musicSearch) return;
-      run = await api('runs/' + request.id);
-    }
-    if (request !== musicSearch) return;
-    if (run.status !== 'SUCCESS') throw Error(run.detail || label(run.reason));
-    const matches = run.result.items;
-    $('music-status').textContent = matches.length ? 'Choose an item to play.' : 'No playable matches found.';
-    for (const item of matches) {
-      const button = add(items, 'button');
-      button.append(icon('play'));
-      const info = add(button,'span');
-      add(info,'strong',item.title);
-      add(info,'small',item.subtitle || label(item.type));
-      button.onclick = () => play({source:'selection', search_id:run.run_id, item_id:item.id});
-    }
-  } catch (error) {
-    if (request === musicSearch) $('music-status').textContent = error.message;
-  } finally {
-    if (request === musicSearch) {
-      request.id = null;
-      stopSearch();
-    }
-  }
-};
 
 function buildLibrary() {
   $('actions').replaceChildren();
@@ -321,8 +142,8 @@ function buildLibrary() {
     const run = args => command('run_behavior',{name:spec.name, arguments:args});
     const options = () => {
       if (players.includes(spec)) {
-        configureMusic(spec);
-      } else if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
+        configureMusic(spec, catalog.behaviors);
+      } else if (spec.presentation?.form === 'cancel_reminder' && catalog.behaviors.list_reminders) {
         command('run_behavior', {name:'list_reminders', arguments:{}});
       } else configure(spec,run);
     };
@@ -355,9 +176,12 @@ function buildLibrary() {
   $('filter').oninput();
   enableActions(false);
 }
-function enableActions(enabled) {
-  for (const button of $('actions').querySelectorAll('button')) button.disabled = !enabled;
-  $('parameters').querySelector('.primary').disabled = !enabled;
+function enableActions(enabled, blocked = []) {
+  for (const row of $('actions').querySelectorAll('.action')) {
+    const unavailable = !enabled || blocked.includes(row.dataset.name);
+    for (const button of row.querySelectorAll('button')) button.disabled = unavailable;
+  }
+  $('parameters').querySelector('.primary').disabled = !enabled || blocked.includes($('options').dataset.name);
 }
 
 function renderResources(active, resources) {
@@ -508,6 +332,7 @@ async function refresh() {
         $('filter').value = '';
         $('scope').value = 'all';
         $('feed').scrollTop = 0;
+        $('places').close();
         $('capture').close();
         $('reminders').close();
         $('music').close();
@@ -525,6 +350,7 @@ async function refresh() {
       const resting = state.mode && state.mode !== 'awake';
       if (resting) {
         $('options').close();
+        $('places').close();
         $('reminders').close();
         $('music').close();
         $('capture').close();
@@ -533,7 +359,7 @@ async function refresh() {
         if (state.ready) health(state.mode === 'asleep' ? (state.rest_reason === 'nap' ? 'Napping' : 'Sleeping') : label(state.mode), '');
       } else if (state.ready && state.temporary_wake) health('Awake temporarily', '');
       $('wake').hidden = !state.ready || !resting || state.mode === 'waking';
-      enableActions(state.ready && !resting);
+      enableActions(state.ready && !resting, state.blocked_actions);
       const previous = current?.reminder_notices?.at(-1);
       const notices = state.reminder_notices || [];
       if (current?.catalog_id === state.catalog_id && notices.at(-1)?.occurred_at !== previous?.occurred_at) {

@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from select import select
 from socketserver import StreamRequestHandler, ThreadingTCPServer
 from threading import Event
+from time import monotonic
 
 from . import schemas
 from .manifest import inventory
@@ -147,10 +148,11 @@ class Handler(StreamRequestHandler):
             return {}, ()
         if action == "latest":
             stamp, payload = self.session.latest(name)
+            timing = {"timestamp": stamp, "server_time": monotonic()}
             schemas.validate_stream(self.manifest["streams"][name]["output"], payload)
             if isinstance(payload, dict):
-                return {"timestamp": stamp, "state": payload}, ()
-            return {"timestamp": stamp, "tuple": isinstance(payload, tuple)}, payload if isinstance(payload, tuple) else (payload,)
+                return {**timing, "state": payload}, ()
+            return {**timing, "tuple": isinstance(payload, tuple)}, payload if isinstance(payload, tuple) else (payload,)
         if action == "start":
             arguments = request["arguments"]
             keys = request.get("array_keys", [])

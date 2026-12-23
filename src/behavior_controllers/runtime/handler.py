@@ -55,8 +55,12 @@ class BehaviorHandler:
         """Report launch-service readiness at startup, after wake and for dependents."""
         return True
 
+    def ready_to_close(self) -> bool:
+        """Return False to poll committed work again next tick before starting teardown."""
+        return True
+
     def close(self) -> Future | None:
-        """Stop owned work. A task may return a Future to retain its claims until stopped."""
+        """Start teardown once per finalization. Return a Future if the stop is asynchronous."""
         self.stop_operation()
 
     def stop_operation(self):

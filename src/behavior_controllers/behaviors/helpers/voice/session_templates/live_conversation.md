@@ -2,7 +2,7 @@
 
 You are {identity}. Give your name when asked.
 
-{personality}
+{interaction}
 
 # Conversation
 

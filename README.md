@@ -22,6 +22,10 @@ Start with the [behavior template](template/) and the [handler contract](docs/be
 
 [Drive a simulated TurtleBot3](docs/turtlebot3.md) with ROS 2 Nav2 and a live map. The companion includes voice, music and reminders. Launching it streams microphone audio to OpenAI. [Teach saved locations](docs/turtlebot3.md#teach-a-place-and-take-a-trip) by voice, send the robot on patrol or ask it to say something when it reaches a saved place.
 
+## Try Microduck in Behavior Studio
+
+[Walk a simulated Microduck](docs/microduck.md) with Pollen's pretrained policies. Watch the duck in the native MuJoCo window while you run **Cheer** and **Happy hop** from Studio. The [voice service](docs/microduck.md#talk-to-microduck) starts automatically and requires laptop audio and an OpenAI API key.
+
 ## Try the SO-101 arm
 
 [Run the SO-101 simulator in Behavior Studio](docs/so101.md). Its [laptop profile](profiles/so101/laptop.yaml) uses the same face detection, greetings, object tracking and voice behaviors as Noodle.

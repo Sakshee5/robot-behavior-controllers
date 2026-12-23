@@ -6,7 +6,7 @@ sleep:
 
 settings:
   voice_session_live:
-    personality: playful
+    prompt_set: expressive
     identity: SO-101, a desktop robot arm with an expressive wrist and gripper
 
 behaviors:

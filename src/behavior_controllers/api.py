@@ -11,8 +11,13 @@ import cv2
 from behavior_adapter import schemas
 
 from .explorer import render
+from .schema.lifecycle import BehaviorFailure
 
 UI = Path(__file__).parent / "ui"
+STUDIO_ASSETS = {
+    "/studio.css", "/studio.js", "/arguments.js", "/views.js", "/dom.js", "/fields.js",
+    *(f"/components/{path.name}" for path in (UI / "components").glob("*.js")),
+}
 
 
 def studio_camera(runtime):
@@ -27,6 +32,9 @@ def studio_camera(runtime):
 
 
 class Server(HTTPServer):
+    # Browsers request Studio modules in parallel while the controller ticks between requests.
+    request_queue_size = 16
+
     def __init__(self, runtime, port):
         self.runtime = runtime
         # A resolved profile is immutable for the lifetime of this server.
@@ -88,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data((UI / "index.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/explorer":
             return self.send_data(render(rt.plan).encode(), "text/html; charset=utf-8")
-        if path in ("/studio.css", "/studio.js", "/arguments.js", "/views.js"):
+        if path in STUDIO_ASSETS:
             mime = "text/css" if path.endswith(".css") else "text/javascript"
             return self.send_data((UI / path[1:]).read_bytes(), mime + "; charset=utf-8")
         if path == "/api/v1/actions":
@@ -101,25 +109,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(rt.resources.snapshot())
         if path == "/api/v1/state":
             rt.tick()
-            state = None
-            include_pose = parse_qs(url.query).get("pose") != ["0"]
-            if include_pose and rt.plan.state_stream:
-                provider, stream = rt.plan.state_stream
-                if provider in rt.sessions:
-                    state = rt.sessions[provider].latest(stream)[1]
+            try:
+                status = rt.action_status(parse_qs(url.query).get("pose") != ["0"])
+            except BehaviorFailure as exc:
+                return self.send_data({"error": str(exc)}, status=503)
             return self.send_data(
                 {
                     "robot_id": rt.plan.robot,
                     "catalog_id": self.server.catalog_id,
-                    "ready": rt.ready,
+                    **status,
                     "mode": rt.rest.mode,
                     "rest_reason": rt.rest.run.rest_reason if rt.rest.run else None,
                     "sleep_enabled": rt.sleep.window.enabled,
                     "temporary_wake": rt.sleep.override_until is not None,
                     "reminder_notices": rt.notices,
-                    "health": rt.health,
-                    "fault": rt.fault,
-                    "state": state,
                     "resources": rt.resources.snapshot(),
                     "active": [r.receipt() for r in rt.active.values()],
                     "history": [

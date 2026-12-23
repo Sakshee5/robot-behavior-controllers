@@ -6,7 +6,7 @@ from .tools import RealtimeTools
 
 class RealtimeSession(VoiceSession):
     def create_worker(self):
-        self.tools = RealtimeTools(self.ctx, self.configuration["identity"], self.configuration["personality"])
+        self.tools = RealtimeTools(self.ctx, self.configuration["identity"], self.configuration["prompt_set"])
         self.playback = Playback(self.audio)
         return RealtimeWorker(self.audio, self.tools, self.configuration["model"], self.playback)
 

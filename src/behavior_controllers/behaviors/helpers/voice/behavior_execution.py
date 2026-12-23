@@ -21,9 +21,9 @@ class Invocation:
 class BehaviorExecution:
     behavior_field = None
 
-    def __init__(self, ctx, identity, personality):
+    def __init__(self, ctx, identity, prompt_set):
         self.identity = identity
-        self.personality = personality
+        self.prompt_set = prompt_set
         self.ctx = ctx
         commands = ctx.commands()
         self.command_names = tuple(sorted(commands))

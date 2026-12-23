@@ -13,9 +13,10 @@ from ....schema.behavior import (
 from ....schema.dependencies import Dependencies, stream
 from ....schema.triggers import on_event
 from ..playback import speaker_output
+from .prompt_catalog import PROMPT_SETS
 
 
-def voice_service(name, handler, personalities, **options):
+def voice_service(name, handler, **options):
     return launch_service(
         name=name,
         description="Converse over live audio, respond to notices and delegate actions to enabled behaviors.",
@@ -29,7 +30,7 @@ def voice_service(name, handler, personalities, **options):
         ),
         configuration=settings(
             identity={"type": "string", "minLength": 1, "maxLength": 300, "default": "a robot"},
-            personality={"type": "string", "enum": sorted(personalities), "default": "playful"},
+            prompt_set={"type": "string", "enum": sorted(PROMPT_SETS), "default": "expressive"},
             max_notice_age_s=seconds(2),
             reconnects={"type": "integer", "minimum": 0, "default": 2},
             **options,

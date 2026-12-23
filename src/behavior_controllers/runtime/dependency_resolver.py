@@ -63,6 +63,7 @@ class ResolvedBehavior:
     bindings: dict[str, Binding] = field(default_factory=dict)
     services: set[str] = field(default_factory=set)
     children: set[str] = field(default_factory=set)
+    requires_state: bool = False
 
     def __post_init__(self):
         self.resources = ResolvedResources(self.spec.resources.policy)
@@ -71,6 +72,8 @@ class ResolvedBehavior:
         """Keep the authored groups and attach resolution to each interface."""
         data = {"schema_version": SCHEMA_VERSION, **describe(self.spec)}
         data["resources"] = asdict(self.resources)
+        if self.requires_state:
+            data["requires_state"] = True
         data["communication"]["delegates"] = list(self.delegates)
         try:
             validate_payload(self.spec.interface.arguments, {}, defaults=True)
@@ -264,6 +267,10 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
     views = visualizations(manifests)
     state_stream = None
     for stream, (provider, kind, info) in ports.items():
+        if "required_for_actions" in info and (
+            kind != "streams" or info.get("role") != "state" or type(info["required_for_actions"]) is not bool
+        ):
+            raise ValueError(f"{stream}: required_for_actions must be a boolean on the state stream")
         if kind == "streams" and info.get("role") == "state":
             if state_stream is not None:
                 raise ValueError("Multiple robot state streams")
@@ -341,6 +348,10 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
                 if check.acquisition == "optional":
                     entry.resources.optional[target] = dict(info["claims"])
                     continue
+                if (state_stream and key == state_stream[0] and kind == "operations"
+                        and "write" in info["claims"].values()
+                        and manifests[key]["streams"][state_stream[1]].get("required_for_actions")):
+                    entry.requires_state = True
                 for resource, mode in info["claims"].items():
                     if entry.resources.required.get(resource) != "write":
                         entry.resources.required[resource] = mode
@@ -378,6 +389,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
     for name in order:
         entry = entries[name]
         for child in sorted(entry.children):
+            entry.requires_state |= entries[child].requires_state
             for resource, mode in entries[child].resources.required.items():
                 if entry.resources.required.get(resource) != "write":
                     entry.resources.required[resource] = mode

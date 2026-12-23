@@ -38,6 +38,5 @@ spotify-login = "behavior_controllers.behaviors.helpers.music.spotify.auth:login
 behaviors = "behavior_controllers.__main__:main"
 
 [tool.setuptools.package-data]
-behavior_controllers = ["ui/*", "behaviors/voice_session_live/prompts/*.md",
-                        "behaviors/voice_session_realtime/prompts/*.md",
-                        "behaviors/voice_session_live/prompts/personalities/*/*.md"]
+behavior_controllers = ["ui/*", "ui/components/*.js", "behaviors/helpers/voice/session_templates/*.md",
+                        "behaviors/helpers/voice/prompts/*/*.md"]

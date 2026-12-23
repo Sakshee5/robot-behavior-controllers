@@ -12,6 +12,7 @@ from . import (
     detect_face,
     detect_objects,
     droop,
+    duck_moves,
     excited,
     follow_object,
     greet_person,
@@ -30,10 +31,12 @@ from . import (
     set_light,
     set_reminder,
     shy,
+    sit,
     spin,
     stand,
     voice_session_live,
     voice_session_realtime,
+    walk,
 )
 
 CATALOG = {
@@ -59,8 +62,10 @@ CATALOG = {
         curious.SPEC,
         excited.SPEC,
         shy.SPEC,
+        sit.SPEC,
         spin.SPEC,
         droop.SPEC,
+        *duck_moves.SPECS,
         stand.SPEC,
         set_light.SPEC,
         blink.SPEC,
@@ -70,6 +75,7 @@ CATALOG = {
         scheduler.SPEC,
         voice_session_live.SPEC,
         voice_session_realtime.SPEC,
+        walk.SPEC,
         idle_motion.SPEC,
     )
 }
