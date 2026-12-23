@@ -107,8 +107,6 @@ class BehaviorContext:
         receipt = self.get_run(run_id)
         if receipt["phase"] == Phase.TERMINATED:
             return receipt
-        if not self.runtime.plan.entries[receipt["name"]].spec.communication.allow_service_cancel:
-            raise ValueError("This task can only be cancelled directly")
         return deepcopy(self.runtime.cancel(run_id))
 
     def observations(self):

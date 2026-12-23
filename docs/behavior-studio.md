@@ -52,7 +52,9 @@ Profiles with `music_session` manage the receiver through the standard launch li
 
 ### Voice delegation
 
-Use Studio or the HTTP API to search, play, control and stop Spotify. The shipped profiles exclude these commands from voice delegation, and launch services cannot cancel music runs by ID. [Spotify's developer policy, section III.3](https://developer.spotify.com/policy) restricts assistant and voice control, including [private single-user projects](https://community.spotify.com/forum/en/discussion/7565489/personal-voice-assistant-to-play-spotify-in-my-car-policy-iii-3). The microphone can capture music during playback and sends audio to OpenAI while voice is running. Spoken replies stay muted during the speaker loan.
+Start music in Studio or ask Noodle to play a song or collection. Try "Play my liked songs", "Turn it down", "Pause the music", "Resume" or "Stop the music". Voice and Studio control the same playback session.
+
+The microphone can capture music during playback and sends audio to OpenAI while voice is running. Spoken replies stay muted during the speaker loan.
 
 ## Automatic behaviors and voice
 

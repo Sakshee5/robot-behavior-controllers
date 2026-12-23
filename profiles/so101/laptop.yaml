@@ -54,6 +54,9 @@ delegations:
       - shy
       - spin
       - stand
+      - search_music
+      - play_music
+      - control_music
   - source: scheduler
     targets: [point_at_object]
 

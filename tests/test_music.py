@@ -606,19 +606,9 @@ class MusicTests(LaptopTestCase):
         self.assertEqual(self.voice.phase, "RUNNING")
         return key
 
-    def test_service_cannot_stop_studio_playback_by_id(self):
-        key = self.play()
-        with self.assertRaisesRegex(ValueError, "cancelled directly"):
-            self.voice.handler.ctx.cancel_run(key)
-        self.assertEqual(self.rt.get(key)["status"], "RUNNING")
-        self.assertEqual(self.rt.cancel(key)["status"], "CANCELLED")
-
     def test_automatic_resume_cannot_borrow_with_the_original_request(self):
         key = self.pause_music()
-        # Exercise an authorized automatic service independently of voice permissions.
-        scheduler = self.rt.by_name("scheduler")
-        scheduler.entry.delegates.append("control_music")
-        ticket = scheduler.handler.ctx.request("control_music", {"action": "resume"}, "automatic")
+        ticket = self.voice.handler.ctx.request("control_music", {"action": "resume"}, "automatic")
         self.sample(.1)
         self.assertEqual(ticket.receipt()["reason"], "resume_requires_request")
         self.assertEqual(self.rt.get(key)["suspension_reason"], "voluntary")

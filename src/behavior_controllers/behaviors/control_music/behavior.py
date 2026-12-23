@@ -2,7 +2,6 @@
 
 from ...schema.behavior import (
     Behavior,
-    Communication,
     Concurrency,
     Execution,
     Interface,
@@ -28,7 +27,6 @@ SPEC = Behavior(
     "To stop it use cancel_run. "
     "For volume use an exact level or a signed delta (default to +10 for louder, -10 for quieter). "
     "Wait for completion.",
-    communication=Communication(allow_service_cancel=False),
     execution=Execution(handler=ControlMusic),
     dependencies=Dependencies(services=(MUSIC_SESSION,)),
     lifecycle=Lifecycle(preconditions=(

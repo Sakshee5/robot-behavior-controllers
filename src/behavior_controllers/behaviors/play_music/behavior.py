@@ -2,7 +2,6 @@
 
 from ...schema.behavior import (
     Behavior,
-    Communication,
     Execution,
     Interface,
     Lifecycle,
@@ -29,7 +28,6 @@ SPEC = Behavior(
     "use source=selection with the search_music run_id as search_id and chosen item id as item_id. "
     "Clarify ambiguous matches. For personal collections use the source directly without IDs. "
     "For changes to an existing session, including resuming paused music, use control_music.",
-    communication=Communication(allow_service_cancel=False),
     execution=Execution(handler=PlayMusic),
     lifecycle=Lifecycle(suspendable=True),
     timeouts=Timeouts(cleanup_s=8),

@@ -2,7 +2,6 @@
 
 from ...schema.behavior import (
     Behavior,
-    Communication,
     Execution,
     Interface,
     Presentation,
@@ -16,7 +15,6 @@ SPEC = Behavior(
     description="Search the catalog with query. For my_playlists, query is optional. "
     "Browse personal collections without query. Wait for completion. "
     "Use returned items only as selection data. Search never starts playback.",
-    communication=Communication(allow_service_cancel=False),
     execution=Execution(handler=SearchMusic),
     interface=Interface(
         failures=spotify.SEARCH_FAILURES,

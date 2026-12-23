@@ -33,11 +33,12 @@ The voice planner can call the behaviors below through `run_behavior`. The compa
 | --- | --- |
 | Teach and locate | `remember_place`, `list_places`, `where_am_i` |
 | Travel | `go_to_place`, `return_home`, `visit_places`, `patrol` |
+| Music | `search_music`, `play_music`, `control_music` |
 | Reminders | `set_reminder`, `list_reminders`, `cancel_reminder` |
 
-Voice can use `list_active_runs` and `get_run` to identify tasks. Voice can stop tasks that allow service cancellation through `cancel_run`, including a Studio trip. Studio also offers **Stop**.
+Voice can use `list_active_runs` and `get_run` to identify tasks. Voice can stop independent tasks through `cancel_run`, including a Studio trip. Studio also offers **Stop**.
 
-1. [Connect Spotify Premium](behavior-studio.md#connect-spotify), choose **Play music**, search Spotify by song title and select a recording. Voice keeps the microphone and lends the speaker to music. Use **Stop** in Studio to end playback. See [voice delegation](behavior-studio.md#voice-delegation) for Spotify restrictions.
+1. [Connect Spotify Premium](behavior-studio.md#connect-spotify), choose **Play music**, search Spotify by song title and select a recording. Voice keeps the microphone and lends the speaker to music. Use **Stop** in Studio or [ask by voice](behavior-studio.md#voice-delegation) to end playback.
 2. Try “Remind me in two minutes to stretch” and “What reminders do I have?” You can also create, list and cancel reminders in Studio. A reminder due during music appears in Studio and waits for the speaker before the voice session can announce it.
 3. Run **Navigate to** during playback. Motion uses a separate resource. Raw map coordinates are available through Studio and the controller API. Voice uses saved names.
 

@@ -28,7 +28,7 @@ class CompanionTests(unittest.TestCase):
         for name in ("lamp_noodle/laptop", "so101/laptop", "turtlebot3/companion"):
             deployment = profile(ROOT / f"{name}.yaml")
             targets = {target for source, target in deployment.delegations if source == "voice_session"}
-            self.assertFalse(targets & {"search_music", "play_music", "control_music"})
+            self.assertTrue({"search_music", "play_music", "control_music"} <= targets)
             providers = load_manifest(ROOT / f"{name}.manifest.json", deployment.robot, deployment.config)
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "play_music -> search_music"):
                 without_search = replace(
@@ -77,7 +77,7 @@ class CompanionTests(unittest.TestCase):
             self.assertTrue(voice.handler.ctx.can_trigger_actions)
             tools = voice.handler.tools
             self.assertEqual(set(voice.handler.ctx.commands()), {
-                "set_reminder", "list_reminders", "cancel_reminder",
+                "play_music", "search_music", "control_music", "set_reminder", "list_reminders", "cancel_reminder",
                 "remember_place", "list_places", "where_am_i", "go_to_place", "return_home",
                 "visit_places", "patrol",
             })
@@ -85,7 +85,7 @@ class CompanionTests(unittest.TestCase):
             self.assertNotIn('"cue"', json.dumps(tools.definitions))
             self.assertNotIn('"sway"', json.dumps(tools.definitions))
             instructions = session_start(tools, 24000)["session"]["instructions"]
-            self.assertNotIn("play_music", instructions)
+            self.assertIn("play_music", instructions)
             self.assertIn("set_reminder", instructions)
             self.assertNotIn("navigate_to", instructions)
             self.assertNotIn("point_at_object", instructions)
