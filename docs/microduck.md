@@ -1,10 +1,14 @@
 # Microduck in Behavior Studio
 
-The [sim profile](../profiles/microduck/sim.yaml) uses Pollen's local MuJoCo simulation, its pretrained policies and six community policies. It runs manual motions from Studio or the HTTP API. It needs no robot, training, webcam, microphone or API key.
+The [companion profile](../profiles/microduck/companion.yaml) runs Microduck in Pollen's local MuJoCo simulation with its pretrained policies and six community policies. Request actions by voice, in Studio or through the HTTP API.
 
 ## Run
 
-Use the separate [Microduck adapter](https://github.com/Sakshee5/microduck-adapter) checkout and follow its README for the one-time Linux setup. It installs the [runtime](https://github.com/pollen-robotics/microduck) and [simulation assets](https://github.com/pollen-robotics/microduck_rl) beside the adapter. The controller worktree only needs its usual locked environment. From this controller checkout, if the adapter is in your home directory, run
+Use the separate [Microduck adapter](https://github.com/Sakshee5/microduck-adapter) checkout and follow its README for the one-time Linux setup. It installs the [runtime](https://github.com/pollen-robotics/microduck) and [simulation assets](https://github.com/pollen-robotics/microduck_rl) beside the adapter. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file and select a working PulseAudio microphone and speakers.
+
+The `voice_session_live` service starts automatically and sends microphone audio to OpenAI, even with Studio closed. API charges can apply. Stop the launcher with Ctrl+C to end the session.
+
+From this controller checkout, if the adapter is in your home directory, run
 
 ```bash
 bash ~/microduck_adapter/studio.sh
@@ -49,21 +53,15 @@ The 13 native expressions play with a synchronized beak and voice. **Devastated*
 
 ## Talk to Microduck
 
-The [companion profile](../profiles/microduck/companion.yaml) adds the shared `voice_session_live` service. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file. Launch from this checkout with
-
-```bash
-DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh companion
-```
-
-Once the controller reports ready, speak directly to the laptop. The adapter opens the default PulseAudio microphone and speakers. As on TurtleBot, `voice_session_live` starts at launch and runs even with Studio closed. The controller sends microphone audio to OpenAI for the session and API charges can apply. Stop the launcher with Ctrl+C to end it. The viewer's **Sound** switch only affects native duck calls.
+Once the controller reports ready, speak directly to the laptop. The viewer's **Sound** switch only affects native duck calls.
 
 Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [Microduck prompt pair](../src/behavior_controllers/behaviors/helpers/voice/prompts/microduck) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
 
-If the duck cannot hear you, check `pactl info` on the adapter host. A default source of `auto_null.monitor` indicates a dummy device. Select a working microphone and output before launching. Use the default sim profile to run without audio or credentials.
+If the duck cannot hear you, check `pactl info` on the adapter host. A default source of `auto_null.monitor` indicates a dummy device. Select a working microphone and output before launching.
 
 ## Growing the same controller across embodiments
 
-Keep the robot, scene, sensor sources and conversational endpoint independently selectable. The companion profile adds voice separately so the manual simulator stays usable without audio devices, credentials or a model connection.
+Keep the robot, scene, sensor sources and conversational endpoint independently selectable.
 
 | Capability | Boundary to reuse | Microduck integration still needed |
 | --- | --- | --- |
@@ -94,10 +92,10 @@ Inspect `GET /api/v1/state` for the current policy, velocity request, applied ve
 
 ## Offline Explorer
 
-The [saved inventory](../profiles/microduck/sim.manifest.json) contains the operations and state stream. The viewer URL is available only with the live adapter.
+The [saved inventory](../profiles/microduck/companion.manifest.json) includes the duck's operations and state stream as well as laptop audio. Offline export opens no devices and needs no API key. The viewer URL is available only with the live adapter.
 
 ```bash
-uv run --locked python scripts/render_behavior_diagram.py microduck/sim
+uv run --locked python scripts/render_behavior_diagram.py microduck/companion
 ```
 
 Run the optional provider contract tests with both local packages installed in a temporary environment.

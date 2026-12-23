@@ -271,7 +271,7 @@ Choose a profile explicitly. Explorer reads the adjacent `<config>.manifest.json
 ```powershell
 uv run python scripts/render_behavior_diagram.py lamp_noodle/laptop
 uv run python scripts/render_behavior_diagram.py so101/laptop
-uv run python scripts/render_behavior_diagram.py microduck/sim
+uv run python scripts/render_behavior_diagram.py microduck/companion
 uv run python scripts/render_behavior_diagram.py turtlebot3/companion
 ```
 

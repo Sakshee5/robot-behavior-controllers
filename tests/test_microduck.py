@@ -16,7 +16,7 @@ from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.voice_session_live.live import session_start
 from behavior_controllers.behaviors.helpers.voice.tool_definitions import definitions
-from behavior_controllers.deployment import build, plan_from_profile
+from behavior_controllers.deployment import build
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.schema.dependencies import operation, stream
@@ -25,9 +25,27 @@ from helpers import PROFILES
 from test_adapter_contract import ProviderContract
 
 
+COMPANION = PROFILES / "microduck/companion.yaml"
+
+
+def companion_fixture():
+    plan, _ = build(COMPANION, robot_port=None)
+    plan.robot = "duck_voice_fixture"
+    for key, manifest in plan.manifests.items():
+        device = Mock(spec_set=["describe", "open", "latest", "read_since", "start"])
+        device.describe.return_value = manifest
+        device.open.return_value = nullcontext(device)
+        plan.providers[key] = device
+    plan.providers["duck"].latest.return_value = (0, {})
+    laptop = plan.providers["laptop"]
+    laptop.read_since.return_value = (1, ())
+    laptop.start.return_value.poll.return_value = {"status": "running"}
+    return plan, laptop
+
+
 class MicroduckTests(TestCase):
-    def test_sim_motion_and_interrupts(self):
-        plan, factory = build(PROFILES / "microduck/sim.yaml", robot_port=None)
+    def test_motion_and_interrupts(self):
+        plan, factory = build(COMPANION, robot_port=None)
         self.assertIsNone(factory)
         self.assertEqual(plan.state_stream, ("duck", "duck.state"))
         entries = plan.entries
@@ -36,7 +54,7 @@ class MicroduckTests(TestCase):
                        "mmh", "mock", "no", "sad", "yes", "yes_fast"}
         moves = {"sit", "stand", "neutral", "excited", "flamingo", "running", "mad_spin", "moonwalk",
                  "polite_bow", "kick_left", "kick_right", "ground_pick"}
-        self.assertEqual(set(entries), moves | expressions | {"walk"})
+        self.assertEqual(set(entries), moves | expressions | {"walk", "voice_session_live"})
         for name in expressions:
             self.assertEqual(entries[name].resources.required,
                              {"duck.head": "write", "duck.legs": "write", "duck.voice": "write"})
@@ -48,12 +66,14 @@ class MicroduckTests(TestCase):
 
     def test_planner_receives_profile_cues_without_changing_shared_specs(self):
         original = CATALOG["excited"].description
-        plan, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
-        tools = definitions({name: entry.spec for name, entry in plan.entries.items()})
+        plan, _ = build(COMPANION, robot_port=None)
+        actions = plan.describe()["behaviors"]["voice_session_live"]["communication"]["delegates"]
+        self.assertEqual(set(actions), set(plan.entries) - {"voice_session_live"})
+        tools = definitions({name: plan.entries[name].spec for name in actions})
         variants = tools["run_behavior"]["parameters"]["anyOf"]
         cues = {v["properties"]["name"]["enum"][0]: v["properties"]["name"]["description"]
                 for v in variants}
-        self.assertEqual(set(cues), set(plan.entries))
+        self.assertEqual(set(cues), set(actions))
         self.assertTrue(all(cues.values()))
         self.assertIn("hops", cues["excited"])
         self.assertIn("feet down", cues["cheer"])
@@ -63,41 +83,21 @@ class MicroduckTests(TestCase):
 
     def test_descriptions_require_enabled_names_and_nonempty_text(self):
         with TemporaryDirectory() as folder:
-            path = Path(folder) / "microduck" / "sim.yaml"
+            path = Path(folder) / "microduck" / COMPANION.name
             path.parent.mkdir()
             for value in ("[]", "{laugh: hello}", "{sit: 5}", "{sit: ' '}"):
                 path.write_text(f"behaviors: [sit]\ndescriptions: {value}\n")
                 with self.assertRaisesRegex(ValueError, "descriptions"):
                     profile(path)
 
-    def test_companion_delegates_the_same_actions_and_cues(self):
-        manual, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
-        plan, _ = build(PROFILES / "microduck/companion.yaml", robot_port=None)
-        actions = plan.describe()["behaviors"]["voice_session_live"]["communication"]["delegates"]
-        self.assertEqual(set(actions), set(manual.entries))
-        self.assertEqual(set(plan.entries), set(manual.entries) | {"voice_session_live"})
-        for name in actions:
-            self.assertEqual(plan.entries[name].spec.description, manual.entries[name].spec.description)
+    def test_companion_requires_laptop_audio(self):
+        plan, _ = build(COMPANION, robot_port=None)
         self.assertEqual(plan.entries["voice_session_live"].resources.required,
                          {"audio.input": "read", "audio.output": "write"})
 
-    def companion(self):
-        plan, _ = build(PROFILES / "microduck/companion.yaml", robot_port=None)
-        plan.robot = "duck_voice_fixture"
-        for key, manifest in plan.manifests.items():
-            device = Mock(spec_set=["describe", "open", "latest", "read_since", "start"])
-            device.describe.return_value = manifest
-            device.open.return_value = nullcontext(device)
-            plan.providers[key] = device
-        plan.providers["duck"].latest.return_value = (0, {})
-        laptop = plan.providers["laptop"]
-        laptop.read_since.return_value = (1, ())
-        laptop.start.return_value.poll.return_value = {"status": "running"}
-        return plan, laptop
-
     @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
     def test_companion_starts_voice_without_studio(self, worker):
-        plan, laptop = self.companion()
+        plan, laptop = companion_fixture()
         with Runtime(plan, None) as runtime:
             self.assertTrue(runtime.ready)
             worker.return_value.start.assert_called_once()
@@ -114,7 +114,7 @@ class MicroduckTests(TestCase):
 
     @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
     def test_telemetry_blocks_motion_before_acquisition_and_recovers(self, worker):
-        plan, laptop = self.companion()
+        plan, laptop = companion_fixture()
         duck = plan.providers["duck"]
         duck.latest.side_effect = RuntimeError("state link lost")
         with Runtime(plan, None) as rt:
@@ -155,7 +155,7 @@ class MicroduckTests(TestCase):
 
     @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
     def test_cancelling_a_committed_action_keeps_claims_and_services_running(self, worker):
-        plan, laptop = self.companion()
+        plan, laptop = companion_fixture()
         handle = plan.providers["duck"].start.return_value
         handle.poll.return_value = {"status": "running", "committed": True}
         now = 0
@@ -180,15 +180,10 @@ class MicroduckTests(TestCase):
                     self.assertTrue(rt.ready)
             worker.return_value.close.assert_not_called()
 
-    def test_stalled_commitment_faults_at_the_cleanup_deadline(self):
-        plan, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
-        plan.robot = "duck_deadline_fixture"
-        device = Mock(spec_set=["describe", "open", "latest", "start"])
-        device.describe.return_value = plan.manifests["duck"]
-        device.open.return_value = nullcontext(device)
-        device.latest.return_value = (0, {})
-        device.start.return_value.poll.return_value = {"status": "running", "committed": True}
-        plan.providers["duck"] = device
+    @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
+    def test_stalled_commitment_faults_at_the_cleanup_deadline(self, worker):
+        plan, _ = companion_fixture()
+        plan.providers["duck"].start.return_value.poll.return_value = {"status": "running", "committed": True}
         now = 0
         with Runtime(plan, None, clock=lambda: now) as rt:
             key = rt.start("cheer")["run_id"]
@@ -200,8 +195,8 @@ class MicroduckTests(TestCase):
             self.assertFalse(rt.ready)
             self.assertEqual(rt.health, "ASSISTANCE_REQUIRED")
 
-    def test_walk_form_uses_sim_limits(self):
-        plan, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
+    def test_walk_form_validates_direction_and_duration(self):
+        plan, _ = build(COMPANION, robot_port=None)
         schema = plan.entries["walk"].spec.interface.arguments
         self.assertEqual(schemas.validate_payload(schema, {}, defaults=True),
                          {"direction": "forward", "duration_s": 3})
@@ -227,14 +222,10 @@ class DuckContractTests(ProviderContract, TestCase):
         }
         return DuckProvider(connection=lambda: nullcontext(lambda: robot))
 
-    def test_inventory_matches_offline_profile(self):
-        plan, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
-        self.assertEqual(plan.manifests["duck"], self.make_provider().describe())
-
-    def test_interruption_waits_for_committed_hop_but_cancels_preparation(self):
-        provider = self.make_provider()
-        plan, _ = plan_from_profile(profile(PROFILES / "microduck/sim.yaml"), [provider])
-        plan.robot = "duck_policy_fixture"
+    @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
+    def test_interruption_waits_for_committed_hop_but_cancels_preparation(self, worker):
+        plan, _ = companion_fixture()
+        plan.providers["duck"] = self.make_provider()
         with Runtime(plan, None) as rt:
             robot = rt.sessions["duck"].current()
             first = rt.start("excited")["run_id"]
@@ -258,6 +249,6 @@ class DuckContractTests(ProviderContract, TestCase):
     def test_companion_inventory(self):
         from microduck_adapter.audio import AudioProvider
 
-        plan, _ = build(PROFILES / "microduck/companion.yaml", robot_port=None)
+        plan, _ = build(COMPANION, robot_port=None)
         self.assertEqual(plan.manifests, {"duck": self.make_provider().describe(),
                                          "laptop": AudioProvider().describe()})
