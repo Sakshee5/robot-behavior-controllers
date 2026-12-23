@@ -36,12 +36,12 @@ The adapter separately subscribes to `robot.state`. A stale or disconnected stre
 
 ## Give the duck a reaction
 
-Click **Sound off** inside the simulator to enable browser playback. Leave it off if you already hear the duck through the simulator host. Hover over an action in Studio to see its cue. Try **Curious chirp**, **Yes fast**, **Laugh** and **Cheer**, one at a time.
+Click **Sound off** inside the simulator to enable browser playback. Leave it off if you already hear the duck through the simulator host. Hover over an action in Studio to see its cue. Try **Curious chirp**, **Nod fast**, **Laugh** and **Cheer**, one at a time.
 
 | Situation | Behaviors |
 | --- | --- |
-| Explore a surprising idea or think it over | Curious chirp, Mmh |
-| Agree, eagerly accept or decline | Yes, Yes fast, No |
+| Explore a surprising idea or think it over | Curious chirp, Ponder |
+| Agree, eagerly accept or decline | Nod, Nod fast, Shake head |
 | Share a joke or celebrate | Laugh, Cheer for a happy call, Happy hop for jumps |
 | Act out a character during a game | Angry, Defiant, Impatient, Mock |
 | React to a small loss or stage a dramatic defeat | Sad, Devastated |

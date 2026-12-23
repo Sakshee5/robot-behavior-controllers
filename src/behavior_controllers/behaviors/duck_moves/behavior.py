@@ -37,11 +37,12 @@ SPECS = (
     expression("curious_chirp", "Tilt the head and chirp to show curiosity or surprise. "
                "This expression cannot inspect an object."),
     expression("laugh", "Laugh along with a joke or shared silliness. Avoid laughing at someone's mistake or distress."),
-    expression("yes", "Give a measured nod to signal genuine agreement or answer a known yes. "
+    expression("nod", "Give a measured nod to signal genuine agreement or confirm a known fact. "
                "Never imply that a pending task succeeded."),
-    expression("yes_fast", "Nod eagerly to accept a fun invitation or show enthusiastic agreement."),
-    expression("no", "Shake the head for a clear negative answer or a playful refusal. Use mmh for uncertainty."),
-    expression("mmh", "Pause with a thoughtful murmur when weighing an idea or considering a choice."),
+    expression("nod_fast", "Nod eagerly to accept a fun invitation or show enthusiastic agreement."),
+    expression("shake_head", "Shake the head for a clear negative answer or a playful refusal. "
+               "Use ponder for uncertainty."),
+    expression("ponder", "Pause with a thoughtful murmur when weighing an idea or considering a choice."),
     expression("sad", "Droop and give a soft lament for a small disappointment. Finish standing."),
     expression("devastated", "Sit down with a long dramatic wail for an explicitly theatrical defeat. "
                "Stay seated until Stand. Avoid this during real distress."),

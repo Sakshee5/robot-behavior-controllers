@@ -15,10 +15,10 @@ behaviors:
   - cheer
   - curious_chirp
   - laugh
-  - "yes"
-  - yes_fast
-  - "no"
-  - mmh
+  - nod
+  - nod_fast
+  - shake_head
+  - ponder
   - sad
   - devastated
   - impatient
@@ -51,10 +51,10 @@ delegations:
       - cheer
       - curious_chirp
       - laugh
-      - "yes"
-      - yes_fast
-      - "no"
-      - mmh
+      - nod
+      - nod_fast
+      - shake_head
+      - ponder
       - sad
       - devastated
       - impatient

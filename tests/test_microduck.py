@@ -48,7 +48,7 @@ class MicroduckTests(TestCase):
         entries = plan.entries
         self.assertEqual(entries["walk"].resources.required, {"duck.legs": "write"})
         expressions = {"angry", "cheer", "curious_chirp", "defiant", "devastated", "impatient", "laugh",
-                       "mmh", "mock", "no", "sad", "yes", "yes_fast"}
+                       "mock", "nod", "nod_fast", "ponder", "sad", "shake_head"}
         moves = {"sit", "stand", "neutral", "happy_hop", "flamingo", "running", "mad_spin", "moonwalk",
                  "polite_bow", "kick_left", "kick_right", "ground_pick"}
         self.assertEqual(set(entries), moves | expressions | {"walk", "voice_session_live"})

@@ -212,15 +212,6 @@
             "duck.voice": "write"
           }
         },
-        "mmh": {
-          "input": "empty.v1",
-          "output": "playback.v1",
-          "claims": {
-            "duck.head": "write",
-            "duck.legs": "write",
-            "duck.voice": "write"
-          }
-        },
         "mock": {
           "input": "empty.v1",
           "output": "playback.v1",
@@ -230,7 +221,25 @@
             "duck.voice": "write"
           }
         },
-        "no": {
+        "nod": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "nod_fast": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write",
+            "duck.voice": "write"
+          }
+        },
+        "ponder": {
           "input": "empty.v1",
           "output": "playback.v1",
           "claims": {
@@ -248,16 +257,7 @@
             "duck.voice": "write"
           }
         },
-        "yes": {
-          "input": "empty.v1",
-          "output": "playback.v1",
-          "claims": {
-            "duck.head": "write",
-            "duck.legs": "write",
-            "duck.voice": "write"
-          }
-        },
-        "yes_fast": {
+        "shake_head": {
           "input": "empty.v1",
           "output": "playback.v1",
           "claims": {
