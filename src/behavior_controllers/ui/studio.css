@@ -159,9 +159,6 @@ iframe,.surface img { border:0; width:100%; height:100%; position:absolute; inse
 .stop svg { width:11px;height:11px; fill:currentColor }
 .stop { float:right; margin:14px 0 0 8px }
 .entry:has(.stop) .badge { display:none }
-#workspace.controls-only { display:block; overflow:auto }
-.controls-only #trace { height:100%; border:0 }
-main:has(.controls-only) { width:min(100%,950px); margin:auto }
 #workspace[data-focus] #trace, [data-focus="primary"] #secondary,[data-focus="secondary"] #primary { display:none }
 #workspace[data-focus] { grid-template-columns:100%; grid-template-rows:100% }
 #workspace[data-focus] .visualization { grid-area:1/1 }
@@ -223,7 +220,8 @@ a { color:var(--gold) }
   #primary .bar { padding:10px 13px }
   #workspace:not([data-focus]) #secondary { grid-area:2/1; border:0 }
   #workspace:not([data-focus]) #trace { grid-area:3/1; border-left:0; min-height:240px }
-  #workspace.controls-only #trace { height:auto }
+  #workspace.controls-only { display:block }
+  #workspace.controls-only #trace { border:0 }
   #feed { overflow:visible }
 }
 @media (max-width:410px) {

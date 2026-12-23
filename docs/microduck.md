@@ -8,6 +8,8 @@ Follow the [Microduck adapter setup](https://github.com/Sakshee5/microduck-adapt
 
 The `voice_session_live` service starts automatically and sends microphone audio to OpenAI, even with Studio closed. API charges can apply. Stop the launcher with Ctrl+C to end the session.
 
+The launcher opens a native MuJoCo window by default. Use Studio for controls and the behavior trace. To run without graphics, set `DUCK_SIM_VIEWER=0` on the launcher command. Closing the native window stops the simulated body. Use Ctrl+C in the terminals to shut everything down.
+
 ### Windows controller with WSL simulation
 
 In an Ubuntu terminal, start the simulation and adapter. These examples assume the adapter lives in your Linux home directory.
@@ -24,7 +26,7 @@ uv run --locked behaviors serve microduck/companion
 
 After the controller prints `READY microduck`, open [Studio](http://127.0.0.1:8765/). Stop the Windows controller with Ctrl+C first, then stop the WSL launcher with Ctrl+C. To check connectivity without starting voice, use `uv run --locked behaviors check microduck/companion` in place of `serve`.
 
-Both connections use localhost. Windows reaches the WSL adapter on port 8764 and the embedded viewer on 8766. A controller and browser on another computer need forwarding for both ports. The API key and controller data belong on the controller host. Audio stays with the adapter.
+Windows reaches the WSL adapter on localhost port 8764. A controller on another computer needs forwarding for that port. MuJoCo displays on the simulator host through WSLg. The API key and controller data belong on the controller host. Audio stays with the adapter.
 
 ### Linux controller and simulator together
 
@@ -34,29 +36,35 @@ From the configured Linux controller checkout, run
 bash ~/microduck_adapter/studio.sh
 ```
 
-Wait for `READY microduck`, then open [Studio](http://127.0.0.1:8765/) or [Explorer](http://127.0.0.1:8765/explorer). Drag the simulator to orbit, scroll to zoom and double-click to reset the view. Press Ctrl+C in the launcher terminal to stop the session.
+Wait for `READY microduck`, then open [Studio](http://127.0.0.1:8765/) or [Explorer](http://127.0.0.1:8765/explorer). Press Ctrl+C in the launcher terminal to stop the session.
 
 ## Explore the apartment
 
-Use the same controller profile and select the scene when launching the simulator. For the Windows controller, append `companion --adapter-only` to the WSL command below.
+Keep the same controller profile and select the scene at launch. For the Windows controller, use this command in WSL.
+
+```bash
+DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh companion --adapter-only
+```
+
+For a Linux controller in the same environment, run
 
 ```bash
 DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh
 ```
 
-The first apartment launch downloads [Pollen's original six-room layout](https://github.com/pollen-robotics/microduck_rl/blob/96a6d9b4b4947d7d96ab5957dfef2029bbb77a73/src/mjlab_microduck/robot/microduck/apartment.xml). The adapter combines its static walls, floors and furniture with the current robot model. Loose objects are omitted because the viewer receives only the duck's pose. The overhead marker shows the simulator's position. It does not measure localization accuracy. The duck can hit furniture, drift or fall near stairs. Use short walks here and the flat floor for gait tests.
+The first apartment launch downloads [Pollen's original six-room layout](https://github.com/pollen-robotics/microduck_rl/blob/96a6d9b4b4947d7d96ab5957dfef2029bbb77a73/src/mjlab_microduck/robot/microduck/apartment.xml). The adapter combines its static walls, floors and furniture with the current robot model. The scene omits loose objects to preserve the robot's keyframes. The duck can hit furniture, drift or fall near stairs. Use short walks here and the flat floor for gait tests.
 
-Choose **Orbit** to follow the duck, **Overhead** to see the layout, **Head view** for a reconstructed first-person view or **Depth** for the simulated 8×8 time-of-flight readings in metres. The depth grid reads the body simulator directly. These views are for inspection. The duck state stream carries motion feedback.
+Use the mouse in the MuJoCo window to orbit and zoom. The duck state stream supplies motion feedback to Studio.
 
-## When the viewer moves without a run
+## When the duck moves without a run
 
-The viewer reads MuJoCo directly. Pollen's `robotd` balances at zero commanded velocity, looks around and yawns between requests. The policy label `walk` also means standing balance. Check the velocity and active runs before interpreting it as travel.
+Pollen's `robotd` balances at zero commanded velocity, looks around and yawns between requests. The policy label `walk` also means standing balance. Check the velocity and active runs before interpreting it as travel.
 
 The adapter separately subscribes to `robot.state`. A stale or disconnected stream blocks new motion requests from Studio, voice and the API before acquisition. Voice can still answer questions. The adapter reopens both sockets and waits for fresh feedback. A motion interrupted by connection loss stays bound to the old session and fails. It is never replayed. Check the current posture before repeating it, since a native expression or skill already sent to the daemon may still finish.
 
 ## Give the duck a reaction
 
-Click **Sound off** inside the simulator to enable browser playback. Leave it off if you already hear the duck through the simulator host. Hover over an action in Studio to see its cue. Try **Curious chirp**, **Nod fast**, **Laugh** and **Cheer**, one at a time.
+Hover over an action in Studio to see its cue. Try **Curious chirp**, **Nod fast**, **Laugh** and **Cheer**, one at a time.
 
 | Situation | Behaviors |
 | --- | --- |
@@ -73,7 +81,7 @@ The 13 native expressions play with a synchronized beak and voice. **Devastated*
 
 ## Talk to Microduck
 
-Once the controller reports ready, speak directly to the laptop. The viewer's **Sound** switch only affects native duck calls.
+Once the controller reports ready, speak directly to the laptop. The simulator handles native duck calls separately from conversational speech.
 
 Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [expressive prompt set](../src/behavior_controllers/behaviors/helpers/voice/prompts/expressive) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
 
@@ -114,7 +122,7 @@ Inspect `GET /api/v1/state` for the current policy, velocity request, applied ve
 
 ## Offline Explorer
 
-The [saved inventory](../profiles/microduck/companion.manifest.json) includes the duck's operations and state stream as well as laptop audio. Offline export opens no devices and needs no API key. The viewer URL is available only with the live adapter.
+The [saved inventory](../profiles/microduck/companion.manifest.json) includes the duck's operations and state stream as well as laptop audio. Offline export opens no devices and needs no API key.
 
 ```bash
 uv run --locked python scripts/render_behavior_diagram.py microduck/companion
