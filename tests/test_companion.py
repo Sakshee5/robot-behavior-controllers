@@ -75,7 +75,7 @@ class CompanionTests(unittest.TestCase):
             self.assertTrue(voice.handler.ctx.can_trigger_actions)
             tools = voice.handler.tools
             self.assertEqual(set(voice.handler.ctx.commands()), {
-                "play_music", "search_music", "set_reminder", "list_reminders", "cancel_reminder",
+                "play_music", "search_music", "control_music", "set_reminder", "list_reminders", "cancel_reminder",
                 "remember_place", "list_places", "where_am_i", "go_to_place", "return_home",
                 "visit_places", "patrol",
             })

@@ -106,6 +106,25 @@ class OptionalTests(unittest.TestCase):
         self.addCleanup(rt.close)
         return rt
 
+    def test_voluntary_suspension_cancels_optional_work_and_preserves_handler(self):
+        rt = self.runtime(replace(BACKGROUND, lifecycle=Lifecycle(suspendable=True)), FOREGROUND)
+        key = rt.start("background")["run_id"]
+        handler = rt.by_name("background").handler
+        handler.poll = Mock(return_value=None)  # Monitor without requesting the effect again.
+        handler.ctx.suspend()
+        self.handles["move"].cancel.assert_called_once()
+        self.handles["main"].cancel.assert_called_once()
+        self.assertEqual(rt.get(key)["resources"]["held"], {})
+        with self.assertRaisesRegex(BehaviorFailure, "operation_outside_execution"):
+            handler.ctx.try_start("move", {})
+        other = rt.start("foreground")["run_id"]
+        handler.poll.assert_called_once()
+        self.assertEqual(rt.get(other)["phase"], "RUNNING")
+        handler.close = Mock()
+        self.assertEqual(rt.cancel(key)["status"], "CANCELLED")
+        handler.close.assert_called_once()
+        self.assertEqual(rt.get(other)["resources"]["held"], {MOTION: "write"})
+
     def test_plan_separates_claims_and_explorer_explains_them(self):
         plan = self.plan(BACKGROUND, SCHEDULER, IDLE)
         spec = plan.describe()["behaviors"]["background"]
@@ -828,7 +847,7 @@ class OptionalTests(unittest.TestCase):
         self.assertEqual(rt.get(first["run_id"])["resources"]["optional_held"], ["move"])
         self.handles["move"].cancel.assert_not_called()
 
-    def test_exits_cannot_depend_on_lent_resources_even_through_nested_children(self):
+    def test_exits_cannot_depend_on_released_resources_even_through_nested_children(self):
         leaf = actor("leaf", "main", activation=Activation(triggers=(CHILD,)))
         tree = Behavior(
             name="tree",
@@ -845,6 +864,9 @@ class OptionalTests(unittest.TestCase):
                 )
                 with self.subTest(optional=optional, phase=phase), self.assertRaisesRegex(ValueError, phase):
                     self.plan(owner, tree, leaf, actor("other", "main"), loans=(Loan("owner", "other"),))
+                suspendable = replace(owner, lifecycle=replace(owner.lifecycle, suspendable=True))
+                with self.subTest(optional=optional, phase=phase), self.assertRaisesRegex(ValueError, f"suspendable.*{phase}"):
+                    self.plan(suspendable, tree, leaf)
 
     def test_no_return_callback_or_resurrection_during_unrelated_cleanup(self):
         child = actor("child", "lamp", activation=Activation(triggers=(CHILD,)))

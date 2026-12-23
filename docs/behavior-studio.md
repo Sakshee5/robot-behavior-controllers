@@ -22,7 +22,7 @@ Place one bottle in view. Open **Follow object**, select `bottle` and start foll
 
 ## Music
 
-Studio uses [search_music and play_music](api.md#music-requests). The Web API reads catalog and library data. [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) handles audio on the controller computer, including when the browser is closed.
+Studio uses [search_music, play_music and control_music](api.md#music-requests). The Web API reads catalog and library data. [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) handles audio on the controller computer, including when the browser is closed.
 
 ### Connect Spotify
 
@@ -46,11 +46,13 @@ Only `behaviors serve` with `play_music` enabled manages the receiver. Search al
 - Choose **Track**, **Album**, **Artist** or **Playlist**, enter a query, then select a result. **My playlists** can browse saved playlists or filter by name. Availability depends on the Spotify account and catalog.
 - Choose **Liked**, **Top tracks** or **Recently played** for direct playback. Pick the number of songs and, for top tracks, the period. Shuffle rearranges this batch. Duplicate tracks count once.
 - Set repeat, shuffle and optional volume before playing. Blank volume keeps the current level. **Sway when free** appears only when the robot supports it.
-- **Stop search** cancels lookup. **Stop** pauses the session. A manual pause, transfer or change outside the selection ends the run. A queued song may remain in Spotify. Turn off Spotify autoplay and clear any existing queue when you want silence after the selection.
+- Choose **Control music** under **Music**. For **Volume**, enter a percentage or a signed change. For example, `-10` lowers a song from 45% to 35%. **Seek** takes a position in seconds. **Restart** goes back to the beginning of this track.
+- **Pause** stops music and sway. You can talk with the robot and hear its replies. **Resume** borrows the speaker again and continues the same song from the paused position. If a dance is using the speaker, wait until it finishes and resume again. Use **Next** or **Previous** while playing a collection, album or playlist.
+- **Stop search** cancels lookup. **Stop** on the playback run ends the session. Pausing externally in Spotify, transferring devices or changing to a different selection also ends the run. A queued song may remain in Spotify. Turn off Spotify autoplay and clear any existing queue when you want silence after the selection.
 
 ### Voice delegation
 
-The profiles expose both behaviors to voice. [Spotify's developer policy, section III.3](https://developer.spotify.com/policy) restricts assistant and voice control, including [private single-user projects](https://community.spotify.com/forum/en/discussion/7565489/personal-voice-assistant-to-play-spotify-in-my-car-policy-iii-3). Soloist has no confirmed exemption. To disable voice access to these actions, remove them from `voice_session` delegation targets. The microphone can capture music during playback and sends audio to OpenAI while voice is running. Spoken replies stay muted during the speaker loan.
+The profiles expose all three music behaviors to voice. The planner uses a 10-point step for “turn it up” or “turn it down” when no amount is given. [Spotify's developer policy, section III.3](https://developer.spotify.com/policy) restricts assistant and voice control, including [private single-user projects](https://community.spotify.com/forum/en/discussion/7565489/personal-voice-assistant-to-play-spotify-in-my-car-policy-iii-3). Soloist has no confirmed exemption. To disable voice access to these actions, remove them from `voice_session` delegation targets. The microphone can capture music during playback and sends audio to OpenAI while voice is running. Spoken replies stay muted during the speaker loan.
 
 ## Automatic behaviors and voice
 

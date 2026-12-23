@@ -30,12 +30,28 @@ SEARCH_FAILURES = {
     "music_worker_stopped": "The music worker exited without a response.",
 }
 
-FAILURES = {
-    **SEARCH_FAILURES,
+SOLOIST_FAILURES = {
     "soloist_offline": "Check Soloist setup and restart the controller. External receivers need --ws 127.0.0.1:0.",
     "soloist_unpaired": "Select the Soloist speaker in Spotify Connect to pair it.",
     "soloist_rejected": "Soloist rejected a playback command.",
-    "soloist_timeout": "Soloist did not confirm playback in time.",
+    "soloist_timeout": "Soloist did not confirm the command in time.",
+}
+
+CONTROL_FAILURES = {
+    **SOLOIST_FAILURES,
+    "invalid_spotify_response": SEARCH_FAILURES["invalid_spotify_response"],
+    "spotify_unavailable": SEARCH_FAILURES["spotify_unavailable"],
+    "music_not_playing": "No music is currently playing on the local receiver.",
+    "track_unavailable": "There is no track in that direction in this selection.",
+    "music_paused": "Resume playback before changing tracks.",
+    "volume_unavailable": "Could not read the current music volume.",
+    "control_busy": "A previous music command is still pending.",
+    "music_worker_stopped": SEARCH_FAILURES["music_worker_stopped"],
+}
+
+FAILURES = {
+    **SEARCH_FAILURES,
+    **SOLOIST_FAILURES,
     "empty_collection": "No playable tracks were found in that collection.",
 }
 

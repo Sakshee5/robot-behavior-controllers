@@ -160,6 +160,14 @@ class OptionalFeaturesTests(unittest.TestCase):
             runtime.tick()
             self.assertEqual(run["resources"]["held"], {"speaker": "write"})
             self.assertEqual(runtime.get(run["run_id"])["status"], "RUNNING")
+            player = runtime.by_name("play_music").handler
+            player.worker.read.return_value = ("user_paused", None)
+            runtime.tick()
+            paused = runtime.get(run["run_id"])
+            self.assertEqual(paused["suspension_reason"], "voluntary")
+            self.assertEqual(paused["resources"]["held"], {})
+            player.control({"action": "resume"})
+            self.assertEqual(runtime.get(run["run_id"])["resources"]["held"], {"speaker": "write"})
             speaker.start.assert_not_called()
         broken = device("motor", "axis", operations={
             "sway": {"input": schemas.EMPTY, "output": "wrong", "claims": {"axis": "write"}}})

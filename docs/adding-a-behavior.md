@@ -202,6 +202,8 @@ Only enabled behaviors can receive profile settings. Each supplied value replace
 
 ### Choose when to check preconditions
 
+Set `lifecycle=Lifecycle(suspendable=True)` if the handler needs to pause in place, release all reservations and later resume the same run. See [voluntary suspension](behavior-contract.md#voluntary-suspension) for eligibility and the context methods. Ordinary loans work with the default `False`.
+
 Use one `lifecycle.preconditions` tuple. By default a predicate sees the handler just after `prepare(arguments)`. Save a snapshot there if several checks and the reuse key must refer to the same observation. A false predicate fails the request before it can displace another run. Use `check_at=("before_execution",)` for checks that need the reservation or the result of a setup step.
 
 ```python

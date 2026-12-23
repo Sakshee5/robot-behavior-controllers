@@ -26,6 +26,7 @@ behaviors:
   - idle_motion
   - play_music
   - search_music
+  - control_music
   - point_at_object
   - rest
   - set_reminder
@@ -66,6 +67,7 @@ delegations:
       - stand
       - search_music
       - play_music
+      - control_music
   - source: scheduler
     targets: [point_at_object]
 

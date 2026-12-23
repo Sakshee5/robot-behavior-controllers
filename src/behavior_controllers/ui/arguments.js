@@ -105,6 +105,29 @@ function fields(parent, schema, defaults = {}) {
   };
 }
 
+function musicControls(container, spec) {
+  const props = spec.interface.arguments.properties;
+  const action = field(container, 'action', props.action, true, 'volume');
+  const options = document.createElement('div');
+  container.append(options);
+  const selector = container.querySelector('select');
+  let readOptions;
+  selector.onchange = () => {
+    options.replaceChildren();
+    if (action() === 'volume') {
+      readOptions = fields(options, {
+        properties:{volume:props.volume, delta:props.delta},
+        minProperties:1, not:{required:['volume','delta']},
+      });
+    } else if (action() === 'seek') {
+      const position = field(options, 'position_s', props.position_s, true);
+      readOptions = () => ({position_s:position()});
+    } else readOptions = () => ({});
+  };
+  selector.onchange();
+  return () => ({action:action(), ...readOptions()});
+}
+
 function reminderFields(container, spec) {
   const readMessage = field(container, 'message', spec.interface.arguments.properties.message, true);
   const readKind = field(container, 'schedule', {enum:['once','interval','daily']}, true, 'interval');
@@ -144,6 +167,7 @@ export function configure(spec, run) {
   container.replaceChildren();
   let read;
   if (spec.presentation?.form === 'reminder') read = reminderFields(container, spec);
+  else if (spec.presentation?.form === 'music_controls') read = musicControls(container, spec);
   else if (spec.presentation?.form === 'nap') {
     const minutes = field(container, 'minutes', {type:'integer', minimum:1, maximum:1440}, true, 15);
     read = () => ({mode:'nap', duration_s:minutes() * 60});

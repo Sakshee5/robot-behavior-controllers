@@ -70,7 +70,7 @@ Pass all fields by keyword, including `name`. Every behavior declares `name` and
 | `communication` | `provides` identifies a launch service's live output schema. `emits` maps event names to payload schemas. `listens` delivers events to an active ongoing handler. Launch services may declare `controls_runs` to inspect and cancel independent runs. The resolved `delegates` list comes from the controller profile. |
 | `resources.policy` | Choose whether to wait for busy resources and whether to yield to optional effects. Resolution adds claims and permissions. |
 | `concurrency` | `policy` handles duplicate starts. `max_instances` limits simultaneous runs of the same behavior. Defaults are `reject` and one instance. |
-| `lifecycle` | `preconditions`, `invariants` and `postconditions` are tuples of named predicates. `setup`, `cleanup` and `recovery` can call child behaviors with either main implementation. |
+| `lifecycle` | `preconditions`, `invariants` and `postconditions` are tuples of named predicates. `setup`, `cleanup` and `recovery` can call child behaviors with either main implementation. `suspendable` enables [voluntary suspension](#voluntary-suspension) and defaults to `False`. |
 | `timeouts` | `ready_s` bounds startup. `execution_s` measures from run creation and defaults to no deadline. `acquisition_s`, `cleanup_s` and `recovery_s` default to five seconds each. |
 | `presentation` | Optional `title`, `icon` and `group` for Studio and Explorer. `form` selects a specialized Studio input form. |
 
@@ -105,7 +105,7 @@ The resolver removes unsupported fields and strips the annotations from supporte
 
 Each precondition runs once per selected checkpoint, in declaration order within that phase. The first failure stops the run. By default the controller checks preconditions in `VALIDATING`, after `prepare()` and before reuse, replacement, interruption or resource acquisition. A rejected request leaves existing owners alone.
 
-For a volatile observation select `check_at=("validation", "before_execution")`. The handler refreshes the scene once before the second set of checks. Pointing and greeting both use this.
+For a volatile observation select `check_at=("validation", "before_execution")`. The handler refreshes the scene once before the second set of checks. Pointing and greeting both use this. The [music controls](../src/behavior_controllers/behaviors/control_music/behavior.py) use the same checkpoints to verify the original playback run is still playing or explicitly paused. If it ended while the command waited, the command fails with `music_not_playing`.
 
 Set `check_at=("before_execution",)` on a precondition to check it in `PREPARING`, with resources held. In the [dance lifecycle](adding-a-behavior.md#set-up-a-dance-before-playback), moving to neutral is a cancellable setup action. The dance then verifies the resulting pose, even if the lamp was already neutral and skipped the move. A failed check here goes through finalization.
 
@@ -114,7 +114,11 @@ flowchart TD
     V[Validate arguments, prepare identity and check default preconditions] --> A[Admit run and acquire reservations]
     A --> P[Run setup and check late preconditions]
     P --> R[Execute handler or child tree]
-    R <-->|Lend and return| S[Monitor while suspended]
+    R <-->|Lend and automatically return| S[Monitor while lending]
+    R -->|Suspend and release all claims| B[Voluntarily suspended]
+    B -->|Resume and acquire current claims| R
+    B -->|Resources busy| B
+    B -->|End or cancel| F
     R --> F[Drain children, close handler, run cleanup]
     P -->|Setup or condition fails| F
     S -->|Failure or cancellation| F
@@ -140,7 +144,7 @@ A receipt has `run_id`, `parent_run_id`, `root_run_id`, `child_run_ids`, `robot_
 | `ACQUIRING` | Enforce instance limits, wait or reject on conflicts, acquire claims or receive a child grant. Runs that never acquire have no cleanup. |
 | `PREPARING` | Perform setup actions under reservation, then evaluate only preconditions marked `check_at=("before_execution",)`. |
 | `RUNNING` | Check invariants, call `start()` once and `poll()` each tick, or drive the child tree. Check invariants again before accepting a result. Dispatch requested optional effects after foreground work. |
-| `SUSPENDED` | A lender still gets ticks, can monitor its inputs and can fail. Its handler must stop using the transferred outputs. |
+| `SUSPENDED` | The run keeps its handler and receives ticks. A lender retains any unloaned claims. A voluntarily suspended run holds no resources. |
 | `FINALIZING` | Stop outstanding children and optional operations, close the handler, execute cleanup and verify the postconditions selected for this exit. |
 | `RECOVERING` | Attempt the recovery step once when a postcondition fails, then test the same postconditions again. |
 | `TERMINATED` | Claims have been released or a release failure recorded. Read the terminal outcome. |
@@ -289,6 +293,20 @@ The adapter manifest determines reads and writes. The resolver reserves the unio
 - The instance limit defaults to one. `reject` refuses duplicates, `reuse` shares an equivalent active root as identified by `prepare`, `replace` cancels an older root, and `queue` waits in arrival order. Set `max_instances` above one to admit more runs when their claims allow it. Child runs never adopt an unrelated run. Child-only declarations can reject or queue duplicates and cannot set root resource policies. A behavior that also accepts root starts can use those policies for its root runs. Launch services are singletons and cannot accept duplicate starts or be interrupted.
 
 See [resource tests](../tests/test_resources.py) for loans, rollback, interruption and delegation.
+
+### Voluntary suspension
+
+Voluntary suspension is off by default. Opt in with `lifecycle=Lifecycle(suspendable=True)`, as [play_music](../src/behavior_controllers/behaviors/play_music/behavior.py) does. Behavior Explorer shows a **Voluntary suspension** branch under Execution for opted-in behaviors.
+
+Profile resolution requires a boolean flag. Only finite or ongoing root handlers can opt in. Child triggers, launch services, compositions and device rest controllers are ineligible. Cancellation can happen while suspended, so cleanup and recovery must work without reservations. The resolver checks conditional and nested child calls too.
+
+Call `ctx.suspend()` while running, after checkpointing private work and confirming external writers have stopped. Active children, outstanding loans to other runs and transfers in progress block suspension. The runtime cancels the primary operation, ends optional effects, clears pending optional requests and releases all reservations. Borrowed resources return through the usual loan stack. The run keeps its ID, handler and local state.
+
+Use `ctx.suspension_reason` to distinguish `voluntary` from `loan`. The handler continues to receive ticks for monitoring, and invariants and execution deadlines still apply. Avoid starting operations until resumed. Cancellation still closes the handler.
+
+Call `ctx.resume()` to make one acquisition attempt using current owners and profile rules. A successful attempt returns to `RUNNING` without repeating setup or `start()`. Restart any handler-specific work and request optional effects again when needed. A failed acquisition leaves the reservation released. Handle the failure in the requesting command so the suspended run can retry. The [music handler](../src/behavior_controllers/behaviors/play_music/handler.py) does this before sending play to the receiver.
+
+Profile loans work independently of `lifecycle.suspendable`. Lenders still implement `handler.suspend(resources)` and `handler.resume(resources)`, which run automatically during a loan. Voluntary suspension alone requires neither callback. A loan cannot be overridden by calling `ctx.resume()`.
 
 ### Optional operations
 

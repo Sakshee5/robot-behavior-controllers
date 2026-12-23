@@ -33,6 +33,7 @@ class Player:
         self.active = False
         self.confirmed = False
         self.paused_item = None
+        self.user_paused = False
 
     def matches(self, state):
         entity = state["context" if self.context else "item"]
@@ -76,11 +77,11 @@ class Player:
             self.device.command("set_repeat_context", enabled=self.context and repeat == "context")
 
     def advance(self, state):
+        if self.upcoming and state["item"]["uri"] == self.upcoming:
+            self.current, self.upcoming = self.upcoming, None
         if self.context or len(self.uris) == 1 or self.options["repeat"] == "track":
             return
         # Only queue the next track. Never submit the rest of a cancelled collection.
-        if self.upcoming and state["item"]["uri"] == self.upcoming:
-            self.current, self.upcoming = self.upcoming, None
         if self.upcoming is None:
             index = self.uris.index(self.current) + 1
             if index == len(self.uris) and self.options["repeat"] != "context":
@@ -97,8 +98,10 @@ class Player:
             if self.matches(state):
                 if state["status"] in ("idle", "paused") and (self.confirmed or sent):
                     self.active = False
+                    if self.user_paused and state["item"]["uri"] != self.paused_item:
+                        return False
                     self.paused_item = state["item"]["uri"]
-                    return sent and state["status"] == "paused"
+                    return (sent or self.user_paused) and state["status"] == "paused"
                 if not sent and state["status"] in ("playing", "buffering"):
                     self.device.command("pause")
                     sent = True
@@ -109,6 +112,146 @@ class Player:
                 raise SpotifyError("soloist_timeout")
             sleep(.08)
         return False
+
+    def wait_for(self, confirmed):
+        # Most Soloist replies only confirm dispatch. Check the local receiver
+        # before acknowledging the command or accepting the next adjustment.
+        deadline = monotonic() + 1.5
+        while True:
+            state = self.device.state()
+            if not self.matches(state) or state["status"] == "idle":
+                raise SpotifyError("music_not_playing")
+            if confirmed(state):
+                return
+            if monotonic() >= deadline:
+                raise SpotifyError("soloist_timeout")
+            sleep(.05)
+
+    def set_volume(self, state, options):
+        if "volume" in options:
+            target = options["volume"]
+        else:
+            current = state.get("volume")
+            if type(current) not in (int, float) or not 0 <= current <= 100:
+                raise SpotifyError("volume_unavailable")
+            target = max(0, min(100, round(current) + options["delta"]))
+        self.device.command("set_volume", volume=target)
+        self.wait_for(lambda s: s.get("volume") == target)
+        return target
+
+    def change_track(self, state, direction):
+        if self.user_paused:
+            raise SpotifyError("music_paused")
+        current = state["item"]["uri"]
+        if self.context:
+            command = "skip_next" if direction == "next" else "skip_prev"
+            actions = state.get("available_actions")
+            if actions is not None and command not in actions:
+                raise SpotifyError("track_unavailable")
+            # Soloist can interpret Previous as Restart partway into a track.
+            if (direction == "previous" and (actions is None or "seek" in actions)
+                    and state.get("position", {}).get("position_ms", 0) > 0):
+                self.device.command("seek", position_ms=0)
+            self.device.command(command)
+            self.wait_for(lambda s: s["status"] == "playing" and s["item"]["uri"] != current)
+            return
+
+        # Personal collections are bounded, ordered lists. Never skip into
+        # unrelated Spotify history or autoplay beyond the selected batch.
+        index = self.uris.index(current) + (1 if direction == "next" else -1)
+        if len(self.uris) == 1 or (not 0 <= index < len(self.uris) and self.options["repeat"] != "context"):
+            raise SpotifyError("track_unavailable")
+        target = self.uris[index % len(self.uris)]
+        if direction == "next" and self.upcoming == target:
+            self.device.command("skip_next")
+        else:
+            # Previous and track-repeat have no guaranteed receiver queue entry.
+            # Track the target even if a play acknowledgement is lost.
+            queued, self.upcoming = self.upcoming, target
+            try:
+                self.device.command("play", uri=target)
+            except SpotifyError as exc:
+                if exc.args[0] == "soloist_rejected":
+                    self.upcoming = queued
+                raise
+        self.wait_for(lambda s: s["status"] == "playing" and s["item"]["uri"] == target)
+
+    def control(self, options):
+        action = options["action"]
+        state = self.device.state()
+        expected = "paused" if self.user_paused else "playing"
+        if (not self.matches(state) or state["status"] != expected
+                or (self.user_paused and state["item"]["uri"] != self.paused_item)):
+            raise SpotifyError("music_not_playing")
+        result = {"action": action}
+        if action == "volume":
+            result["volume"] = self.set_volume(state, options)
+        elif action in ("seek", "restart"):
+            seconds = options["position_s"] if action == "seek" else 0
+            self.device.command("seek", position_ms=seconds * 1000)
+            result["position_s"] = seconds
+        elif action in ("pause", "resume"):
+            pause = action == "pause"
+            if pause != self.user_paused:
+                try:
+                    self.device.command("pause" if pause else "play")
+                except SpotifyError as exc:
+                    # A lost dispatch reply can still mean audio started or stopped.
+                    # Confirm the actual receiver state before changing ownership.
+                    if exc.args[0] != "soloist_timeout":
+                        raise
+                status = "paused" if pause else "playing"
+                self.wait_for(lambda s: s["status"] == status and s["item"]["uri"] == state["item"]["uri"])
+                self.user_paused = pause
+                self.paused_item = state["item"]["uri"] if pause else None
+        elif action in ("next", "previous"):
+            self.change_track(state, action)
+        else:
+            raise SpotifyError("soloist_rejected")
+        return result
+
+    def playback_status(self, state):
+        if not self.matches(state):
+            return None
+        if self.user_paused:
+            # An external play cannot grant this run another speaker loan.
+            if state["status"] == "paused" and state["item"]["uri"] == self.paused_item:
+                return "user_paused"
+            return None
+        if state["status"] == "playing":
+            if not self.confirmed:
+                self.confirmed = True
+                if self.paused_item is None:
+                    self.configure()
+            self.advance(state)
+            return "playing" if state.get("position", {}).get("speed", 1) > 0 else "buffering"
+        if state["status"] == "buffering" and self.confirmed:
+            return "buffering"
+        return None
+
+    def monitor(self, channel):
+        """Process user controls until the controller requests a loan or stop."""
+        deadline = monotonic() + 8
+        while True:
+            if channel.poll(.7 if self.confirmed else .15):
+                command = channel.recv()
+                if isinstance(command, str):
+                    return command
+                try:
+                    result = self.control(command)
+                except Exception as exc:  # noqa: BLE001 - fail the control independently
+                    channel.send(("control_error", failure(exc)))
+                else:
+                    channel.send(("control_result", result))
+            status = self.playback_status(self.device.state())
+            if status:
+                channel.send((status, None))
+            elif self.confirmed:
+                # External pause, selection, end of context, or Connect transfer.
+                self.active = False
+                return "stop"
+            elif monotonic() >= deadline:
+                raise SpotifyError("soloist_timeout")
 
     def run(self, channel):
         # A pause or Stop can follow the start grant before the first command.
@@ -126,31 +269,16 @@ class Player:
                 if (not self.matches(state) or state["status"] != "paused"
                         or state["item"]["uri"] != self.paused_item):
                     return
-                self.dispatch()
+                # A dance must not undo an explicit user pause.
+                if not self.user_paused:
+                    self.dispatch()
+                else:
+                    self.active = True
+                    channel.send(("user_paused", None))
             else:
                 self.begin()
                 started = True
-            deadline = monotonic() + 8
-            while not channel.poll(.7 if self.confirmed else .15):
-                state = self.device.state()
-                if self.matches(state) and state["status"] == "playing":
-                    if not self.confirmed:
-                        self.confirmed = True
-                        if self.paused_item is None:
-                            self.configure()
-                    self.advance(state)
-                    moving = state.get("position", {}).get("speed", 1) > 0
-                    channel.send(("playing" if moving else "buffering", None))
-                elif not self.confirmed:
-                    if monotonic() >= deadline:
-                        raise SpotifyError("soloist_timeout")
-                elif self.matches(state) and state["status"] == "buffering":
-                    channel.send(("buffering", None))
-                else:
-                    # Manual pause, external selection, end of context, or Connect transfer.
-                    self.active = False
-                    return
-            command = channel.recv()
+            command = self.monitor(channel)
 
 
 def play(channel, selection, options):

@@ -89,6 +89,7 @@ def check_explorer(page, plan):
     expect(explorer.locator(".run .body")).to_contain_text("look_at")
     choose("Expand all")
     expect(explorer.locator(".run .loan .peer")).to_have_count(9)
+    expect(explorer.locator(".run .suspend")).to_have_count(0)
     expect(explorer.locator(".run .stop .peer")).to_have_count(3)
     expect(explorer.locator(".acquire .stop .peer")).to_have_text("Idle motion")
     choose("Collapse all")
@@ -138,7 +139,12 @@ def check_explorer(page, plan):
     expect(explorer.locator(".run .resource")).to_contain_text("Optional sway")
     expect(borrow).to_contain_text("Voice session")
     choose("Step through", "Next", "Borrow", "Use loan")
+    choose("Suspend", "Resources busy")
+    expect(explorer.locator(".run .suspend[open]")).to_contain_text("Still suspended")
+    choose("Resume")
     expect(explorer.locator(".current strong")).to_have_text("Execution")
+    choose("Suspend", "Cancel", "Next", "Show outcome")
+    expect(explorer.locator(".outcome")).to_contain_text("Cancelled")
 
     explorer.set_viewport_size({"width": 375, "height": 810})
     choose("Behaviors")
@@ -185,10 +191,44 @@ def check_music_search(page, stream):
         assert worker.call_args.args[1] == tracks[1]
         motion = page.frame_locator("iframe").locator("#motion")
         expect(motion).to_have_text("sway")
+        worker.return_value.control.return_value.result.return_value = {"action": "volume", "volume": 35}
+        page.locator('#actions [data-name="control_music"] .launch').click()
+        action = page.get_by_label("Action", exact=True)
+        action.select_option("pause")
+        expect(page.locator("#fields input")).to_have_count(0)
+        action.select_option("seek")
+        expect(page.get_by_label("Position (seconds)", exact=True)).to_be_visible()
+        action.select_option("volume")
+        page.get_by_label("Change (points)", exact=True).fill("-10")
+        page.get_by_role("button", name="Run behavior").click()
+        expect(page.locator("#recent")).to_contain_text("Control music")
+        worker.return_value.control.assert_called_once_with({"action": "volume", "delta": -10})
+        worker.return_value.close.assert_not_called()
+        expect(page.locator("#runs")).to_contain_text("Play music")
+        expect(motion).to_have_text("sway")
         page.locator('#actions [data-name="acknowledge"] .launch').click()
         expect(motion).to_have_text("nod")
         expect(motion).to_have_text("sway", timeout=12000)
         stream.assert_not_called()
+
+        def control(options):
+            name = options["action"]
+            worker.return_value.read.return_value = ("user_paused" if name == "pause" else "playing", None)
+            reply = MagicMock()
+            reply.result.return_value = {"action": name}
+            return reply
+
+        worker.return_value.control.side_effect = control
+        song = page.locator("#runs .entry").filter(has_text="Play music")
+        for name, phase in (("pause", "Suspended"), ("resume", "Running")):
+            page.locator('#actions [data-name="control_music"] .launch').click()
+            action.select_option(name)
+            page.get_by_role("button", name="Run behavior").click()
+            expect(song.locator(".badge")).to_have_text(phase)
+            if name == "pause":
+                expect(song).to_contain_text("Voluntary")
+        expect(motion).to_have_text("sway")
+        worker.return_value.close.assert_not_called()
         page.locator("#runs .entry").filter(has_text="Play music").get_by_role("button", name="Stop").click()
         expect(page.locator("#runs")).not_to_contain_text("Play music")
         expect(page.locator("#recent")).to_contain_text("Cancelled")

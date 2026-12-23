@@ -178,6 +178,14 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(worker.call_args.args[1], tracks[1])
         self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
         self.assertFalse(self.rt.by_name("play_music").handler.sway)
+        source.read.return_value = ("playing", None)
+        source.control.return_value.result.return_value = {"action": "volume", "volume": 52}
+        volume = self.call("louder", {"name": "control_music", "arguments": {"action": "volume", "delta": 10},
+                                      "wait_for_completion": True})
+        self.assertEqual(volume["result"], {"action": "volume", "volume": 52})
+        source.control.assert_called_once_with({"action": "volume", "delta": 10})
+        self.assertEqual(self.rt.by_name("play_music").id, song["run_id"])
+        source.close.assert_not_called()
         self.voice.handler.audio.take_input()
         self.rt.tick()
         self.assertTrue(self.voice.handler.audio.take_input())

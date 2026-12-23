@@ -46,6 +46,14 @@ class BehaviorRun:
         return self.trigger == "explicit" or (self.trigger == "delegated" and self.origin.get("requested", False))
 
     @property
+    def suspension_reason(self):
+        # Lenders keep their reservation in the loan stack. A voluntarily
+        # suspended run has released its entire reservation.
+        if self.phase == Phase.SUSPENDED:
+            return "loan" if self.acquired else "voluntary"
+        return None
+
+    @property
     def live(self):
         """Cancellation or failure can precede the transition to FINALIZING by one tick."""
         return (self.phase in (Phase.RUNNING, Phase.SUSPENDED) and self.outcome is None
@@ -110,6 +118,7 @@ class BehaviorRun:
             trigger=self.trigger,
             **self.origin,
             phase=self.phase,
+            **({"suspension_reason": self.suspension_reason} if self.phase == Phase.SUSPENDED else {}),
             resources=self.runtime.resources.for_run(self),
             **({"paused": True} if self.paused else {}),
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",

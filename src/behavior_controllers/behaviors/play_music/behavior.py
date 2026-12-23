@@ -4,6 +4,7 @@ from ...schema.behavior import (
     Behavior,
     Execution,
     Interface,
+    Lifecycle,
     Presentation,
     seconds,
     settings,
@@ -17,8 +18,10 @@ SPEC = Behavior(
     name="play_music",
     description="Play music on the local speaker. For a named selection, "
     "use source=selection with the search_music run_id as search_id and chosen item id as item_id. "
-    "Clarify ambiguous matches. For personal collections use the source directly without IDs.",
+    "Clarify ambiguous matches. For personal collections use the source directly without IDs. "
+    "For changes to an existing session, including resuming paused music, use control_music.",
     execution=Execution(handler=PlayMusic),
+    lifecycle=Lifecycle(suspendable=True),
     interface=Interface(
         failures={
             **provider.FAILURES,
@@ -43,7 +46,7 @@ SPEC = Behavior(
                 "shuffle": {"type": "boolean", "default": False},
                 "repeat": {"type": "string", "enum": ["off", "context", "track"], "default": "off"},
                 "volume": {"type": "integer", "minimum": 0, "maximum": 100,
-                           "description": "Change speaker volume only if requested."},
+                           "description": "Initial music volume, only if requested."},
             },
             "required": ["source"],
             "anyOf": [

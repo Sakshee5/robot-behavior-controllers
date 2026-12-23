@@ -12,17 +12,19 @@ from behavior_controllers.schema.behavior import (
     Activation,
     Behavior,
     Execution,
+    Lifecycle,
     settings,
 )
 from behavior_controllers.schema.composition import Call, parallel
 from behavior_controllers.schema.dependencies import Dependencies, DependencyCheck
+from behavior_controllers.schema.lifecycle import BehaviorFailure
 from behavior_controllers.schema.resources import (
     Interrupt,
     Loan,
     ResourcePolicy,
     Resources,
 )
-from behavior_controllers.schema.triggers import CHILD, EXPLICIT
+from behavior_controllers.schema.triggers import CHILD, EXPLICIT, LAUNCH
 
 
 class Writer(BehaviorHandler):
@@ -131,6 +133,126 @@ class ResourceTests(unittest.TestCase):
         self.assertNotIn("version", descriptions["high"])
         rt.start("high")
         self.assertEqual(rt.start("low")["reason"], "resource_busy")
+
+    def test_voluntary_suspension_requires_explicit_opt_in_even_for_lenders(self):
+        rt = self.runtime(writer("owner", "a"), writer("borrower", "a"),
+                          loans=(Loan("owner", "borrower"),))
+        owner = rt.start("owner")["run_id"]
+        handler = rt.by_name("owner").handler
+        operation = handler.operation
+        with self.assertRaisesRegex(BehaviorFailure, "invalid_suspension"):
+            handler.ctx.suspend()
+        operation.cancel.assert_not_called()
+        self.assertEqual(rt.get(owner)["resources"]["held"], {"a": "write"})
+        borrower = rt.start("borrower")["run_id"]
+        self.assertEqual(handler.ctx.suspension_reason, "loan")
+        rt.cancel(borrower)
+        self.assertEqual(rt.get(owner)["phase"], "RUNNING")
+
+    def test_suspendable_does_not_require_lender_hooks(self):
+        task = replace(writer("task", "a"), execution=Execution(handler=BehaviorHandler),
+                       lifecycle=Lifecycle(suspendable=True))
+        rt = self.runtime(task)
+        key = rt.start("task")["run_id"]
+        ctx = rt.by_name("task").handler.ctx
+        ctx.suspend()
+        self.assertEqual(rt.get(key)["phase"], "SUSPENDED")
+        ctx.resume()
+        self.assertEqual(rt.get(key)["phase"], "RUNNING")
+
+    def test_suspended_cancellation_runs_resource_free_cleanup(self):
+        calls = []
+
+        class Step(BehaviorHandler):
+            def poll(self):
+                calls.append(self.ctx.run.name)
+                return {}
+
+        task = replace(writer("task", "a"), lifecycle=Lifecycle(
+            suspendable=True, setup=Call("prepare"), cleanup=Call("finish"),
+        ))
+        prepare = replace(writer("prepare", "b", triggers=(CHILD,)), execution=Execution(handler=Step))
+        finish = replace(writer("finish", triggers=(CHILD,)), execution=Execution(handler=Step),
+                         dependencies=Dependencies())
+        rt = self.runtime(task, prepare, finish)
+        key = rt.start("task")["run_id"]
+        rt.by_name("task").handler.ctx.suspend()
+        self.assertEqual(rt.cancel(key)["status"], "CANCELLED")
+        self.assertEqual(calls, ["prepare", "finish"])
+
+    def test_validate_suspendable_at_resolution(self):
+        task = replace(writer("task", "a"), lifecycle=Lifecycle(suspendable=True))
+        for flag in (1, None, "false"):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "suspendable.*boolean"):
+                self.runtime(replace(task, lifecycle=Lifecycle(suspendable=flag)))
+        for spec in (
+            replace(task, execution=Execution(type="immediate", handler=Writer)),
+            replace(task, execution=Execution(composition=Call("child"))),
+            replace(task, execution=replace(task.execution, controls_rest=True)),
+            replace(task, activation=Activation(triggers=(LAUNCH,))),
+            replace(task, activation=Activation(triggers=(CHILD,))),
+            replace(task, activation=Activation(triggers=(EXPLICIT, CHILD))),
+        ):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "suspendable.*root handler"):
+                self.runtime(spec)
+
+    def test_voluntary_suspend_releases_mixed_claims_and_resumes_against_current_owners(self):
+        task_spec = replace(writer("task", "a", "b"), lifecycle=Lifecycle(suspendable=True))
+        rt = self.runtime(writer("original", "a"), task_spec,
+                          writer("replacement", "a"), writer("blocker", "b"),
+                          loans=(Loan("original", "task"), Loan("replacement", "task")))
+        original = rt.start("original")
+        key = rt.start("task")["run_id"]
+        task = rt.by_name("task")
+        ctx = task.handler.ctx
+        operation = task.handler.operation
+        ctx.suspend()
+        operation.cancel.assert_called_once()
+        self.assertEqual(rt.get(key)["suspension_reason"], "voluntary")
+        self.assertFalse(rt.get(key)["resources"]["held"])
+        self.assertFalse(rt.resources.loans)
+        self.assertEqual(rt.get(original["run_id"])["phase"], "RUNNING")
+        self.assertIsNotNone(rt.resources.free_period("b"))
+        with self.assertRaisesRegex(BehaviorFailure, "operation_outside_execution"):
+            ctx.start("task", {})
+
+        rt.cancel(original["run_id"])
+        replacement = rt.start("replacement")
+        blocker = rt.start("blocker")
+        before = rt.resources.snapshot()
+        with self.assertRaises(BehaviorFailure) as busy:
+            ctx.resume()
+        self.assertEqual(busy.exception.reason, "resource_busy")
+        self.assertEqual(rt.resources.snapshot(), before)
+        self.assertEqual(rt.get(replacement["run_id"])["phase"], "RUNNING")
+        rt.cancel(blocker["run_id"])
+        rt.tick()
+        self.assertEqual(ctx.suspension_reason, "voluntary")
+        ctx.resume()
+        self.assertIs(rt.by_name("task"), task)
+        self.assertIs(task.handler.ctx, ctx)
+        self.assertEqual(rt.get(key)["phase"], "RUNNING")
+        self.assertEqual(rt.get(key)["resources"]["held"], {"a": "write", "b": "write"})
+        self.assertEqual(rt.get(replacement["run_id"])["suspension_reason"], "loan")
+        rt.cancel(key)
+        self.assertEqual(rt.get(replacement["run_id"])["phase"], "RUNNING")
+
+    def test_borrower_return_only_resumes_loan_suspension(self):
+        lender = replace(writer("owner", "a"), lifecycle=Lifecycle(suspendable=True))
+        rt = self.runtime(lender, writer("borrower", "a"),
+                          loans=(Loan("owner", "borrower"),))
+        owner = rt.start("owner")["run_id"]
+        borrower = rt.start("borrower")["run_id"]
+        ctx = rt.by_name("owner").handler.ctx
+        self.assertEqual(ctx.suspension_reason, "loan")
+        with self.assertRaisesRegex(BehaviorFailure, "invalid_resume"):
+            ctx.resume()
+        with self.assertRaisesRegex(BehaviorFailure, "invalid_suspension"):
+            ctx.suspend()
+        self.assertEqual(rt.get(borrower)["resources"]["held"], {"a": "write"})
+        rt.cancel(borrower)
+        self.assertEqual(rt.get(owner)["phase"], "RUNNING")
+        self.assertEqual(rt.transfers, [("owner", {"a"}, True), ("owner", {"a"}, False)])
 
     def test_multiple_loans_and_return(self):
         rt = self.runtime(

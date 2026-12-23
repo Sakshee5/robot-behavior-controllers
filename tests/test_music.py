@@ -3,6 +3,7 @@
 import json
 import os
 import unittest
+from concurrent.futures import Future
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -161,12 +162,19 @@ class ProviderTests(unittest.TestCase):
                     commands.append(data)
                     if op == "activate":
                         snapshot["is_active"] = True
+                    if op == "set_volume":
+                        if data["volume"] == 13:
+                            socket.send(json.dumps({"type": "error", "message": "rejected"}))
+                            continue
+                        snapshot["volume"] = data["volume"]
                     if op == "play":
                         snapshot["status"] = "playing"
                         if "uri" in data:
                             snapshot["item"]["uri"] = data["uri"]
                     if op == "pause":
                         snapshot["status"] = "paused"
+                    if op == "seek":
+                        snapshot["position"] = {"position_ms": data["position_ms"]}
                     socket.send(json.dumps({"type": "command_result", "command": op}))
 
         with serve(receiver, "127.0.0.1", 0) as server, TemporaryDirectory() as tmp, \
@@ -180,14 +188,50 @@ class ProviderTests(unittest.TestCase):
                 self.assertIsNone(worker.read(10))
                 self.assertTrue(worker.started)
                 self.assertEqual(worker.read(10), ("playing", None))
+
+                def control(action, **fields):
+                    request = worker.control({"action": action, **fields})
+                    deadline = monotonic() + 5
+                    while not request.done() and monotonic() < deadline:
+                        worker.read(.2)
+                    return request.result(timeout=0)
+
+                snapshot["volume"] = 41  # An external adjustment supersedes the startup setting.
+                for change, expected in [({"delta": 10}, 51), ({"delta": -5}, 46), ({"volume": 88}, 88),
+                                         ({"delta": 20}, 100), ({"delta": -100}, 0)]:
+                    self.assertEqual(control("volume", **change), {"action": "volume", "volume": expected})
+                    self.assertEqual(snapshot["volume"], expected)
+                    self.assertEqual(snapshot["status"], "playing")
+                with self.assertRaises(BehaviorFailure) as rejected:
+                    control("volume", volume=13)
+                self.assertEqual(rejected.exception.reason, "soloist_rejected")
+                self.assertEqual([x["command"] for x in commands if x["command"] in ("play", "pause")], ["play"])
+                self.assertEqual(control("seek", position_s=90)["position_s"], 90)
+                self.assertEqual(snapshot["position"]["position_ms"], 90000)
+                self.assertEqual(control("pause"), {"action": "pause"})
+                self.assertEqual(snapshot["status"], "paused")
+                self.assertEqual(control("volume", delta=5)["volume"], 5)
+                worker.pause()  # A dance while explicitly paused must leave the song paused.
+                worker.resume()
+                self.assertEqual(worker.read(5), ("user_paused", None))
+                self.assertEqual(snapshot["status"], "paused")
+                self.assertEqual(control("resume"), {"action": "resume"})
+                self.assertEqual(snapshot["position"]["position_ms"], 90000)
+                self.assertEqual(control("restart")["position_s"], 0)
+                self.assertEqual(snapshot["position"]["position_ms"], 0)
+                with self.assertRaises(BehaviorFailure) as unavailable:
+                    control("next")
+                self.assertEqual(unavailable.exception.reason, "track_unavailable")
+                pending = worker.control({"action": "volume", "volume": 42})
                 worker.pause()
+                self.assertEqual(pending.result(timeout=0), {"action": "volume", "volume": 42})
                 self.assertEqual(snapshot["status"], "paused")
                 worker.resume()
                 self.assertEqual(worker.read(5), ("playing", None))
             finally:
                 worker.close()
         self.assertEqual(snapshot["status"], "paused")
-        self.assertEqual([x.get("uri") for x in commands if x["command"] == "play"], ["spotify:track:abc", None])
+        self.assertEqual([x.get("uri") for x in commands if x["command"] == "play"], ["spotify:track:abc", None, None])
         self.assertIn({"type": "command", "command": "set_volume", "volume": 37}, commands)
 
     def test_worker_closes_socket_before_reporting_completion(self):
@@ -259,14 +303,94 @@ class ProviderTests(unittest.TestCase):
         device.command.assert_any_call("set_repeat_context", enabled=True)
         self.assertFalse(player.active)
 
+    def test_context_navigation_confirms_track_changes_and_checks_availability(self):
+        device = MagicMock()
+        context = "spotify:playlist:abc"
+        player = soloist.Player(device, [context], {})
+        first = state("a", context=context)
+        second = dict(state("b", context=context), position={"position_ms": 9000})
+        device.state.side_effect = [first, second, second, first, dict(first, available_actions={})]
+        for action in ("next", "previous"):
+            self.assertEqual(player.control({"action": action}), {"action": action})
+        with self.assertRaisesRegex(auth.SpotifyError, "track_unavailable"):
+            player.control({"action": "previous"})
+        self.assertEqual(device.command.call_args_list, [
+            call("skip_next"), call("seek", position_ms=0), call("skip_prev"),
+        ])
+
+    def test_collection_navigation_stays_in_order_and_respects_repeat(self):
+        device = MagicMock()
+        a, b = "spotify:track:a", "spotify:track:b"
+        player = soloist.Player(device, [a, b], {"repeat": "off"})
+        player.confirmed = True
+        player.advance(state("a"))
+        device.state.side_effect = [state("a"), state("a"), state("b"), state("b"), state("b"), state("a")]
+        with self.assertRaisesRegex(auth.SpotifyError, "track_unavailable"):
+            player.control({"action": "previous"})
+        player.control({"action": "next"})
+        self.assertEqual(player.playback_status(state("b")), "playing")
+        self.assertEqual(player.current, b)
+        with self.assertRaisesRegex(auth.SpotifyError, "track_unavailable"):
+            player.control({"action": "next"})
+        player.control({"action": "previous"})
+        self.assertEqual(player.playback_status(state("a")), "playing")
+        self.assertEqual((player.current, player.upcoming), (a, b))
+        self.assertEqual(device.command.call_args_list, [
+            call("add_to_queue", uri=b), call("skip_next"), call("play", uri=a), call("add_to_queue", uri=b),
+        ])
+        player.options["repeat"] = "context"
+        device.state.side_effect = [state("a"), state("b")]
+        player.control({"action": "previous"})
+        player.playback_status(state("b"))
+        self.assertEqual((player.current, player.upcoming), (b, a))
+
+    def test_resume_with_lost_acknowledgement_uses_confirmed_receiver_state(self):
+        device = MagicMock()
+        player = soloist.Player(device, ["spotify:track:abc"], {})
+        player.confirmed = True
+        paused = state(status="paused")
+        device.state.side_effect = [state(), paused, paused, state()]
+        device.command.side_effect = auth.SpotifyError("soloist_timeout")
+        player.control({"action": "pause"})
+        self.assertEqual(player.playback_status(paused), "user_paused")
+        self.assertIsNone(player.playback_status(state()))  # External play cannot reclaim a loan.
+        self.assertEqual(player.control({"action": "resume"}), {"action": "resume"})
+        self.assertEqual(player.playback_status(state()), "playing")
+
+    def test_user_pause_never_resumes_an_external_selection(self):
+        device = MagicMock()
+        context = "spotify:album:abc"
+        player = soloist.Player(device, [context], {})
+        paused = state(status="paused", context=context)
+        replacement = state("different", status="paused", context=context)
+        device.state.side_effect = [state(context=context), paused, paused, replacement]
+        player.control({"action": "pause"})
+        with self.assertRaisesRegex(auth.SpotifyError, "music_paused"):
+            player.control({"action": "next"})
+        with self.assertRaisesRegex(auth.SpotifyError, "music_not_playing"):
+            player.control({"action": "resume"})
+        self.assertIsNone(player.playback_status(replacement))
+        device.command.assert_called_once_with("pause")
+
     def test_transfer_or_skip_leaves_other_playback_alone(self):
         for new in (state("other"), state(active=False), state(status="paused")):
             device = MagicMock()
             player = soloist.Player(device, ["spotify:track:abc"], {})
             player.active = player.confirmed = True
             device.state.return_value = new
+            with self.assertRaisesRegex(auth.SpotifyError, "music_not_playing"):
+                player.control({"action": "volume", "volume": 65})
             self.assertFalse(player.pause())
             device.command.assert_not_called()
+
+    def test_relative_volume_requires_a_valid_receiver_level(self):
+        device = MagicMock()
+        player = soloist.Player(device, ["spotify:track:abc"], {})
+        for invalid in (None, True, "50", -1, 101):
+            device.state.return_value = dict(state(), volume=invalid)
+            with self.assertRaisesRegex(auth.SpotifyError, "volume_unavailable"):
+                player.control({"action": "volume", "delta": 10})
+        device.command.assert_not_called()
 
     def test_only_one_upcoming_song_is_added_at_a_time(self):
         device = MagicMock()
@@ -354,6 +478,150 @@ class MusicTests(LaptopTestCase):
         self.assertEqual(self.rt.get(key)["reason"], "music_stalled")
         self.assertFalse(self.voice.handler.ctx.lent_resources)
 
+    def test_control_requires_exact_action_arguments_and_a_session(self):
+        for args in ({}, {"volume": 10, "delta": -2}, {"delta": 101}, {"delta": -101},
+                     {"volume": -1}, {"volume": 101}, {"delta": 0.5}, {"position_s": 5}):
+            self.assertEqual(self.rt.start("control_music", {"action": "volume", **args})["category"],
+                             "VALIDATION_FAILURE")
+        for args in ({}, {"volume": 5}, {"action": "status"}, {"action": "skip"}, {"action": "stop"},
+                     {"action": "pause", "delta": -2}, {"action": "resume", "volume": 60},
+                     {"action": "seek"}, {"action": "seek", "position_s": -1}, {"action": "seek", "delta": 5}):
+            self.assertEqual(self.rt.start("control_music", args)["category"], "VALIDATION_FAILURE")
+        missing = self.rt.start("control_music", {"action": "resume"})
+        self.assertEqual(missing["reason"], "music_not_playing")
+        self.assertEqual(missing["category"], "PRECONDITION_FAILURE")
+        self.assertEqual(missing["failure_phase"], "VALIDATING")
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
+        self.play()
+        self.rt.start("dance_gangnam")
+        self.assertEqual(self.rt.start("control_music", {"action": "pause"})["reason"], "music_not_playing")
+        self.source.control.assert_not_called()
+
+    def test_queued_control_rechecks_the_original_session(self):
+        key = self.play()
+        pending = Future()
+        self.source.control.return_value = pending
+        self.rt.start("control_music", {"action": "volume", "delta": 10})
+        queued = self.rt.start("control_music", {"action": "pause"})
+        self.assertEqual(queued["phase"], "ACQUIRING")
+        self.rt.cancel(key)
+        pending.set_exception(BehaviorFailure("music_not_playing"))
+        self.sample(.1)
+        failure = self.rt.get(queued["run_id"])
+        self.assertEqual(failure["category"], "PRECONDITION_FAILURE")
+        self.assertEqual(failure["failure_phase"], "PREPARING")
+        self.assertEqual(failure["reason"], "music_not_playing")
+        self.source.control.assert_called_once()
+
+    def test_control_requests_preserve_song_sway_and_speaker_loan(self):
+        key = self.play()
+        before = self.rt.get(key)["resources"]
+        up, down = Future(), Future()
+        self.source.control.side_effect = [up, down]
+        first = self.rt.start("control_music", {"action": "volume", "delta": 10})
+        second = self.rt.start("control_music", {"action": "volume", "delta": -5})
+        self.assertEqual(first["status"], "RUNNING")
+        self.assertEqual(second["phase"], "ACQUIRING")
+        self.source.control.assert_called_once_with({"action": "volume", "delta": 10})
+        up.set_result({"action": "volume", "volume": 60})
+        self.sample(.1)
+        self.assertEqual(self.rt.get(first["run_id"])["result"], {"action": "volume", "volume": 60})
+        self.source.control.assert_called_with({"action": "volume", "delta": -5})
+        down.set_exception(BehaviorFailure("soloist_rejected"))
+        self.sample(.1)
+        self.assertEqual(self.rt.get(second["run_id"])["reason"], "soloist_rejected")
+        self.assertEqual(self.rt.get(key)["status"], "RUNNING")
+        self.assertEqual(self.rt.get(key)["resources"], before)
+        self.source.pause.assert_not_called()
+        self.source.close.assert_not_called()
+
+    def pause_music(self):
+        key = self.play()
+        reply = Future()
+        self.source.control.return_value = reply
+        command = self.rt.start("control_music", {"action": "pause"})
+        self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
+        self.source.read.return_value = ("control_result", {"action": "pause"})
+        reply.set_result({"action": "pause"})
+        self.sample(.1)
+        self.source.read.return_value = None
+        self.assertEqual(self.rt.get(command["run_id"])["status"], "SUCCESS")
+        self.assertEqual(self.rt.get(key)["resources"]["held"], {})
+        self.assertEqual(self.rt.get(key)["phase"], "SUSPENDED")
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "voluntary")
+        self.assertEqual(self.rt.get(key)["resources"]["borrowed_from"], {})
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
+        self.assertEqual(self.voice.phase, "RUNNING")
+        return key
+
+    def test_pause_allows_speech_and_resume_acquires_before_play(self):
+        key = self.pause_music()
+        self.voice.handler.audio.play(bytes(960))
+        self.sample(45)
+        self.assertEqual(self.speaker.stream.call_count, 2)
+        self.speaker.stream.return_value.append.assert_called_once()
+        self.assertEqual(self.rt.get(key)["status"], "RUNNING")
+        self.assertFalse(self.rt.get(key)["resources"]["optional_held"])
+        reply = Future()
+
+        def resume(options):
+            self.assertEqual(self.rt.get(key)["phase"], "RUNNING")
+            self.assertNotIn("suspension_reason", self.rt.get(key))
+            self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
+            self.assertFalse(self.voice.handler.audio.enabled)
+            self.assertIsNone(self.voice.handler.operation)
+            return reply
+
+        self.source.control.side_effect = resume
+        command = self.rt.start("control_music", {"action": "resume"})
+        self.assertEqual(command["status"], "RUNNING")
+        self.source.read.return_value = ("user_paused", None)  # Queued before the resume command.
+        self.sample(.1)
+        self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
+        self.source.read.return_value = ("control_result", {"action": "resume"})
+        reply.set_result({"action": "resume"})
+        self.sample(.1)
+        self.assertEqual(self.rt.get(command["run_id"])["status"], "SUCCESS")
+        self.assertEqual(self.rt.get(key)["resources"]["borrowed_from"]["audio.output"]["run_id"], self.voice.id)
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
+        self.source.close.assert_not_called()
+
+    def test_paused_music_does_not_take_speaker_from_dance(self):
+        key = self.pause_music()
+        dance = self.rt.start("dance_gangnam")
+        self.assertEqual(dance["resources"]["borrowed_from"]["audio.output"]["run_id"], self.voice.id)
+        busy = self.rt.start("control_music", {"action": "resume"})
+        self.assertEqual(busy["reason"], "resource_busy")
+        self.assertEqual(busy["category"], "RESOURCE_FAILURE")
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "voluntary")
+        self.source.control.assert_called_once_with({"action": "pause"})
+        self.rt.cancel(dance["run_id"])
+        self.source.resume.assert_not_called()
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "voluntary")
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
+        self.assertEqual(self.rt.get(key)["status"], "RUNNING")
+        self.rt.cancel(key)
+        self.source.close.assert_called_once()
+        self.assertTrue(self.voice.handler.audio.enabled)
+
+    def test_rejected_resume_returns_audio_after_pause_confirmation(self):
+        self.pause_music()
+        reply = Future()
+        self.source.control.return_value = reply
+        command = self.rt.start("control_music", {"action": "resume"})
+        self.source.read.return_value = ("control_error", "soloist_rejected")
+        reply.set_exception(BehaviorFailure("soloist_rejected"))
+        self.sample(.1)
+        self.assertEqual(self.rt.get(command["run_id"])["reason"], "soloist_rejected")
+        self.assertFalse(self.voice.handler.audio.enabled)
+        self.source.read.return_value = ("user_paused", None)
+        self.sample(.1)
+        self.assertTrue(self.voice.handler.audio.enabled)
+        self.source.control.side_effect = BehaviorFailure("music_worker_stopped")
+        failure = self.rt.start("control_music", {"action": "resume"})
+        self.assertEqual(failure["reason"], "music_worker_stopped")
+        self.assertTrue(self.voice.handler.audio.enabled)
+
     def test_automatic_handoffs_preserve_audio_and_mic(self):
         key = self.play()
         self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
@@ -395,6 +663,7 @@ class MusicTests(LaptopTestCase):
         dance = self.rt.start("dance_gangnam")
         self.assertEqual(dance["status"], "RUNNING", dance)
         self.assertEqual(self.rt.get(key)["phase"], "SUSPENDED")
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "loan")
         music = self.rt.by_name("play_music").handler.ctx
         self.assertEqual(music.lent_resources, {"audio.output"})
         self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])

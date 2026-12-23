@@ -401,6 +401,7 @@ function renderRun(parent, run, expanded) {
   const time = new Date(run.started_at_unix * 1000);
   add(meta,'time',time.toTimeString().slice(0,8)).title = time.toLocaleString();
   meta.append(' · ' + (service ? 'Service' : run.parent_run_id ? 'Child' : active ? label(state.toLowerCase()) : duration(run.event_ms.at(-1))));
+  if (run.suspension_reason) meta.append(run.suspension_reason === 'voluntary' ? ' · Voluntary' : ' · Resource loan');
   add(summary,'span',state === 'SUCCESS' ? 'Completed' : label(state.toLowerCase()),'badge');
   summary.append(icon('down'));
   const info = add(details,'div','','run-info');
