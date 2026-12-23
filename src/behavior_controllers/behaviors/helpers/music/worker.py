@@ -3,8 +3,8 @@
 from multiprocessing import get_context
 from time import monotonic
 
-from ..runtime.handler import BehaviorHandler
-from ..schema.lifecycle import BehaviorFailure
+from ....runtime.handler import BehaviorHandler
+from ....schema.lifecycle import BehaviorFailure
 from . import provider
 
 

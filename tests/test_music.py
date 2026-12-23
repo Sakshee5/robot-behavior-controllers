@@ -10,18 +10,17 @@ from threading import Thread
 from time import monotonic, sleep
 from unittest.mock import MagicMock, patch
 
-from helpers import LaptopTestCase, music_selection
+from helpers import MUSIC_WORKER, LaptopTestCase, music_selection
 from spotipy import SpotifyException
 from websockets.sync.server import serve
 
 from behavior_controllers.behaviors.detect_face.handler import FaceScene
 from behavior_controllers.behaviors.detect_objects.tracks import Box
-from behavior_controllers.music.spotify import auth, catalog, soloist
-from behavior_controllers.music.worker import Worker
+from behavior_controllers.behaviors.helpers.music.spotify import auth, catalog, soloist
+from behavior_controllers.behaviors.helpers.music.worker import Worker
 from behavior_controllers.schema.lifecycle import BehaviorFailure
 
 TRACK = {"id": "abc", "title": "Clouds", "type": "track", "subtitle": "Mira"}
-BEHAVIOR = "behavior_controllers.music.worker"
 
 
 def blocked(channel):
@@ -388,7 +387,7 @@ class MusicTests(LaptopTestCase):
         self.assertEqual(self.rt.start("play_music", selection)["reason"], "result_unavailable")
         self.assertFalse(self.voice.handler.ctx.lent_resources)
 
-    @patch(BEHAVIOR + ".Worker")
+    @patch(MUSIC_WORKER)
     def test_collection_needs_no_search_and_validates_options(self, worker):
         worker.return_value.read.return_value = None
         for args in ({"source": "liked", "time_range": "short_term"},
@@ -410,7 +409,7 @@ class MusicTests(LaptopTestCase):
                 self.assertEqual(self.rt.start("play_music", args)["category"], "VALIDATION_FAILURE")
         self.assertFalse(self.voice.handler.ctx.lent_resources)
 
-    @patch(BEHAVIOR + ".Worker")
+    @patch(MUSIC_WORKER)
     def test_pending_stop_timeout_and_error_release_loan(self, worker):
         args = music_selection(self, self.rt, worker)
         for reason in ("cancelled", "music_stalled", "soloist_unpaired", "spotify_forbidden"):

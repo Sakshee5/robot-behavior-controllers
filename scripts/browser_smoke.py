@@ -161,7 +161,7 @@ def check_explorer(page, plan):
 def check_music_search(page, stream):
     # Keep the working voice stream mock when speech resumes after Stop.
     stream.reset_mock()
-    with patch("behavior_controllers.music.worker.Worker") as worker:
+    with patch("behavior_controllers.behaviors.helpers.music.worker.Worker") as worker:
         page.locator('#actions [data-name="play_music"] .launch').click()
         worker.return_value.read.return_value = None
         page.locator("#song").fill("Clouds")

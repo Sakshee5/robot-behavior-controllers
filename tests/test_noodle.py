@@ -4,22 +4,25 @@ import asyncio
 import base64
 import json
 import os
+import unittest
 from importlib.util import find_spec
 from threading import Event
-import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+from helpers import MUSIC_WORKER, LaptopTestCase, detector, music_selection
 
 from behavior_controllers.behaviors.detect_face.handler import FaceScene
-from behavior_controllers.behaviors.helpers.encounter import Encounter
 from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
+from behavior_controllers.behaviors.helpers.encounter import Encounter
 from behavior_controllers.behaviors.voice_session.audio import VoiceAudio
-from behavior_controllers.behaviors.voice_session.live import LiveWorker, converse, session_start
+from behavior_controllers.behaviors.voice_session.live import (
+    LiveWorker,
+    converse,
+    session_start,
+)
 from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
-
-from helpers import LaptopTestCase, detector, music_selection
 
 BOOK = Box("book", .4, .5, .2, .2)
 SECOND_BOOK = Box("book", .8, .5, .2, .2)
@@ -138,7 +141,7 @@ class LaptopTests(LaptopTestCase):
             if response["type"] == "response.item.create":
                 return json.loads(response["item"]["output"])
 
-    @patch("behavior_controllers.music.worker.Worker")
+    @patch(MUSIC_WORKER)
     def test_voice_search_waits_for_results_then_plays_selected_track_and_stops(self, worker):
         tracks = [{"id": "one", "title": "Clouds", "type": "track", "subtitle": "Mira"},
                   {"id": "two", "title": "Clouds", "type": "track", "subtitle": "Kai"}]
@@ -184,7 +187,7 @@ class LaptopTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.ctx.lent_resources)
         source.close.assert_called_once()
 
-    @patch("behavior_controllers.music.worker.Worker")
+    @patch(MUSIC_WORKER)
     def test_voice_can_cancel_a_pending_search(self, worker):
         worker.return_value.read.return_value = None
         find = {"name": "search_music", "arguments": {"query": "Rain"}, "wait_for_completion": True}
@@ -199,7 +202,7 @@ class LaptopTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.ctx.lent_resources)
         self.assertIsNone(self.rt.by_name("play_music"))
 
-    @patch("behavior_controllers.music.worker.Worker")
+    @patch(MUSIC_WORKER)
     def test_voice_stops_studio_music(self, worker):
         song = self.rt.start("play_music", music_selection(self, self.rt, worker))
         stop = {"run_id": song["run_id"]}
@@ -217,7 +220,7 @@ class LaptopTests(LaptopTestCase):
                 self.assertEqual(by_name[name]["name"]["description"], spec.description)
                 self.assertEqual(by_name[name]["arguments"], spec.interface.arguments)
 
-    @patch("behavior_controllers.music.worker.Worker")
+    @patch(MUSIC_WORKER)
     def test_voice_plays_liked_collection_without_search(self, worker):
         worker.return_value.read.return_value = ("playing", None)
         song = self.call("liked", {"name": "play_music", "arguments": {

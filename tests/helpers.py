@@ -16,12 +16,13 @@ from behavior_controllers.scheduling.sleep import SleepWindow
 
 PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
+MUSIC_WORKER = "behavior_controllers.behaviors.helpers.music.worker.Worker"
 
 
 def music_selection(test, runtime, worker=None):
     """Run a real search and simulate a Spotify playback update."""
     if worker is None:
-        workers = patch("behavior_controllers.music.worker.Worker")
+        workers = patch(MUSIC_WORKER)
         worker = workers.start()
         test.addCleanup(workers.stop)
     track = {"id": "abc", "title": "Clouds", "type": "track", "subtitle": "Mira"}

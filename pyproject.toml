@@ -34,7 +34,7 @@ behavior-adapter = { path = "behavior_adapter", editable = true }
 where = ["src"]
 
 [project.scripts]
-spotify-login = "behavior_controllers.music.spotify.auth:login"
+spotify-login = "behavior_controllers.behaviors.helpers.music.spotify.auth:login"
 behaviors = "behavior_controllers.__main__:main"
 
 [tool.setuptools.package-data]

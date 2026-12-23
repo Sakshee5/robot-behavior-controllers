@@ -1,8 +1,8 @@
 """Browse the music catalog and personal collections without acquiring audio."""
 
-from ...music import CATALOG_TYPES, COLLECTIONS, ITEM_ID, TIME_RANGE, provider
-from ...music.worker import MusicHandler
 from ...schema.behavior import Behavior, Execution, Interface, Presentation, Timeouts
+from ..helpers.music import CATALOG_TYPES, COLLECTIONS, ITEM_ID, TIME_RANGE, provider
+from ..helpers.music.worker import MusicHandler
 
 
 class SearchMusic(MusicHandler):

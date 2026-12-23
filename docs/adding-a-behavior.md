@@ -17,7 +17,7 @@ The template stays outside the shipped catalog. Its [tests](../tests/test_clockw
 | Question | If yes | Example |
 |---|---|---|
 | Would someone request this task on its own, or does it need its own lifecycle? | Declare a **behavior**. | A person can request `acknowledge`. The scheduler starts `idle_motion` so the controller can interrupt movement while scheduling continues. |
-| Can several behaviors reuse this logic within their own runs? | Put it in a **helper**. | [Object targeting](../src/behavior_controllers/behaviors/helpers/object_target.py) selects visible matches. [Repeated playback](../src/behavior_controllers/behaviors/helpers/playback.py) counts completed cycles. |
+| Can several behaviors reuse this logic within their own runs? | Put it in a **helper**. | [Object targeting](../src/behavior_controllers/behaviors/helpers/object_target.py) selects visible matches. [Repeated playback](../src/behavior_controllers/behaviors/helpers/playback.py) counts completed cycles. The [music helper](../src/behavior_controllers/behaviors/helpers/music/) shares a worker and Spotify provider between `search_music` and `play_music`. |
 | Does this operation control the hardware directly? | Keep it in the **SDK** and declare the dependency where needed. | `acknowledge` calls the SDK's `nod` operation. Both `point_at_object` and `follow_object` call `look_at` with coordinates they compute from detections. |
 
 One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.

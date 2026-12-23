@@ -1,6 +1,6 @@
-from ...music import provider
-from ...music.worker import MusicHandler
 from ...schema.lifecycle import BehaviorFailure
+from ..helpers.music import provider
+from ..helpers.music.worker import MusicHandler
 
 
 class PlayMusic(MusicHandler):

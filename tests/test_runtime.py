@@ -10,11 +10,22 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import numpy as np
+
 from behavior_adapter import schemas
 
 if find_spec("robot_lamp_sdk") is None:
     raise unittest.SkipTest("Lamp integration tests require the optional lamp adapter")
 
+from helpers import (
+    LAPTOP,
+    MUSIC_WORKER,
+    LaptopTestCase,
+    OfflineTestCase,
+    detector,
+    local_plan,
+    music_selection,
+    robot_adapter,
+)
 from robot_lamp_sdk import Calibration, Robot
 from robot_lamp_sdk.adapter import RobotAdapter, load_profile
 from robot_lamp_sdk.adapter.service import publish_viewer, server
@@ -40,8 +51,6 @@ from behavior_controllers.schema.triggers import (
     LAUNCH,
     Trigger,
 )
-
-from helpers import LAPTOP, LaptopTestCase, OfflineTestCase, detector, local_plan, music_selection, robot_adapter
 
 
 class ProfileTests(OfflineTestCase):
@@ -340,7 +349,7 @@ class ProfileTests(OfflineTestCase):
         self.assertEqual(music.resources.borrows_from, {"voice_session": ["audio.output"]})
         self.assertFalse(plan.entries["search_music"].resources.required)
         speaker = plan.providers["robot"].robot.speaker
-        with patch("behavior_controllers.music.worker.Worker") as worker, Runtime(plan, factory) as rt:
+        with patch(MUSIC_WORKER) as worker, Runtime(plan, factory) as rt:
             worker.assert_not_called()
             speaker.play.assert_not_called()
             speaker.stream.assert_called_once()

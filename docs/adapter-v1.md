@@ -161,7 +161,7 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 
 The [music handler](../src/behavior_controllers/behaviors/play_music/handler.py) borrows the speaker to keep speech muted during music. [Spotify Soloist](behavior-studio.md#connect-spotify) plays on the controller machine. No SDK audio stream opens for the song.
 
-The [Spotify player](../src/behavior_controllers/music/spotify/soloist.py) checks the local receiver and playback context in a [worker process](../src/behavior_controllers/music/worker.py). Sway starts when Spotify reports progress. After 15 seconds without progress the controller reports `music_stalled`. For a dance, the worker pauses the selected track and resumes only if it remains paused on the same device.
+The [Spotify player](../src/behavior_controllers/behaviors/helpers/music/spotify/soloist.py) checks the local receiver and playback context in a [worker process](../src/behavior_controllers/behaviors/helpers/music/worker.py). Sway starts when Spotify reports progress. After 15 seconds without progress the controller reports `music_stalled`. For a dance, the worker pauses the selected track and resumes only if it remains paused on the same device.
 
 Each `sway` cycle takes empty arguments and returns a `playback.v1` handle. It starts from the current pose and settles back there within joint and speed limits. On cancellation, stop at the current pose so the next motion owner can take over immediately. The cycle runs independently of the beat.
 

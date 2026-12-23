@@ -1,6 +1,5 @@
 """Play an explicit selection with optional motion."""
 
-from ...music import COLLECTIONS, ITEM_ID, TIME_RANGE, provider
 from ...schema.behavior import (
     Behavior,
     Execution,
@@ -10,6 +9,7 @@ from ...schema.behavior import (
     settings,
 )
 from ...schema.dependencies import Dependencies
+from ..helpers.music import COLLECTIONS, ITEM_ID, TIME_RANGE, provider
 from ..helpers.playback import playback, speaker_output
 from .handler import PlayMusic
 
