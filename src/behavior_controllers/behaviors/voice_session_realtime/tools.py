@@ -7,6 +7,9 @@ from ..helpers.voice.behavior_execution import BehaviorExecution
 
 
 class RealtimeTools(BehaviorExecution):
+    # Realtime requires an object at the root and only allows anyOf below it.
+    behavior_field = "behavior"
+
     def observe(self, response):
         # A streamed item can look complete even when the turn is cancelled.
         if response["status"] != "completed" or not self.ctx.can_trigger_actions:

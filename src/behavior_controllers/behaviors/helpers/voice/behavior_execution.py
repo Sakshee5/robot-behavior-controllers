@@ -19,13 +19,15 @@ class Invocation:
 
 
 class BehaviorExecution:
+    behavior_field = None
+
     def __init__(self, ctx, identity, personality):
         self.identity = identity
         self.personality = personality
         self.ctx = ctx
         commands = ctx.commands()
         self.command_names = tuple(sorted(commands))
-        self.definitions = definitions(commands)
+        self.definitions = definitions(commands, behavior_field=self.behavior_field)
         self.seen = set()
         self.requests = Queue(maxsize=32)
         self.replies = Queue(maxsize=256)
@@ -71,6 +73,8 @@ class BehaviorExecution:
             raise ValueError("Unavailable robot tool")
         values = validate_payload(self.definitions[name]["parameters"], json.loads(call["arguments"]))
         if name == "run_behavior":
+            if self.behavior_field:
+                values = values[self.behavior_field]
             ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=True)
             self.watching[call["call_id"]] = Invocation(ticket, values.get("wait_for_completion", False))
             return None

@@ -8,7 +8,7 @@ def form(required=(), **properties):
             "properties": properties}
 
 
-def definitions(commands):
+def definitions(commands, *, behavior_field=None):
     run_id = {"type": "string", "minLength": 1}
     tools = {
         "list_active_runs": tool("list_active_runs", "List independent running or suspended tasks and their IDs.", form()),
@@ -27,6 +27,9 @@ def definitions(commands):
                 wait_for_completion={"type": "boolean", "default": False,
                                      "description": "Wait for the final result instead of returning the start receipt."},
             ))
+        parameters = {"type": "object", "anyOf": variants}
+        if behavior_field:
+            parameters = form([behavior_field], **{behavior_field: parameters})
         tools["run_behavior"] = tool("run_behavior", "Start one available behavior. Use {} for empty arguments.",
-                                     {"type": "object", "anyOf": variants})
+                                     parameters)
     return tools

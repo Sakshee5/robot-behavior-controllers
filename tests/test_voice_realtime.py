@@ -14,9 +14,10 @@ from behavior_adapter import load_manifest
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.voice.audio import VoiceAudio
 from behavior_controllers.behaviors.voice_session_realtime.playback import Playback
-from behavior_controllers.behaviors.voice_session_realtime.realtime import RealtimeWorker
+from behavior_controllers.behaviors.voice_session_realtime.realtime import RealtimeWorker, session_update
 from behavior_controllers.behaviors.voice_session_realtime.tools import RealtimeTools
 from behavior_controllers.behaviors.voice_session_realtime.turns import Turns
+from behavior_controllers.deployment import build
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
 from behavior_controllers.runtime.handler import BehaviorHandler
@@ -83,6 +84,25 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
     async def stop_session(self):
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
+
+    def test_noodle_tool_schemas_have_object_roots_and_preserve_action_arguments(self):
+        profile = PROFILES / "lamp_noodle/laptop.yaml"
+        plan, _ = build(profile, manifest=profile.with_suffix(".manifest.json"), model=profile)
+        voice = plan.entries.get(VOICE) or plan.entries["voice_session_live"]
+        commands = {name: plan.entries[name].spec for name in voice.delegates}
+        self.ctx.commands.return_value = commands
+        tools = RealtimeTools(self.ctx, "Noodle", "playful")
+        session = session_update(tools, 24000)["session"]
+        schemas = {tool["name"]: tool["parameters"] for tool in session["tools"]}
+        for name, schema in schemas.items():
+            with self.subTest(tool=name):
+                self.assertEqual(schema["type"], "object")
+                self.assertFalse({"anyOf", "oneOf", "allOf", "enum", "const", "not"} & schema.keys())
+        run = schemas["run_behavior"]
+        self.assertEqual(run["required"], ["behavior"])
+        variants = run["properties"]["behavior"]["anyOf"]
+        by_name = {v["properties"]["name"]["enum"][0]: v["properties"]["arguments"] for v in variants}
+        self.assertEqual(by_name, {name: spec.interface.arguments for name, spec in commands.items()})
 
     async def test_handshake_audio_function_result_and_continuation(self):
         await self.start_session()
@@ -233,9 +253,14 @@ class RealtimeRuntimeTests(unittest.TestCase):
                 Runtime(plan, None) as runtime:
             handler = runtime.by_name(VOICE).handler
             tools = handler.tools
-            for name, expected in (("spin", "FAILED"), ("count", "SUCCESS")):
-                item = call("run_behavior", name=name, arguments={}, wait_for_completion=True)
-                item["call_id"] = name
+            for key, payload, expected in (
+                ("missing", {}, "FAILED"),
+                ("forbidden", {"behavior": {"name": "spin"}}, "FAILED"),
+                ("invalid", {"behavior": {"name": "count", "arguments": {"extra": 1}}}, "FAILED"),
+                ("valid", {"behavior": {"name": "count", "arguments": {}, "wait_for_completion": True}}, "SUCCESS"),
+            ):
+                item = call("run_behavior", **payload)
+                item["call_id"] = key
                 tools.observe({"status": "completed", "output": [item]})
                 for _ in range(5):
                     runtime.tick()
