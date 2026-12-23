@@ -1,4 +1,4 @@
-from ..helpers.voice.handler import VoiceSession
+from ..helpers.voice.base_session import VoiceSession
 from .playback import Playback
 from .realtime import RealtimeWorker
 from .tools import RealtimeTools

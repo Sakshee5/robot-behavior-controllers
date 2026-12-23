@@ -75,6 +75,8 @@ Raw frames and audio use binary buffers. [Capture frame](../src/behavior_control
 
 The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session_live/handler.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session_live/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/helpers/voice/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
 
+Live and Realtime each declare their own behavior in `behavior.py` using the shared [`voice_service()` factory](../src/behavior_controllers/behaviors/helpers/voice/service_factory.py). Each `handler.py` extends the [`VoiceSession` base class](../src/behavior_controllers/behaviors/helpers/voice/base_session.py), which manages microphone input, speaker loans and reconnections.
+
 The standard install includes the WebSocket client. Both services require an ordered microphone stream and access to the selected models. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
 
 ### Choose a voice service

@@ -1,4 +1,4 @@
-from ..helpers.voice.behavior import voice_service
+from ..helpers.voice.service_factory import voice_service
 from .handler import RealtimeSession
 
 SPEC = voice_service(

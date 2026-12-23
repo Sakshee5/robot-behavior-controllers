@@ -1,4 +1,4 @@
-from ..helpers.voice.handler import VoiceSession
+from ..helpers.voice.base_session import VoiceSession
 from .live import LiveWorker
 from .tools import BehaviorTools
 
