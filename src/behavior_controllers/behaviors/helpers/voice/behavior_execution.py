@@ -82,7 +82,7 @@ class BehaviorExecution:
         return self.summary(receipt)
 
     def summary(self, receipt):
-        keys = ("run_id", "name", "phase", "status", "reason", "trigger", "reused")
+        keys = ("run_id", "name", "phase", "suspension_reason", "status", "reason", "trigger", "reused")
         # Operator visibility does not expose non-delegated payloads such as camera frames.
         if receipt.get("name") in self.command_names or "name" not in receipt:
             keys += ("detail", "result", "cause")

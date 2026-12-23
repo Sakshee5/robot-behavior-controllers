@@ -4,22 +4,25 @@ import asyncio
 import base64
 import json
 import os
+import unittest
 from importlib.util import find_spec
 from threading import Event
-import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+from helpers import MUSIC_WORKER, LaptopTestCase, detector, music_selection
 
 from behavior_controllers.behaviors.detect_face.handler import FaceScene
-from behavior_controllers.behaviors.helpers.encounter import Encounter
 from behavior_controllers.behaviors.detect_objects.encounters import ObjectEncounters
 from behavior_controllers.behaviors.detect_objects.tracks import Box, ObjectTracks
+from behavior_controllers.behaviors.helpers.encounter import Encounter
 from behavior_controllers.behaviors.helpers.voice.audio import VoiceAudio
-from behavior_controllers.behaviors.voice_session_live.live import LiveWorker, converse, session_start
+from behavior_controllers.behaviors.voice_session_live.live import (
+    LiveWorker,
+    converse,
+    session_start,
+)
 from behavior_controllers.behaviors.voice_session_live.tools import BehaviorTools
-
-from helpers import LaptopTestCase, detector, music_selection
 
 BOOK = Box("book", .4, .5, .2, .2)
 SECOND_BOOK = Box("book", .8, .5, .2, .2)
@@ -138,10 +141,10 @@ class LaptopTests(LaptopTestCase):
             if response["type"] == "response.item.create":
                 return json.loads(response["item"]["output"])
 
-    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
+    @patch(MUSIC_WORKER)
     def test_voice_search_waits_for_results_then_plays_selected_track_and_stops(self, worker):
-        tracks = [{"id": "one", "title": "Clouds", "artist": "Mira"},
-                  {"id": "two", "title": "Clouds", "artist": "Kai"}]
+        tracks = [{"id": "one", "title": "Clouds", "type": "track", "subtitle": "Mira"},
+                  {"id": "two", "title": "Clouds", "type": "track", "subtitle": "Kai"}]
         search = worker.return_value
         search.read.return_value = None
         query = {"name": "search_music", "arguments": {"query": "Clouds"}, "wait_for_completion": True}
@@ -160,23 +163,29 @@ class LaptopTests(LaptopTestCase):
         receipt = json.loads(reply["item"]["output"])
         self.assertEqual(receipt["status"], "SUCCESS")
         self.assertEqual(receipt["run_id"], run.id)
-        self.assertEqual(receipt["result"]["tracks"], tracks)
+        self.assertEqual(receipt["result"]["items"], tracks)
         self.assertEqual(self.tools.replies.get_nowait(), {"type": "response.create"})
         self.assertTrue(self.tools.replies.empty())
         self.assertIsNone(self.rt.by_name("play_music"))
         self.assertFalse(self.voice.handler.ctx.lent_resources)
 
         play = {"name": "play_music",
-                "arguments": {"search_id": run.id, "track_id": "two", "sway": False}}
+                "arguments": {"source": "selection", "search_id": run.id, "item_id": "two", "sway": False}}
         worker.return_value = source = MagicMock()
         source.read.return_value = None
-        self.robot.speaker.stream.return_value = sink = MagicMock()
-        sink.poll.return_value = dict(status="running", available_frames=48000, queued_frames=0, rendered_frames=0)
         song = self.call("play", play)
         self.assertEqual(song["status"], "RUNNING", song)
-        self.assertEqual(worker.call_args.args[1:], ("two", 48000))
+        self.assertEqual(worker.call_args.args[1], tracks[1])
         self.assertEqual(self.voice.handler.ctx.lent_resources, {"audio.output"})
         self.assertFalse(self.rt.by_name("play_music").handler.sway)
+        source.read.return_value = ("playing", None)
+        source.control.return_value.result.return_value = {"action": "volume", "volume": 52}
+        volume = self.call("louder", {"name": "control_music", "arguments": {"action": "volume", "delta": 10},
+                                      "wait_for_completion": True})
+        self.assertEqual(volume["result"], {"action": "volume", "volume": 52})
+        source.control.assert_called_once_with({"action": "volume", "delta": 10})
+        self.assertEqual(self.rt.by_name("play_music").id, song["run_id"])
+        source.close.assert_not_called()
         self.voice.handler.audio.take_input()
         self.rt.tick()
         self.assertTrue(self.voice.handler.audio.take_input())
@@ -185,9 +194,8 @@ class LaptopTests(LaptopTestCase):
         self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
         self.assertFalse(self.voice.handler.ctx.lent_resources)
         source.close.assert_called_once()
-        sink.cancel.assert_called_once()
 
-    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
+    @patch(MUSIC_WORKER)
     def test_voice_can_cancel_a_pending_search(self, worker):
         worker.return_value.read.return_value = None
         find = {"name": "search_music", "arguments": {"query": "Rain"}, "wait_for_completion": True}
@@ -202,11 +210,28 @@ class LaptopTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.ctx.lent_resources)
         self.assertIsNone(self.rt.by_name("play_music"))
 
-    @patch("behavior_controllers.behaviors.play_music.handler.Worker")
-    def test_voice_stops_studio_music(self, worker):
+    @patch(MUSIC_WORKER)
+    def test_voice_pauses_resumes_and_stops_studio_music(self, worker):
         song = self.rt.start("play_music", music_selection(self, self.rt, worker))
-        stop = {"run_id": song["run_id"]}
-        self.assertEqual(self.call("stop", stop, name="cancel_run")["status"], "CANCELLED")
+        key = song["run_id"]
+        source = worker.return_value
+
+        def control(options):
+            source.read.return_value = ("control_result", options)
+            reply = MagicMock()
+            reply.result.return_value = options
+            return reply
+
+        source.control.side_effect = control
+        for action, phase in (("pause", "SUSPENDED"), ("resume", "RUNNING")):
+            result = self.call(action, {"name": "control_music", "arguments": {"action": action},
+                                        "wait_for_completion": True})
+            self.assertEqual(result["result"], {"action": action})
+            self.assertEqual(self.rt.get(key)["phase"], phase)
+            self.assertEqual(self.voice.handler.audio.enabled, action == "pause")
+            source.read.return_value = None
+        self.assertEqual(self.call("stop", {"run_id": key}, name="cancel_run")["status"], "CANCELLED")
+        source.close.assert_called_once()
 
     def test_planner_receives_descriptions_and_arguments_for_all_enabled_commands(self):
         tools = session_start(self.tools, 24000)["session"]["delegation"]["responses"]["tools"]
@@ -220,13 +245,19 @@ class LaptopTests(LaptopTestCase):
                 self.assertEqual(by_name[name]["name"]["description"], spec.description)
                 self.assertEqual(by_name[name]["arguments"], spec.interface.arguments)
 
-    def test_voice_can_play_and_stop_track_by_id(self):
-        play = {"name": "play_music", "arguments": music_selection(self, self.rt)}
-        song = self.call("song", play)
+    @patch(MUSIC_WORKER)
+    def test_voice_plays_liked_collection_without_search(self, worker):
+        worker.return_value.read.return_value = ("playing", None)
+        song = self.call("liked", {"name": "play_music", "arguments": {
+            "source": "liked", "shuffle": True, "limit": 10,
+        }})
         self.assertEqual(song["status"], "RUNNING", song)
+        self.assertEqual(worker.call_count, 1)
+        self.assertEqual(worker.call_args.args[1:], (
+            None, {"source": "liked", "shuffle": True, "limit": 10, "repeat": "off"},
+        ))
         self.call("stop", {"run_id": song["run_id"]}, name="cancel_run")
-        self.assertEqual(self.rt.get(song["run_id"])["status"], "CANCELLED")
-        self.assertEqual(self.robot.speaker.stream.return_value.cancel.call_count, 2)
+        worker.return_value.close.assert_called_once()
 
     def test_reminder_cue_uses_the_scene_at_delivery(self):
         self.rt.ready_producer("scheduler").output.clock = lambda: 1800000000 + self.now

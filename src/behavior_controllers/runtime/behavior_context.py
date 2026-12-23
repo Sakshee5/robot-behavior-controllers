@@ -6,6 +6,7 @@ from dataclasses import replace
 from behavior_adapter.schemas.validation import validate_payload
 
 from ..schema.lifecycle import BehaviorFailure, FailureCategory, Phase
+from . import lifecycle
 
 
 class BehaviorContext:
@@ -23,6 +24,8 @@ class BehaviorContext:
         self.model_factory = runtime.model_factory
         self.results = {}
         for argument, producer in run.spec.dependencies.results.items():
+            if argument not in run.arguments:
+                continue
             receipt = runtime.history.get(run.arguments[argument])
             if not receipt or receipt["name"] != producer or receipt["status"] != "SUCCESS":
                 raise BehaviorFailure("result_unavailable", f"{argument} requires a successful {producer} run",
@@ -149,8 +152,15 @@ class BehaviorContext:
         manifest = self.runtime.plan.manifests[self.run.entry.bindings[name].provider]
         return manifest["streams"].get(name) or manifest["operations"][name]
 
+    def _stream_session(self, name):
+        binding = self.run.entry.bindings[name]
+        for key, mode in binding.claims.items():
+            if not self.runtime.resources.permits(self.run, key, mode):
+                raise BehaviorFailure("claim_missing", key, category=FailureCategory.RESOURCE)
+        return self.runtime.sessions[binding.provider]
+
     def read_since(self, name, cursor):
-        return self.runtime.sessions[self.run.entry.bindings[name].provider].read_since(name, cursor)
+        return self._stream_session(name).read_since(name, cursor)
 
     def emit(self, name, payload=None, *, observed_at=None):
         if self.run.phase not in (Phase.RUNNING, Phase.SUSPENDED):
@@ -167,19 +177,32 @@ class BehaviorContext:
         return self.runtime.ready_producer(name).output
 
     def latest(self, name):
-        return self.runtime.sessions[self.run.entry.bindings[name].provider].latest(name)
+        return self._stream_session(name).latest(name)
 
     @property
     def lent_resources(self) -> frozenset[str]:
         """Snapshot of this run's committed loans, excluding transfers in preparation."""
         return self.runtime.resources.lent_resources(self.run)
 
+    @property
+    def suspension_reason(self):
+        """Voluntary suspension releases the full reservation. A loan does not."""
+        return self.run.suspension_reason
+
+    def suspend(self):
+        """Release this root's resources after checkpointing any handler-specific work."""
+        lifecycle.suspend(self.run)
+
+    def resume(self):
+        """Attempt to acquire this root's current requirements before restarting work."""
+        lifecycle.resume(self.run)
+
     def has_optional(self, name):
         """Whether this run currently holds the entire optional operation."""
         return name in self.run.optional_handles
 
     def _check_operation(self, name, *, optional):
-        if self.run.phase not in (Phase.RUNNING, Phase.SUSPENDED):
+        if self.run.phase not in (Phase.RUNNING, Phase.SUSPENDED) or not self.run.acquired:
             raise BehaviorFailure("operation_outside_execution")
         if self.runtime.resources.transferring:
             raise BehaviorFailure("resource_transfer", category=FailureCategory.RESOURCE)

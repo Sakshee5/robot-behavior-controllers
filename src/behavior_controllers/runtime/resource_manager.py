@@ -25,6 +25,7 @@ class ResourceManager:
         self.unsafe_outputs = set()
         # Each stack contains the original lender through the current writer.
         self.loans = {}
+        self._preparing = {}  # Lender -> (requester, keys) awaiting stop confirmation.
         self.delegations = {}
         self.transferring = False
 
@@ -38,6 +39,10 @@ class ResourceManager:
 
     def snapshot(self):
         return {key: {run.id: mode for run, mode in owners.items()} for key, owners in self.owners.items()}
+
+    def is_preparing_loan(self, run) -> bool:
+        """Is this lender still confirming that its writes have stopped?"""
+        return run in self._preparing
 
     def lent_resources(self, run) -> frozenset[str]:
         """Every run before the current writer in a loan stack is a lender."""
@@ -170,6 +175,18 @@ class ResourceManager:
     def _live_lender(owner):
         return owner.live and not owner.children
 
+    def cancel_preparation(self, run):
+        # A waiting borrower can time out or be cancelled before it owns anything.
+        for owner, (borrower, keys) in list(self._preparing.items()):
+            if owner is run or borrower is run:
+                del self._preparing[owner]
+                if owner is not run and self._live_lender(owner):
+                    try:
+                        owner.handler.resume(keys)
+                    except Exception as exc:  # noqa: BLE001 - a failed rollback must fault the owner
+                        owner.fail(exc, FailureCategory.CLEANUP)
+                        owner.runtime.fault_run(owner)
+
     def acquire(self, run):
         if run.parent:
             claims = run.entry.resources.required
@@ -196,6 +213,8 @@ class ResourceManager:
                         blocked.add(owner.id)
                     else:
                         revoke[owner, optional] = None
+                elif owner in self._preparing and self._preparing[owner][0] is not run:
+                    blocked.add(owner.id)
                 elif (
                     run.requested and held == mode == "write"
                     and key in owner.entry.resources.lends_to.get(run.name, ())
@@ -220,8 +239,16 @@ class ResourceManager:
         self.transferring = True
         try:
             for owner, keys in loans.items():
-                attempted.append((owner, frozenset(keys)))
-                owner.handler.suspend(frozenset(keys))
+                keys = frozenset(keys)
+                self._preparing.pop(owner, None)
+                attempted.append((owner, keys))
+                if owner.handler.suspend(keys) is False:
+                    # Leave ownership unchanged. Recheck the entire request on
+                    # the next acquisition pass, including competing claims.
+                    if run.phase == Phase.ACQUIRING:
+                        self._preparing[owner] = (run, keys)
+                        attempted.pop()
+                    raise BehaviorFailure("loan_pending")
             for owner, name in revoke:
                 revoking = owner
                 self.stop_optional(owner, name)
@@ -248,7 +275,7 @@ class ResourceManager:
                 raise BehaviorFailure(
                     "rollback_failed", str(errors), category=FailureCategory.CLEANUP
                 ) from exc
-            if revoking is not None:
+            if revoking is not None or getattr(exc, "reason", None) == "loan_pending":
                 raise
             raise BehaviorFailure("loan_failed", str(exc)) from exc
         finally:

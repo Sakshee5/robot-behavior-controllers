@@ -147,7 +147,7 @@ Follow a bottle to see how data moves between behaviors.
 
 ## Automatic behaviors in the laptop profile
 
-The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts four services when awake. These are two camera detectors, the scheduler and [voice_session_live](behavior-studio.md#automatic-behaviors-and-voice). Each uses [`launch_service()`](../src/behavior_controllers/schema/behavior.py) to declare an ongoing behavior with a launch trigger and a readiness timeout. The controller runs each through the standard behavior lifecycle.
+The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts five services when awake. These are two camera detectors, the scheduler, `music_session` and [voice_session_live](behavior-studio.md#automatic-behaviors-and-voice). Each uses [`launch_service()`](../src/behavior_controllers/schema/behavior.py) to declare an ongoing behavior with a launch trigger and a readiness timeout. The controller runs each through the standard behavior lifecycle.
 
 The detectors publish their latest observations. Greet person and Point at object use the [face](../src/behavior_controllers/behaviors/helpers/face_target.py) and [object](../src/behavior_controllers/behaviors/helpers/object_target.py) helpers to check for one fresh target before requesting motion. Both actions check again just before moving, since the target can change while they wait. These checks run inside the action and require no separate behavior or voice tool call.
 
@@ -231,8 +231,9 @@ These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.y
 | Play music | Voice session | Playback borrows the speaker. Voice keeps the microphone. Search needs no loan. |
 | Play music | Follow object | Audio starts while tracking continues. Sway waits for motion to become free. |
 | Set light | Play music | Music leaves the LED free. Playback and sway continue. |
-| Greeting, gesture or book follow | Play music | Sway yields motion. Playback continues on the same speaker handle. |
-| User requests a dance | Play music | The dance borrows the speaker from music and takes motion from sway. Music resumes on return and can request sway again. |
+| Greeting, gesture or book follow | Play music | Sway yields motion. Playback continues on the local Soloist receiver. |
+| User requests a dance | Play music | The dance borrows the speaker from music and takes motion from sway. Music resumes on return. |
+| User requests a dance | Music paused by the user | The dance borrows the speaker from voice and returns it to voice. Music stays paused until the user requests resume. |
 | User requests a dance | Voice session and Follow object | The dance borrows the speaker and motion together. If tracking loses the target during the dance, only voice resumes. |
 | Greeting, including an automatic one | Idle motion | A valid greeting interrupts idle motion and waits for release. A missing face fails the first check and leaves idle motion alone. |
 | Automatic book follow | Idle motion | A fresh, unambiguous book can interrupt idle motion. |
@@ -240,7 +241,9 @@ These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.y
 | User requests Neutral, Stand or Droop | Follow, dance, gesture or Idle motion | The new action interrupts the conflicting owner and waits for release. |
 | User requests Set light | Blink or Pulse | The light effect ends before the new setting takes effect. |
 
-To switch songs, stop the current track or dance first. A second `play_music` request returns `already_running`. Stop, rest and shutdown end both playback and sway. The runtime returns the speaker to an active voice session only after it confirms playback has stopped. If it cannot confirm release, the controller [faults](behavior-contract.md#failure-and-health).
+Use [control_music](api.md#music-requests) to change volume, pause, resume, navigate tracks or seek within the current selection. A confirmed user pause [voluntarily suspends](behavior-contract.md#voluntary-suspension) the run and stops the playback stall timer. It releases sway and the speaker, returning audio to voice when present. Resume must acquire the speaker again before sending a play command. Queued commands stay bound to the session that received them.
+
+To start a new selection, stop the current session first. A second `play_music` request returns `already_running`. Stop, rest and shutdown end both playback and sway. The runtime returns the speaker to an active voice session only after it confirms playback has stopped. If it cannot confirm release, the controller [faults](behavior-contract.md#failure-and-health).
 
 See [resource ownership](behavior-contract.md#resource-ownership-and-concurrency), the [voice tests](../tests/test_noodle.py) and the [music handoff tests](../tests/test_music.py).
 

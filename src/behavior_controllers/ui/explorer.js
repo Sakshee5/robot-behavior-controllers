@@ -31,6 +31,7 @@ function link(label, url, cls = "link") {
 const heading = text => el("h3", "", text);
 const note = text => el("p", "", text);
 const icons = {
+  pause: "M8 5v14M16 5v14",
   bolt: "M14 2 4 14h7l-1 8 10-12h-7z",
   diamond: "M12 2 22 12 12 22 2 12ZM9 12l2 2 4-4",
   cube: "M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5m-9 5v10",
@@ -179,7 +180,7 @@ function triggers(s, parent, phase) {
 }
 
 function branch(stage, side, kind, label, count, ...items) {
-  const image = {loan:"share", stop:"bolt", resource:"cube", event:"branch"}[kind];
+  const image = {loan:"share", suspend:"pause", stop:"bolt", resource:"cube", event:"branch"}[kind];
   const block = disclosure("branch " + kind, image, label, count, ...items);
   stage[side].append(block);
   return block;
@@ -268,6 +269,11 @@ function attachBranches(s, child, request, acquire, run) {
     ["Pause use of the output", "Keep monitoring", "Resume on return if still active"]);
   rule("stop", run, "left", "stop", "Interrupted by", r.interruptible_by,
     ["End this run", "Cleanup", "Release resources"]);
+  if (s.lifecycle.suspendable) {
+    routes.suspend = branch(run, "left", "suspend", "Voluntary suspension", null,
+      note("Release all resources and keep this run’s state."),
+      note("Resume tries to acquire the required resources again. If they’re busy, the run stays suspended."));
+  }
   if (r.policy.yield_to_optional) run.card.lastChild.append(el("small", "", "Also yields to optional effects."));
   return routes;
 }
@@ -381,6 +387,7 @@ function flow(s, path, child) {
         break;
       case "run":
         choice(s.lifecycle.invariants.length ? "Check conditions" : exit, next, s.lifecycle.invariants.length ? "" : stopped);
+        if (routes.suspend) choice("Suspend", "suspend");
         if (routes.loan) choice("Lend", "loan");
         if (routes.stop) choice("Interrupt", "stop", "", "negative");
         break;
@@ -439,7 +446,7 @@ function flow(s, path, child) {
     const previous = history.at(-1);
     let exitKind = previous?.exitKind;
     if (id === "cleanup") {
-      exitKind = previous.id === "stop" || outcome === stopped && ongoing ? "cancellation" :
+      exitKind = previous.id === "stop" || outcome === "Cancelled" || outcome === stopped && ongoing ? "cancellation" :
         outcome ? "failure" : "success";
     }
     if (id === "post" && !s.lifecycle.postconditions.some(c => c.on.includes(exitKind))) id = "release";
@@ -499,7 +506,13 @@ function flow(s, path, child) {
     stage.row.classList.add("current");
     stage.card.setAttribute("aria-current", "step");
     choices.replaceChildren();
-    if (current.id === "loan") {
+    if (current.id === "suspend") {
+      if (history.at(-2)?.id === "suspend") choices.append(note("Still suspended. Try again when resources are free."));
+      choices.append(button("Resume", () => advance("run"), "primary"));
+      if (required.length) choices.append(button("Resources busy", () => advance("suspend")));
+      if (s.lifecycle.invariants.length) choices.append(button("Check fails", () => advance("cleanup", "Failed while suspended"), "negative"));
+      choices.append(button("Cancel", () => advance("cleanup", "Cancelled"), "negative"));
+    } else if (current.id === "loan") {
       choices.append(button("Return and resume", () => advance("run"), "primary"));
       if (s.lifecycle.invariants.length) choices.append(button("Check fails", () => advance("cleanup", "Failed while lending"), "negative"));
     } else if (current.id === "stop") {

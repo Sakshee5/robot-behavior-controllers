@@ -266,6 +266,7 @@ class Runtime:
         self.events.dispatch_yielding(yielding)
 
     def complete(self, run):
+        self.resources.cancel_preparation(run)
         if run.acquired:
             try:
                 self.resources.release(run)

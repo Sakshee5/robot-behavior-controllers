@@ -83,7 +83,7 @@ Here is one entry in `providers` for a camera-only deployment.
 `behaviors check` resolves enabled behaviors and their children against the published descriptions. It can check metadata without exercising hardware. Sessions and handles must still implement the advertised methods when opened or used.
 
 - **Argument forwarding.** For `Interface(arguments=None)`, the controller uses `schemas.parameters(operation)` to build the form and validate calls to the same-named operation. Shared inputs such as `image-point.v1` already define the fields. Omit `parameters` for these inputs. For SDK-defined inputs, publish the operation's argument schema under `parameters` (JSON Schema Draft 2020-12, type `object`). For example, the lamp supplies its brightness and color controls for `set_light`.
-- **Music.** [Playback](#music-playback) requires `stream_audio` with `drainable: true`. The adapter may omit `sway`. When advertised, its schema and access must match even if a request disables motion. The stream must advertise an integer `sample_rate` from 1 to 192000 Hz.
+- **Music.** [Playback](#music-playback) reserves the write claim of `stream_audio` with a positive integer `sample_rate`. The adapter may omit `sway`. When advertised, its schema and access must match even if a request disables motion.
 - **Voice.** `voice_session_live` and `voice_session_realtime` require `"ordered": true` on the `audio.input` stream and a positive integer `sample_rate` in Hz on both `audio.input` and the `stream_audio` operation. The rates may differ. Implement `read_since` on the microphone session and `append` and `flush` on the speaker handle.
 - **Rest.** With `rest` enabled, every provider used by the plan must advertise `"rest_control": true`. Unused providers do not count. Each provider owns the sleep state of its devices.
 
@@ -159,11 +159,9 @@ A service connection can own multiple handles. Cancellation is scoped to one han
 
 ### Music playback
 
-The [music handler](../src/behavior_controllers/behaviors/play_music/handler.py) uses `stream_audio` for the selected recording. The controller runs Audius requests and decoding in a [worker process](../src/behavior_controllers/behaviors/play_music/worker.py) so Stop can interrupt a blocked read. The SDK receives mono float32 samples at the advertised rate. The controller keeps credentials and signed URLs out of receipts and strips the API key on redirects.
+The [music handler](../src/behavior_controllers/behaviors/play_music/handler.py) borrows the speaker to keep speech muted during music. [Spotify Soloist](behavior-studio.md#connect-spotify) plays on the controller machine. No SDK audio stream opens for the song.
 
-The [stream player](../src/behavior_controllers/behaviors/play_music/player.py) uses `available_frames` and `queued_frames` to buffer up to half a second of audio. Count only actual samples in `rendered_frames`, excluding silence inserted when the buffer runs dry. For streamed tracks, sway starts after the first samples render and pauses during rebuffering. After 15 seconds without progress, playback fails with `music_stalled`.
-
-At the end of input the controller calls `finish()` and holds the speaker until the device reports `completed`. Keep an unsealed stream open through temporary gaps. Use `flush()` to discard queued samples and `cancel()` to stop immediately. A drainable stream must report all three frame counters after cancellation. The final `rendered_frames` count excludes discarded samples. Music retains unrendered samples and opens a fresh handle with counters starting at zero when the speaker returns.
+The [Spotify player](../src/behavior_controllers/behaviors/helpers/music/spotify/soloist.py) checks the local receiver and playback context in a [worker process](../src/behavior_controllers/behaviors/helpers/music/worker.py). The worker waits for the controller to authorize playback after lookup and connection. Cancelling before authorization stops the worker immediately. After dispatch, even a missing reply requires checking the receiver and pausing matching playback before releasing the speaker. Sway starts when Spotify reports progress. After 15 seconds without progress the controller reports `music_stalled`. For a dance, the worker pauses the selected track and resumes only if it remains paused on the same device.
 
 Each `sway` cycle takes empty arguments and returns a `playback.v1` handle. It starts from the current pose and settles back there within joint and speed limits. On cancellation, stop at the current pose so the next motion owner can take over immediately. The cycle runs independently of the beat.
 
@@ -202,7 +200,7 @@ The protocol version describes the wire format. Each provider's `version` descri
 | `xyz-metres.v1` | `camera.pointcloud` returns H × W × 3 float32 XYZ in metres in the aligned camera frame |
 | `idle-shift.v1` | Optional `duration_s` from 1 to 30 seconds. Omit it for one pattern. |
 | `audio-stream.v1` | Appendable speaker handle. `append(samples)` enqueues mono float32 audio at the manifest rate, `flush()` discards pending output and `cancel()` stops the stream. |
-| `audio-stream.v1` with `drainable: true` | The handle supports `finish()`. Its `poll()` result includes the [frame counts used for music playback](#music-playback). |
+| `audio-stream.v1` with `drainable: true` | The handle supports `finish()` and reports `available_frames`, `queued_frames` and `rendered_frames` in `poll()`, including after cancellation. Exclude discarded samples and inserted silence from rendered counts. |
 | `mono-f32.v1` | `audio.input` returns the latest mono float32 block. `play_audio` accepts a samples field containing a mono array in [−1, 1] and returns `empty.v1` on completion. Both descriptors include sample_rate in Hz. |
 | `timestamped-png.v1` | PNG with `data_base64`, `mime_type`, source `aspect` and the camera's monotonic capture `timestamp` in seconds |
 

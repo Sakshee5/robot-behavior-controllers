@@ -100,8 +100,17 @@ class ExplorerExportTests(unittest.TestCase):
                     self.assertEqual(spec, {key: entry[key] for key in spec}, name)
                     self.assertEqual(set(spec["dependencies"]), {"operations", "streams", "services", "checks", "results"})
                 music = deployed["play_music"]
+                self.assertIs(music["lifecycle"]["suspendable"], True)
+                self.assertIn("suspendable", music["features"])
+                self.assertIs(deployed["voice_session_live"]["lifecycle"]["suspendable"], False)
+                self.assertNotIn("suspendable", deployed["voice_session_live"]["features"])
+                for name in ("play_music", "control_music"):
+                    self.assertEqual(deployed[name]["dependencies"]["services"][0]["name"], "music_session")
                 self.assertEqual(music["execution"]["handler"], "PlayMusic")
                 self.assertEqual(music["dependencies"]["results"], {"search_id": "search_music"})
+                self.assertEqual(deployed["control_music"]["lifecycle"]["preconditions"], [
+                    {"reason": "music_not_playing", "check_at": ["validation", "before_execution"]},
+                ])
                 self.assertIn("prior results", music["features"])
                 operations = {op["name"]: op for op in music["dependencies"]["operations"]}
                 self.assertEqual(operations["sway"]["resolved"], {
