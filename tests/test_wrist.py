@@ -13,7 +13,7 @@ from behavior_controllers.deployment import build, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 
-WRIST = PROFILES / "so101/wrist.yaml"
+WRIST = PROFILES / "so101/robot-with-camera.yaml"
 
 
 class WristProfileTests(TestCase):

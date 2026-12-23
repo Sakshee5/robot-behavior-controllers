@@ -1,7 +1,7 @@
 {
   "protocol": 1,
   "robot_id": "so101",
-  "config": "robot",
+  "config": "robot-base",
   "providers": [
     {
       "version": 1,

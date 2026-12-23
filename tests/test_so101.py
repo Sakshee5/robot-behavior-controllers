@@ -19,7 +19,7 @@ from behavior_controllers.runtime.controller import Runtime
 
 class RobotProfileTests(TestCase):
     def test_offline_robot_inventory_is_manual_and_arm_only(self):
-        plan, factory = build(PROFILES / "so101/robot.yaml", robot_port=None)
+        plan, factory = build(PROFILES / "so101/robot-base.yaml", robot_port=None)
         self.assertIsNone(factory)
         self.assertEqual(set(plan.providers), {"arm"})
         self.assertFalse(plan.sleep.enabled)
@@ -42,7 +42,7 @@ class ArmTests(OfflineTestCase):
         self.provider = ArmProvider(self.arm)
 
     def test_robot_waits_for_explicit_request_and_snaps_once(self):
-        deployment = profile(PROFILES / "so101/robot.yaml")
+        deployment = profile(PROFILES / "so101/robot-base.yaml")
         plan, factory = plan_from_profile(deployment, [self.provider])
         with Runtime(plan, factory, clock=lambda: self.now) as rt:
             self.now += 900

@@ -1,7 +1,7 @@
 {
   "protocol": 1,
   "robot_id": "so101",
-  "config": "wrist",
+  "config": "robot-with-camera",
   "providers": [
     {
       "version": 1,
