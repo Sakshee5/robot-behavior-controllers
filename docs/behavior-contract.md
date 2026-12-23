@@ -27,8 +27,12 @@ A declaration chooses one main implementation, either a handler or a composition
 | `ready()` | Checked for launch services at startup, wake and dependency use. | Report readiness quickly. Services declaring a live output expose it as `output`. |
 | `suspend(resources)` | A permitted transfer is being prepared. | Save progress and stop writes to these keys. Return `False` while waiting for stop confirmation. The runtime retries on a later tick and calls `resume` on rollback. The argument is a frozen set. Pending keys are absent from `self.ctx.lent_resources`. |
 | `resume(resources)` | These keys have returned or a transfer is rolling back. | Check `self.ctx.lent_resources` for keys still on loan. A lender may finish or be cancelled without seeing a return. |
-| `ready_to_close()` | Polled in finalization after a successful start, within the cleanup budget. | Default true. Return false while a committed operation still owns outputs. Poll it briefly and keep other runs moving. |
-| `close()` | Normal finalization of an acquired run closes the handler before declared cleanup. | Stop owned work even if setup or start failed. The base method stops `self.operation`. Return a `Future` for a pending stop. The run retains its reservations until completion or the cleanup deadline. A paused launch service can also be closed off the controller thread during device rest. |
+| `ready_to_close()` | After a successful start, finalization retries this hook on later ticks while it returns `False`. The default returns `True`. | Override only when committed work needs polling before teardown can begin. Keep each poll brief. |
+| `close()` | Finalization calls this once, even if setup or start failed. Device rest can also close a paused service off the controller thread. | Stop owned work. The base method stops `self.operation`. Return a `Future` if the stop will finish asynchronously. |
+
+For a MicroDuck hop, [the SDK handler](../src/behavior_controllers/runtime/sdk_capability_handler.py) polls a dispatched hop in `ready_to_close()` until the duck settles. Cancelling during preparation goes straight to `close()` because another poll could launch the hop. For [music playback](../src/behavior_controllers/behaviors/helpers/music/worker.py), shutdown can start immediately. The controller waits for the `Future` returned by `close()` without calling it again.
+
+Both waits retain the run's reservations and share the cleanup deadline. If the readiness check raises or the deadline expires, the controller still attempts `close()` once and records a fault.
 
 A run owns cancellation. Calling `runtime.cancel(run_id)` requests an exit. A handler's own helpers such as `steer()` are invisible to the controller. Calling `stop_operation()` cancels just the primary adapter handle and leaves the run alive. A composition runs its child tree in place of the main handler's start and poll loop.
 

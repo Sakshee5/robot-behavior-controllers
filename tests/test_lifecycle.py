@@ -2,7 +2,9 @@
 
 import json
 import unittest
+from concurrent.futures import Future
 from dataclasses import replace
+from unittest.mock import Mock
 
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
@@ -432,6 +434,41 @@ class ContractTests(unittest.TestCase):
         self.assertFalse(rt.active)
         with self.assertRaises(RuntimeError):
             rt.start("main")
+
+    def test_finalization_polls_readiness_then_waits_for_one_close(self):
+        rt = self.runtime(Behavior(name="task", execution=Execution(handler=BehaviorHandler)))
+        key = rt.start("task")["run_id"]
+        handler = rt.by_name("task").handler
+        stopped = Future()
+        handler.ready_to_close = Mock(side_effect=[False, True])
+        handler.close = Mock(return_value=stopped)
+
+        self.assertEqual(rt.cancel(key)["phase"], "FINALIZING")
+        handler.close.assert_not_called()
+        rt.tick()
+        handler.close.assert_called_once_with()
+        rt.tick()
+        self.assertEqual(rt.get(key)["phase"], "FINALIZING")
+        stopped.set_result(None)
+        rt.tick()
+        self.assertEqual(rt.get(key)["status"], "CANCELLED")
+        self.assertEqual(handler.ready_to_close.call_count, 2)
+        handler.close.assert_called_once_with()
+
+    def test_failed_start_skips_readiness_but_still_closes(self):
+        calls = []
+
+        class PartialStart(Fail):
+            def ready_to_close(self):
+                calls.append("ready_to_close")
+                return True
+
+            def close(self):
+                calls.append("close")
+
+        rt = self.runtime(Behavior(name="task", execution=Execution(handler=PartialStart)))
+        self.assertEqual(rt.start("task")["reason"], "jammed")
+        self.assertEqual(calls, ["close"])
 
     def test_child_cleanup_failure_supersedes_root_cancellation(self):
         class Broken(BehaviorHandler):
