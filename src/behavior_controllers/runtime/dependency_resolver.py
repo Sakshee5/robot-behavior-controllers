@@ -143,9 +143,20 @@ class ExecutionPlan:
         }
 
 
-def resolve_loans(entries, loans):
+def validate_exit_claims(entry, entries, catalog, released, prefix):
+    """Even conditional exit steps must work while the run is suspended."""
+    for phase in ("cleanup", "recovery"):
+        step = getattr(entry.spec.lifecycle, phase)
+        if step is None:
+            continue
+        for child in child_names(step, catalog):
+            overlap = released.intersection(entries[child].resources.required)
+            if overlap:
+                raise ValueError(f"{prefix} {phase} requires {sorted(overlap)}")
+
+
+def resolve_loans(entries, loans, catalog):
     """Check effective claims after child grants have been included."""
-    catalog = {n: e.spec for n, e in entries.items()}
     for loan in loans:
         lender, borrower = entries.get(loan.lender), entries.get(loan.borrower)
         prefix = f"Loan {loan.lender} -> {loan.borrower}"
@@ -163,16 +174,7 @@ def resolve_loans(entries, loans):
         shared = lender.resources.required_writes() & borrower.resources.required_writes()
         if not shared:
             raise ValueError(f"{prefix}: no shared write claim")
-        # A suspended lender may exit before its borrower. Even a conditional
-        # exit child must be able to use the parent's remaining reservations.
-        for phase in ("cleanup", "recovery"):
-            step = getattr(lender.spec.lifecycle, phase)
-            if step is None:
-                continue
-            for child in child_names(step, catalog):
-                overlap = shared.intersection(entries[child].resources.required)
-                if overlap:
-                    raise ValueError(f"{prefix}: lender {phase} requires {sorted(overlap)}")
+        validate_exit_claims(lender, entries, catalog, shared, f"{prefix}: lender")
         lender.resources.lends_to[loan.borrower] = sorted(shared)
         borrower.resources.borrows_from[loan.lender] = sorted(shared)
 
@@ -201,9 +203,8 @@ def validate_results(spec, entries):
     schema = spec.interface.arguments
     for argument, producer in spec.dependencies.results.items():
         prop = schema.get("properties", {}).get(argument)
-        if (not isinstance(prop, dict) or prop.get("type") != "string"
-                or argument not in schema.get("required", ())):
-            raise ValueError(f"{spec.name}: {argument} must be a required string for a previous result")
+        if not isinstance(prop, dict) or prop.get("type") != "string":
+            raise ValueError(f"{spec.name}: {argument} must be a declared string for a previous result")
         if producer not in entries or EXPLICIT not in entries[producer].spec.activation.triggers:
             raise ValueError(f"{spec.name} -> {producer}: result requires an enabled explicit producer")
 
@@ -384,6 +385,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
     except CycleError as exc:
         raise ValueError(f"Cyclic behavior dependencies: {exc.args[1]}") from exc
     # Reserve the union once at the root, then delegate subsets to descendants.
+    resolved_catalog = {name: entry.spec for name, entry in entries.items()}
     for name in order:
         entry = entries[name]
         for child in sorted(entry.children):
@@ -391,6 +393,10 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
             for resource, mode in entries[child].resources.required.items():
                 if entry.resources.required.get(resource) != "write":
                     entry.resources.required[resource] = mode
+        if entry.spec.lifecycle.suspendable:
+            validate_exit_claims(
+                entry, entries, resolved_catalog, set(entry.resources.required), f"{name}: lifecycle.suspendable"
+            )
         # Each optional operation is an independent, indivisible grant. Check
         # after expanding children, including conditional cleanup and recovery.
         seen = set(entry.resources.required)
@@ -399,7 +405,7 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
             if overlap:
                 raise ValueError(f"{name} -> {operation}: overlapping optional claims: {sorted(overlap)}")
             seen.update(claims)
-    resolve_loans(entries, loans)
+    resolve_loans(entries, loans, resolved_catalog)
     resolve_interrupts(entries, interrupts)
     validate_launch_claims(entries)
     plan = ExecutionPlan(robot, providers, entries, order, manifests, state_stream, views)

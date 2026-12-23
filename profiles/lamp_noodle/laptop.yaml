@@ -5,7 +5,7 @@ sleep:
   inactivity_timeout_s: 600
 
 settings:
-  voice_session:
+  voice_session_live:
     prompt_set: noodle
     identity: Noodle, a small desk lamp with an expressive shade and light
 
@@ -24,8 +24,10 @@ behaviors:
   - follow_object
   - greet_person
   - idle_motion
+  - music_session
   - play_music
   - search_music
+  - control_music
   - point_at_object
   - rest
   - set_reminder
@@ -38,10 +40,10 @@ behaviors:
   - shy
   - spin
   - stand
-  - voice_session
+  - voice_session_live
 
 delegations:
-  - source: voice_session
+  - source: voice_session_live
     targets:
       - rest
       - set_reminder
@@ -66,6 +68,7 @@ delegations:
       - stand
       - search_music
       - play_music
+      - control_music
   - source: scheduler
     targets: [point_at_object]
 
@@ -74,9 +77,9 @@ loans:
     borrower: &gestures [acknowledge, curious, excited, greet_person, shy, spin]
   - lender: follow_object
     borrower: &dances [dance_gangnam, dance_stayin_alive, dance_uptown_funk]
-  - lender: voice_session
+  - lender: voice_session_live
     borrower: *dances
-  - lender: voice_session
+  - lender: voice_session_live
     borrower: play_music
   - lender: play_music
     borrower: *dances

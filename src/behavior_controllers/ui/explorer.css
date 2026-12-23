@@ -206,6 +206,7 @@ summary svg { width:16px; height:16px }
   padding:0 12px; font-size:13px; position:relative; overflow-wrap:anywhere; scroll-margin-top:80px;
 }
 .branch.loan { --tone:#70d9ef }
+.branch.suspend { --tone:var(--gold) }
 .branch.stop { --tone:var(--rose) }
 .branch.resource { --tone:var(--purple) }
 .branch.selected { border-color:var(--gold); box-shadow:0 0 0 3px #ffce8126 }

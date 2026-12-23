@@ -1,14 +1,15 @@
 from collections import deque
 
-from ...runtime.handler import BehaviorHandler
-from ...schema.lifecycle import BehaviorFailure
+from ....runtime.handler import BehaviorHandler
+from ....schema.lifecycle import BehaviorFailure
 from .audio import VoiceAudio
-from .live import LiveWorker
-from .tools import BehaviorTools
 
 
 class VoiceSession(BehaviorHandler):
     worker = None
+
+    def create_worker(self):
+        raise NotImplementedError
 
     def start(self):
         self.microphone = self.ctx.interface("audio.input")
@@ -28,8 +29,7 @@ class VoiceSession(BehaviorHandler):
         self.audio = VoiceAudio(
             self.microphone["sample_rate"], self.speaker["sample_rate"], enabled=not self.ctx.lent_resources
         )
-        self.tools = BehaviorTools(self.ctx, self.configuration["identity"], self.configuration["prompt_set"])
-        self.worker = LiveWorker(self.audio, self.tools)
+        self.worker = self.create_worker()
         self.worker.start()
 
     def ready(self):
@@ -88,9 +88,7 @@ class VoiceSession(BehaviorHandler):
             return
         self.audio.receive(blocks)
         if speaker_available:
-            samples = self.audio.take_output()
-            if samples is not None:
-                self.operation.append(samples)
+            self.play_output()
 
         if self.tools.speech.is_set():
             self.tools.speech.clear()
@@ -114,6 +112,11 @@ class VoiceSession(BehaviorHandler):
             self.tools.commentary(data)
         self.pending_notices.clear()
         self.tools.service()
+
+    def play_output(self):
+        samples = self.audio.take_output()
+        if samples is not None:
+            self.operation.append(samples)
 
     def close(self):
         try:

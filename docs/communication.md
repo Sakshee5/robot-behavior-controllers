@@ -73,9 +73,19 @@ Raw frames and audio use binary buffers. [Capture frame](../src/behavior_control
 
 ## Voice sessions and permissions
 
-The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session/handler.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/voice_session/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
+The [laptop profile](behavior-studio.md#automatic-behaviors-and-voice) starts one [voice session](../src/behavior_controllers/behaviors/voice_session_live/handler.py). The controller requires `OPENAI_API_KEY` when the session starts. Its [WebSocket worker](../src/behavior_controllers/behaviors/voice_session_live/live.py) sends continuous microphone audio to OpenAI after the handshake. The [audio bridge](../src/behavior_controllers/behaviors/helpers/voice/audio.py) converts between the adapter's device rates and 24 kHz, 16-bit PCM. The session also sends reminder messages, tool definitions, action results including voice search matches, face encounter notices and the label and run ID of an automatic book follow. Camera frames stay local.
 
-The standard install includes the WebSocket client. `voice_session` needs access to its configured models and an ordered microphone stream. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
+Live and Realtime each declare their own behavior in `behavior.py` using the shared [`voice_service()` factory](../src/behavior_controllers/behaviors/helpers/voice/service_factory.py). Each `handler.py` extends the [`VoiceSession` base class](../src/behavior_controllers/behaviors/helpers/voice/base_session.py), which manages microphone input, speaker loans and reconnections.
+
+The standard install includes the WebSocket client. Both services require an ordered microphone stream and access to the selected models. Sleep closes the connection and waking starts a new conversation. You can also [run without voice](getting-started.md#run-without-voice).
+
+### Choose a voice service
+
+All shipped profiles with voice use `voice_session_live`. If you have an older profile, rename `voice_session` to `voice_session_live` throughout that profile. Replace `personality: playful` with `prompt_set: noodle`.
+
+To use [Realtime](../src/behavior_controllers/behaviors/voice_session_realtime/realtime.py), replace `voice_session_live` with `voice_session_realtime` in the controller YAML under `behaviors`, `settings`, each delegation `source` and each loan `lender`. Leave the targets, borrowers and adapter configuration unchanged. Restart the controller. Enable only one voice service because both need the speaker.
+
+Realtime defaults to `gpt-realtime`. To select a compatible model, set `settings.voice_session_realtime.model`. Realtime uses [one system prompt](../src/behavior_controllers/behaviors/voice_session_realtime/prompts/system.md) with both instructions from the selected prompt folder and the session's conversation history. The controller requests a reply after the server commits speech, returns tool results to the conversation and discards queued speech on interruption. A reconnect starts a fresh conversation.
 
 ### Voice prompt catalog
 
@@ -83,27 +93,27 @@ Select a folder independently of the robot identity. For example, an arm can use
 
 ```yaml
 settings:
-  voice_session:
+  voice_session_live:
     identity: Atlas, a desktop robot arm
     prompt_set: noodle
 ```
 
-Each folder under [prompts](../src/behavior_controllers/behaviors/voice_session/prompts) needs both `interaction.md` for conversation and `delegation.md` for choosing actions. The shared templates at the catalog root keep the rules for tool calls and reporting outcomes. The bundled pairs are `noodle` (default) and `microduck`. To add `microduck-angry`, create that folder with both files and restart the controller. An unknown or incomplete selection fails profile resolution.
+Each folder under [prompts](../src/behavior_controllers/behaviors/helpers/voice/prompts) needs both `interaction.md` for conversation and `delegation.md` for choosing actions. Each service keeps its own templates for tool calls and reporting outcomes. The bundled pairs are `noodle` (default) and `microduck`. To add `microduck-angry`, create that folder with both files and restart the controller. An unknown or incomplete selection fails profile resolution.
 
 Any profile can reuse any pair. The profile's `delegations` determine tool access. Behavior descriptions, profile overrides and argument schemas supply the individual tool descriptions separately. Keep device names, hardware limits and available actions out of prompt preferences.
 
 ### How a spoken request reaches the lamp
 
-1. Each controller profile lists the commands for `voice_session` under `delegations`. The resolver validates these targets and generates the tool schema from their descriptions, arguments and allowed triggers.
-2. [Voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py) buffer calls until the delegation completes successfully. Failed, incomplete and cancelled delegations are discarded. Duplicate call IDs are ignored.
+1. Each controller profile lists the commands for the selected voice service under `delegations`. The resolver validates these targets and generates the tool schema from their descriptions, arguments and allowed triggers.
+2. [Live](../src/behavior_controllers/behaviors/voice_session_live/tools.py) waits for a completed delegation. [Realtime](../src/behavior_controllers/behaviors/voice_session_realtime/tools.py) accepts completed function calls from a successful response. Both use the [same controller code](../src/behavior_controllers/behaviors/helpers/voice/behavior_execution.py) to ignore duplicate call IDs, validate arguments and request actions.
 3. The controller thread evaluates each request under the [profile's resource rules](lifecycle.md#which-behavior-gets-control). Voice requests on behalf of the user have the same privileges as Studio. Automatic service calls, including scheduled cues, can only interrupt under an automatic rule and cannot borrow or replace. A delegated receipt records `source_run_id`, `call_id` and `requested`.
 4. The controller starts the action as an independent root or reuses an eligible run. An independent action reserves only its own resources for its own lifetime. Its [request ticket](../src/behavior_controllers/runtime/requests.py) retains the receipt even after the controller evicts it from recent history. The receipt for a new run records the source run ID and tool call ID.
 
 **Sequencing actions.** Set `wait_for_completion: true` on `run_behavior` when the next step needs the result. For example, wait for a trip to succeed before saving the current location. Otherwise the tool returns once the action starts. Use `get_run` to check progress. The planner chooses the sequence.
 
-**Stopping tasks.** `list_active_runs` includes suspended roots. Use `cancel_run` with the selected run ID. Voice can stop any independent run by ID, including tasks started by Studio, an event or a previous conversation. Launch services and child runs stay outside these tools. Voice sees status only for tasks outside its delegation list.
+**Stopping tasks.** `list_active_runs` includes suspended roots. Use `cancel_run` with the selected run ID. Voice can stop independent runs, including tasks started by Studio, an event or a previous conversation. Launch services and child runs stay outside these tools. Voice sees status only for tasks outside its delegation list.
 
-**Finding a song.** The delegation model sees the [same music behaviors and arguments](api.md#music-requests) as the dashboard. It calls `search_music` through `run_behavior` with `wait_for_completion: true`. The tool returns the track list when the search finishes, so the model can clarify an ambiguous match or call `play_music` with the search run ID and selected track ID.
+**Finding a song.** Voice uses the [same music actions as Studio](api.md#music-requests). For a named selection it waits for `search_music` to finish and passes the search run ID and selected item ID to `play_music`. Personal collections can play directly. Use `control_music` for changes to the current session and `cancel_run` to stop playback.
 
 **During a dance or music playback.** Lending the speaker cancels current speech and discards buffered output. On Noodle a requested dance can borrow the speaker from music. Music resumes first, then returns the speaker to voice when it ends. TurtleBot trips leave the speaker with its current owner, so music can mute a spoken reply after arrival. Searching for a song leaves the speaker with voice. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, speech starts fresh.
 

@@ -105,6 +105,28 @@ function fields(parent, schema, defaults = {}) {
   };
 }
 
+function musicControls(container, spec) {
+  const {properties, anyOf} = spec.interface.arguments;
+  const action = field(container, 'action', properties.action, true, properties.action.enum[0]);
+  const options = document.createElement('div');
+  container.append(options);
+  const selector = container.querySelector('select');
+  let readOptions;
+  selector.onchange = () => {
+    options.replaceChildren();
+    // Each parameterized command requires exactly one of its declared alternatives.
+    const keys = anyOf.filter(rule => rule.properties.action.const === action())
+      .flatMap(rule => rule.required || []);
+    readOptions = keys.length ? fields(options, {
+      properties:Object.fromEntries(keys.map(key => [key, properties[key]])),
+      required:keys.length === 1 ? keys : [],
+      minProperties:1, not:keys.length > 1 ? {required:keys} : undefined,
+    }) : () => ({});
+  };
+  selector.onchange();
+  return () => ({action:action(), ...readOptions()});
+}
+
 function reminderFields(container, spec) {
   const readMessage = field(container, 'message', spec.interface.arguments.properties.message, true);
   const readKind = field(container, 'schedule', {enum:['once','interval','daily']}, true, 'interval');
@@ -145,6 +167,7 @@ export function configure(spec, run) {
   container.replaceChildren();
   let read;
   if (spec.presentation?.form === 'reminder') read = reminderFields(container, spec);
+  else if (spec.presentation?.form === 'music_controls') read = musicControls(container, spec);
   else if (spec.presentation?.form === 'nap') {
     const minutes = field(container, 'minutes', {type:'integer', minimum:1, maximum:1440}, true, 15);
     read = () => ({mode:'nap', duration_s:minutes() * 60});

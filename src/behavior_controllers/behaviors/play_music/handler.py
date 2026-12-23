@@ -1,75 +1,93 @@
-from ...runtime.handler import BehaviorHandler
 from ...schema.lifecycle import BehaviorFailure
-from . import audius
-from .player import StreamPlayer
-from .worker import Worker
-
-
-class MusicHandler(BehaviorHandler):
-    worker = None
-
-    def close(self):
-        try:
-            super().close()
-        finally:
-            if self.worker:
-                self.worker.close()
-                self.worker = None
-
-
-class SearchMusic(MusicHandler):
-    def prepare(self, arguments):
-        self.query = arguments["query"].strip()
-        if not self.query:
-            raise ValueError("Enter a song title and optionally an artist")
-
-    def start(self):
-        self.worker = Worker(audius.search, self.query)
-
-    def poll(self):
-        message = self.worker.read()
-        if message is not None:
-            return {"tracks": message[1]}
+from ..helpers.music import MUSIC_SESSION, spotify
+from ..helpers.music.worker import MusicHandler
 
 
 class PlayMusic(MusicHandler):
+    session = None
+
     def prepare(self, arguments):
-        self.sway = arguments.get("sway", False)
-        self.track_id = arguments["track_id"]
-        tracks = self.ctx.results["search_id"]["tracks"]
-        if not any(t["id"] == self.track_id for t in tracks):
-            raise BehaviorFailure("invalid_selection", "Search again and choose an available track")
+        self.options = arguments.copy()
+        self.sway = self.options.pop("sway", False)
+        self.selection = None
+        if self.options["source"] == "selection":
+            self.options.pop("search_id")
+            key = self.options.pop("item_id")
+            items = self.ctx.results["search_id"]["items"]
+            self.selection = next((item for item in items if item["id"] == key), None)
+            if not self.selection:
+                raise BehaviorFailure("invalid_selection", "Choose an item from the referenced search.")
 
     def start(self):
-        rate = self.ctx.interface("stream_audio")["sample_rate"]
-        self.worker = Worker(audius.stream, self.track_id, rate)
-        self.player = StreamPlayer(self.worker, rate, self.ctx.clock, self.configuration["stall_s"])
+        self.session = self.ctx.output(MUSIC_SESSION.name)
+        self.command = self.control
+        self.start_worker(spotify.play, self.selection, self.options)
+        self.progress = self.ctx.clock()
+        self.status = "starting"
+
+    def close(self):
+        if self.session is not None:
+            self.session.current = None
+        return super().close()
 
     def suspend(self, resources):
-        if self.operation is not None:
-            stream = self.operation
-            # Stop only the device. The bounded decoder queue can stay paused.
-            self.stop_operation()
-            try:
-                self.player.checkpoint(stream.poll())
-            except Exception as exc:
-                raise BehaviorFailure("relinquish_failed", str(exc)) from exc
+        self.session.current = None
+        self.status = "suspending"
+        return self.worker.pause()
 
     def resume(self, resources):
-        """The next poll reopens the checkpointed stream once all outputs return."""
+        self.worker.resume()
+        self.status = "starting"
+        self.progress = self.ctx.clock()
+
+    def control(self, options):
+        if options["action"] != "resume" or self.ctx.suspension_reason != "voluntary":
+            return self.worker.control(options)
+        self.ctx.resume()
+        try:
+            pending = self.worker.control(options)
+        except BehaviorFailure:
+            # The command never entered the pipe. Playback is still paused.
+            self.ctx.suspend()
+            raise
+        self.session.current = None
+        self.status = "resuming"
+        self.progress = self.ctx.clock()
+        return pending
+
+    def update_status(self, kind, value):
+        if kind == "control_result":
+            # The worker verifies the receiver before acknowledging these commands.
+            kind = {"pause": "user_paused", "resume": "playing"}.get(value["action"])
+        elif self.status == "resuming":
+            # A paused snapshot can still be in the pipe from before resume.
+            # On failure wait for fresh receiver state before returning audio.
+            if kind == "user_paused":
+                return
+            if kind == "control_error":
+                self.status = "buffering"
+        if kind in ("playing", "buffering", "user_paused"):
+            self.status = kind
+            if kind != "buffering":
+                self.progress = self.ctx.clock()
 
     def poll(self):
-        if self.ctx.lent_resources:
+        if self.ctx.lent_resources or self.status == "suspending":
             if self.ctx.has_optional("sway"):
                 self.ctx.stop_optional("sway")
             return
-        if self.operation is None:
-            self.operation = self.ctx.start("stream_audio", {})
-            self.player.open()
-        state = self.player.poll(self.operation)
-        if state == "finished":
-            return {}
-        if state == "playing" and self.sway:
+        message = self.worker.read()
+        if message is not None:
+            if message[0] == "end":
+                return {}
+            self.update_status(*message)
+        self.session.current = self.command if self.status in ("playing", "user_paused") else None
+        if self.status == "user_paused":
+            self.ctx.suspend()
+            return
+        if self.ctx.clock() - self.progress >= self.configuration["stall_s"]:
+            raise BehaviorFailure("music_stalled")
+        if self.status == "playing" and self.sway:
             self.ctx.try_start("sway", {})
         elif self.ctx.has_optional("sway"):
             self.ctx.stop_optional("sway")

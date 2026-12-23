@@ -16,23 +16,23 @@ from behavior_controllers.scheduling.sleep import SleepWindow
 
 PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
+RECEIVER = "behavior_controllers.behaviors.helpers.music.spotify.manage_receiver"
+MUSIC_WORKER = "behavior_controllers.behaviors.helpers.music.worker.Worker"
 
 
 def music_selection(test, runtime, worker=None):
-    """Run a real search and feed playback one offline decoder chunk."""
+    """Run a real search and simulate a Spotify playback update."""
     if worker is None:
-        workers = patch("behavior_controllers.behaviors.play_music.handler.Worker")
+        workers = patch(MUSIC_WORKER)
         worker = workers.start()
         test.addCleanup(workers.stop)
-    track = {"id": "abc", "title": "Clouds", "artist": "Mira"}
+    track = {"id": "abc", "title": "Clouds", "type": "track", "subtitle": "Mira"}
     worker.return_value.read.return_value = ("results", [track])
     search = runtime.start("search_music", {"query": track["title"]})
     test.assertEqual(search["status"], "SUCCESS", search)
     worker.return_value = Mock()
-    worker.return_value.read.side_effect = [
-        ("samples", np.linspace(-.1, .1, 4800, dtype=np.float32)), ("end", None),
-    ]
-    return {"search_id": search["run_id"], "track_id": track["id"]}
+    worker.return_value.read.return_value = ("playing", None)
+    return {"source": "selection", "search_id": search["run_id"], "item_id": track["id"]}
 
 
 def laptop_devices(clock):
@@ -74,7 +74,10 @@ def local_plan(robot="lamp_noodle", names=None, *, clock=monotonic):
 
 class OfflineTestCase(TestCase):
     def setUp(self):
-        live = patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+        receiver = patch(RECEIVER)
+        receiver.start()
+        self.addCleanup(receiver.stop)
+        live = patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
         self.worker = live.start().return_value
         self.addCleanup(live.stop)
         self.worker.connected.is_set.return_value = True
@@ -92,7 +95,7 @@ class LaptopTestCase(OfflineTestCase):
         self.rt = Runtime(plan, factory, clock=lambda: self.now)
         self.rt.__enter__()
         self.addCleanup(self.rt.close)
-        self.voice = self.rt.by_name("voice_session")
+        self.voice = self.rt.by_name("voice_session_live")
         self.face = self.rt.by_name("detect_face").handler
         self.objects = self.rt.by_name("detect_objects").handler
         self.face.close()

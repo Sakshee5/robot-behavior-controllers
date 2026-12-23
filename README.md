@@ -86,9 +86,11 @@ Pick one robot at a time. In **terminal 1**, open the indicated folder and start
 | Noodle | `robot_lamp_sdk` | `uv run robot serve lamp_noodle/laptop` | `uv run behaviors serve lamp_noodle/laptop` |
 | SO-101 | `lerobot/so101_sdk` | `uv run robot serve so101/laptop` | `uv run behaviors serve so101/laptop` |
 
+The `music_session` launch service starts or reuses [Spotify Soloist](docs/behavior-studio.md#connect-spotify) automatically after one-time setup.
+
 Open [Behavior Studio](http://127.0.0.1:8765/) or [Explorer](http://127.0.0.1:8765/explorer). If you chose Noodle's quiet profile, use `lamp_noodle/quiet` in both commands.
 
-Choose **Play music**, search Audius for a song and select a recording with **Sway when free** checked. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the song continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.
+[Connect Spotify Premium](docs/behavior-studio.md#connect-spotify), then choose **Play music**, search Spotify for a song and select a recording with **Sway when free** checked. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the song continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.
 
 Press Ctrl+C in the controller terminal first, then in the SDK terminal.
 

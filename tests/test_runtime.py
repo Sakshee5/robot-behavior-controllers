@@ -10,11 +10,22 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import numpy as np
+
 from behavior_adapter import schemas
 
 if find_spec("robot_lamp_sdk") is None:
     raise unittest.SkipTest("Lamp integration tests require the optional lamp adapter")
 
+from helpers import (
+    LAPTOP,
+    MUSIC_WORKER,
+    LaptopTestCase,
+    OfflineTestCase,
+    detector,
+    local_plan,
+    music_selection,
+    robot_adapter,
+)
 from robot_lamp_sdk import Calibration, Robot
 from robot_lamp_sdk.adapter import RobotAdapter, load_profile
 from robot_lamp_sdk.adapter.service import publish_viewer, server
@@ -40,8 +51,6 @@ from behavior_controllers.schema.triggers import (
     LAUNCH,
     Trigger,
 )
-
-from helpers import LAPTOP, LaptopTestCase, OfflineTestCase, detector, local_plan, music_selection, robot_adapter
 
 
 class ProfileTests(OfflineTestCase):
@@ -122,7 +131,7 @@ class ProfileTests(OfflineTestCase):
             robot.speaker.play.return_value.cancel.assert_called_once()
             for resource in ("lamp.motion", "lamp.led"):
                 self.assertFalse(rt.resources.snapshot()[resource])
-            self.assertEqual(rt.resources.snapshot()["audio.output"], {rt.by_name("voice_session").id: "write"})
+            self.assertEqual(rt.resources.snapshot()["audio.output"], {rt.by_name("voice_session_live").id: "write"})
 
     def test_already_neutral_skips_reset_and_returns_the_dance_result(self):
         plan, model = local_plan(names=["dance_uptown_funk", "neutral"])
@@ -227,7 +236,7 @@ class ProfileTests(OfflineTestCase):
                                 rt.cancel(run["run_id"])
                                 driver.OutputStream.return_value.abort.assert_called_once()
                                 self.assertEqual(rt.resources.snapshot()["audio.output"],
-                                                 {rt.by_name("voice_session").id: "write"})
+                                                 {rt.by_name("voice_session_live").id: "write"})
                                 rt.tick()
                 finally:
                     host.shutdown()
@@ -337,21 +346,21 @@ class ProfileTests(OfflineTestCase):
         music = plan.entries["play_music"]
         self.assertEqual(music.resources.required, {"audio.output": "write"})
         self.assertEqual(music.resources.optional, {"sway": {"lamp.motion": "write"}})
-        self.assertEqual(music.resources.borrows_from, {"voice_session": ["audio.output"]})
+        self.assertEqual(music.resources.borrows_from, {"voice_session_live": ["audio.output"]})
         self.assertFalse(plan.entries["search_music"].resources.required)
         speaker = plan.providers["robot"].robot.speaker
-        with patch("behavior_controllers.behaviors.play_music.handler.Worker") as worker, Runtime(plan, factory) as rt:
+        with patch(MUSIC_WORKER) as worker, Runtime(plan, factory) as rt:
             worker.assert_not_called()
             speaker.play.assert_not_called()
             speaker.stream.assert_called_once()
             self.worker.start.assert_called_once()
-            voice = rt.by_name("voice_session")
+            voice = rt.by_name("voice_session_live")
             self.assertEqual(rt.resources.snapshot()["audio.input"], {voice.id: "read"})
             selection = music_selection(self, rt, worker)
             run = rt.start("play_music", selection)
             self.assertEqual(run["status"], "RUNNING", run)
-            self.assertEqual(speaker.stream.call_count, 2)
-            self.assertEqual(worker.call_args.args[1], selection["track_id"])
+            speaker.stream.assert_called_once()
+            self.assertEqual(worker.call_args.args[1]["id"], selection["item_id"])
             self.assertEqual(rt.cancel(run["run_id"])["status"], "CANCELLED")
 
     def test_laptop_start_permissions(self):
@@ -359,7 +368,7 @@ class ProfileTests(OfflineTestCase):
             from behavior_controllers.schema.triggers import on_event
             expected = {
                 "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
-                "scheduler": (LAUNCH,), "voice_session": (LAUNCH,),
+                "scheduler": (LAUNCH,), "voice_session_live": (LAUNCH,), "music_session": (LAUNCH,),
                 "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
                 "rest": (EXPLICIT, on_event("sleep_due", source="scheduler")),
                 "droop": (EXPLICIT, CHILD),

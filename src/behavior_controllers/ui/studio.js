@@ -178,12 +178,58 @@ function showReminders(items) {
   $('reminders').showModal();
 }
 
-// Search is a cancellable run. Only a click on a result starts playback.
-let musicSearch, musicPlayer;
+// Search is a cancellable run. Only an explicit selection or collection play starts audio.
+let musicSearch, musicPlayer, searchName, catalogName;
+const kind = $('music-kind'), items = $('music-items'), submit = $('music-search').querySelector('button');
+const song = $('song'), period = $('music-period'), limit = $('music-limit'), volume = $('music-volume');
+function configureMusic(spec) {
+  musicPlayer = spec;
+  searchName = spec.dependencies.results.search_id;
+  const search = catalog.behaviors[searchName].interface.arguments.properties;
+  const fields = spec.interface.arguments.properties;
+  catalogName = search.type.title;
+  $('music-player').textContent = fields.source.title + ' on the local speaker';
+  kind.replaceChildren(...search.type.enum.map(type => new Option(label(type), type)));
+  kind.value = search.type.default;
+  song.maxLength = search.query.maxLength;
+  period.replaceChildren(...fields.time_range.oneOf.map(({title, const:value}) => new Option(title, value)));
+  for (const [input, field] of [[limit, fields.limit], [volume, fields.volume]]) {
+    input.min = field.minimum;
+    input.max = field.maximum;
+  }
+  volume.value = '';
+  const repeat = $('music-repeat');
+  repeat.replaceChildren(...fields.repeat.enum.map(mode => new Option(label(mode), mode)));
+  repeat.value = fields.repeat.default;
+  $('music-shuffle').checked = fields.shuffle.default;
+  $('sway').closest('label').hidden = !fields.sway;
+  $('sway').checked = !!fields.sway?.default;
+  resetMusic();
+  $('music').showModal();
+}
+function resetMusic() {
+  stopSearch();
+  items.replaceChildren();
+  const args = musicPlayer.interface.arguments;
+  const rule = args.anyOf.find(branch => branch.properties.source.const === kind.value)?.properties;
+  const personal = !!rule?.limit, mine = kind.value === 'my_playlists';
+  period.disabled = !rule?.time_range;
+  period.closest('label').hidden = period.disabled;
+  if (!period.disabled) period.value = rule.time_range.default;
+  limit.disabled = !personal;
+  limit.closest('label').hidden = !personal;
+  if (personal) limit.value = rule.limit.default;
+  song.hidden = personal;
+  song.required = !personal && !mine;
+  song.placeholder = mine ? 'Filter your playlists (optional)' : 'Search ' + kind.value + 's';
+  submit.textContent = personal ? 'Play collection' : mine ? 'Find playlists' : 'Search ' + catalogName;
+  $('music-status').textContent = personal ? 'Play up to the selected number of songs.' : '';
+}
+kind.onchange = resetMusic;
 function stopSearch() {
   const request = musicSearch;
   musicSearch = null;
-  $('music-search').querySelector('button').disabled = false;
+  submit.disabled = false;
   $('stop-search').hidden = true;
   if (request?.id) api('actions/cancel_run', {run_id:request.id}).catch(error => notify(error.message));
 }
@@ -192,22 +238,35 @@ $('stop-search').onclick = () => {
   stopSearch();
   $('music-status').textContent = 'Search stopped.';
 };
-function playTrack(args) {
-  $('music').close();
+function play(args) {
+  if (!volume.reportValidity()) return;
+  if (volume.value !== '') args.volume = volume.valueAsNumber;
+  args.repeat = $('music-repeat').value;
+  args.shuffle = $('music-shuffle').checked;
   if (musicPlayer.interface.arguments.properties.sway) args.sway = $('sway').checked;
+  $('music').close();
   command('run_behavior', {name:musicPlayer.name, arguments:args});
 }
 $('music-search').onsubmit = async event => {
   event.preventDefault();
-  const query = $('song').value.trim();
-  if (!query || musicSearch) return;
+  if (musicSearch) return;
+  if (!limit.disabled) {
+    if (!limit.reportValidity()) return;
+    const options = {source:kind.value, limit:limit.valueAsNumber};
+    if (!period.disabled) options.time_range = period.value;
+    play(options);
+    return;
+  }
+  const args = {type:kind.value};
+  if (song.value.trim()) args.query = song.value.trim();
+  else if (song.required) return;
   const request = musicSearch = {};
-  $('tracks').replaceChildren();
-  $('music-status').textContent = 'Searching Audius…';
-  $('music-search').querySelector('button').disabled = true;
+  items.replaceChildren();
+  $('music-status').textContent = 'Searching ' + catalogName + '…';
+  submit.disabled = true;
   $('stop-search').hidden = false;
   try {
-    let run = await api('actions/run_behavior', {name:musicPlayer.dependencies.results.search_id, arguments:{query}});
+    let run = await api('actions/run_behavior', {name:searchName, arguments:args});
     request.id = run.run_id;
     if (request !== musicSearch) {
       if (run.status === 'RUNNING') await api('actions/cancel_run', {run_id:request.id});
@@ -220,15 +279,15 @@ $('music-search').onsubmit = async event => {
     }
     if (request !== musicSearch) return;
     if (run.status !== 'SUCCESS') throw Error(run.detail || label(run.reason));
-    const tracks = run.result.tracks;
-    $('music-status').textContent = tracks.length ? 'Choose a recording from Audius.' : 'No public, playable matches found.';
-    for (const track of tracks) {
-      const button = add($('tracks'), 'button');
+    const matches = run.result.items;
+    $('music-status').textContent = matches.length ? 'Choose an item to play.' : 'No playable matches found.';
+    for (const item of matches) {
+      const button = add(items, 'button');
       button.append(icon('play'));
       const info = add(button,'span');
-      add(info,'strong',track.title);
-      add(info,'small',track.artist);
-      button.onclick = () => playTrack({search_id:run.run_id, track_id:track.id});
+      add(info,'strong',item.title);
+      add(info,'small',item.subtitle || label(item.type));
+      button.onclick = () => play({source:'selection', search_id:run.run_id, item_id:item.id});
     }
   } catch (error) {
     if (request === musicSearch) $('music-status').textContent = error.message;
@@ -243,7 +302,7 @@ $('music-search').onsubmit = async event => {
 function buildLibrary() {
   $('actions').replaceChildren();
   const players = Object.values(catalog.behaviors).filter(s =>
-    s.presentation?.form === 'track_picker' && s.dependencies.results.search_id);
+    s.presentation?.form === 'music_picker' && s.dependencies.results.search_id);
   const searches = new Set(players.map(s => s.dependencies.results.search_id));
   const actions = Object.values(catalog.behaviors).filter(s =>
     !searches.has(s.name) && s.activation.triggers.some(t => t.kind === 'explicit'));
@@ -262,11 +321,7 @@ function buildLibrary() {
     const run = args => command('run_behavior',{name:spec.name, arguments:args});
     const options = () => {
       if (players.includes(spec)) {
-        musicPlayer = spec;
-        $('sway').closest('label').hidden = !spec.interface.arguments.properties.sway;
-        $('tracks').replaceChildren();
-        $('music-status').textContent = 'Search by title or artist, then choose a recording.';
-        $('music').showModal();
+        configureMusic(spec);
       } else if (spec.name === 'cancel_reminder' && catalog.behaviors.list_reminders) {
         command('run_behavior', {name:'list_reminders', arguments:{}});
       } else configure(spec,run);
@@ -349,6 +404,7 @@ function renderRun(parent, run, expanded) {
   const time = new Date(run.started_at_unix * 1000);
   add(meta,'time',time.toTimeString().slice(0,8)).title = time.toLocaleString();
   meta.append(' · ' + (service ? 'Service' : run.parent_run_id ? 'Child' : active ? label(state.toLowerCase()) : duration(run.event_ms.at(-1))));
+  if (run.suspension_reason) meta.append(run.suspension_reason === 'voluntary' ? ' · Voluntary' : ' · Resource loan');
   add(summary,'span',state === 'SUCCESS' ? 'Completed' : label(state.toLowerCase()),'badge');
   summary.append(icon('down'));
   const info = add(details,'div','','run-info');

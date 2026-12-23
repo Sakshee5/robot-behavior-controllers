@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from helpers import PROFILES, OfflineTestCase, detector, laptop_devices
 
-from behavior_controllers.behaviors.voice_session.live import session_start
+from behavior_controllers.behaviors.voice_session_live.live import session_start
 from behavior_controllers.deployment import plan_for, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
@@ -39,7 +39,7 @@ class ArmTests(OfflineTestCase):
         self.assertEqual(plan.state_stream, ("arm", "arm.state"))
         self.assertEqual(plan.entries["follow_object"].resources.required, {"arm.motion": "write"})
         self.assertNotIn("set_light", plan.entries)
-        allowed = plan.describe()["behaviors"]["voice_session"]["communication"]["delegates"]
+        allowed = plan.describe()["behaviors"]["voice_session_live"]["communication"]["delegates"]
         self.assertIn("acknowledge", allowed)
         self.assertIn("spin", allowed)
         self.assertEqual(plan.entries["spin"].resources.required, {"arm.motion": "write"})
@@ -87,7 +87,7 @@ class ArmTests(OfflineTestCase):
             self.until(rt, "awake")
             self.assertFalse(self.arm.resting or self.laptop.resting)
             self.assertTrue(self.arm.latest_state()[1]["is_neutral"])
-            for name in ("detect_face", "detect_objects", "voice_session"):
+            for name in ("detect_face", "detect_objects", "voice_session_live"):
                 self.assertTrue(rt.by_name(name).handler.ready())
 
     def test_adopting_sleep_on_one_provider_suspends_the_other(self):
@@ -101,7 +101,7 @@ class ArmTests(OfflineTestCase):
 
     def test_nap_closes_devices_and_manual_wake_restarts_voice(self):
         with self.laptop_runtime() as (rt, _):
-            voice = rt.by_name("voice_session").handler
+            voice = rt.by_name("voice_session_live").handler
             tools = voice.tools
             rt.start("rest", {"duration_s": 60})
             self.until(rt, "asleep")
@@ -146,13 +146,13 @@ class ArmTests(OfflineTestCase):
             # Voice connected and probed the microphone without waiting for
             # object detection. Both must recover before the nap can finish.
             microphone.read_since.assert_called_once_with(None)
-            self.assertFalse(rt.by_name("voice_session").paused)
+            self.assertFalse(rt.by_name("voice_session_live").paused)
             objects.handler.tracks.update(self.now, 1.5, [])
             self.until(rt, "awake")
             self.assertEqual(rt.get(nap["run_id"])["status"], "SUCCESS")
             self.assertGreaterEqual(microphone.read_since.call_count, 2)
             self.assertTrue(all(call.args == (None,) for call in microphone.read_since.call_args_list))
-            for name in ("detect_face", "detect_objects", "voice_session"):
+            for name in ("detect_face", "detect_objects", "voice_session_live"):
                 self.assertTrue(rt.ready_producer(name).ready())
                 self.assertIn("wake_ready", rt.by_name(name).receipt()["events"])
 
@@ -182,13 +182,13 @@ class ArmTests(OfflineTestCase):
             self.assertTrue(self.arm.resting and self.laptop.resting)
             self.assertIn("laptop: unavailable", rt.get(nap["run_id"])["detail"])
             self.assertFalse(rt.ready)
-            self.assertTrue(rt.by_name("voice_session").paused)
+            self.assertTrue(rt.by_name("voice_session_live").paused)
 
     def test_failed_worker_restart_closes_reopened_devices(self):
         with self.laptop_runtime() as (rt, _):
             rt.start("rest", {"duration_s": 60})
             self.until(rt, "asleep")
-            voice = rt.by_name("voice_session").handler
+            voice = rt.by_name("voice_session_live").handler
             with patch.object(voice, "start", side_effect=RuntimeError("voice unavailable")):
                 rt.rest.wake()
                 self.until(rt, None)
@@ -204,7 +204,7 @@ class ArmTests(OfflineTestCase):
             self.now += 60
             self.until(rt, "waking")
             limit = monotonic() + 4
-            while rt.by_name("voice_session").paused:
+            while rt.by_name("voice_session_live").paused:
                 self.assertIsNone(rt.fault)
                 self.assertLess(monotonic(), limit)
                 self.now += .02
@@ -239,7 +239,7 @@ class ArmTests(OfflineTestCase):
             rt.rest.wake()
             limit = monotonic() + 4
             detectors = ("detect_face", "detect_objects")
-            while (rt.by_name("voice_session").paused
+            while (rt.by_name("voice_session_live").paused
                    or not all(rt.by_name(name).handler.ready() for name in detectors)):
                 self.assertIsNone(rt.fault)
                 self.assertLess(monotonic(), limit)
@@ -248,7 +248,7 @@ class ArmTests(OfflineTestCase):
                 sleep(.002)
 
             self.assertEqual(rt.rest.mode, "waking")
-            voice = rt.by_name("voice_session").handler
+            voice = rt.by_name("voice_session_live").handler
             self.assertFalse(voice.ctx.can_trigger_actions)
             rt.by_name("detect_face").handler.ctx.emit("face_alert")
             rt.by_name("detect_objects").handler.ctx.emit("object_alert", {"object": "book"})
@@ -265,7 +265,7 @@ class ArmTests(OfflineTestCase):
             rt.tick()
             self.assertFalse(any(r["trigger"] in ("event", "delegated") for r in rt.history.values()))
             self.assertFalse(any(r.trigger in ("event", "delegated") for r in rt.active.values()))
-            self.assertNotIn("received:face_alert", rt.by_name("voice_session").receipt()["events"])
+            self.assertNotIn("received:face_alert", rt.by_name("voice_session_live").receipt()["events"])
             self.assertEqual(rt.start("spin")["status"], "RUNNING")
 
     def test_face_encounter_greets_once_and_returns_to_neutral(self):
@@ -274,7 +274,7 @@ class ArmTests(OfflineTestCase):
             face.close()
             objects = rt.by_name("detect_objects").handler
             objects.close()
-            voice = rt.by_name("voice_session").handler
+            voice = rt.by_name("voice_session_live").handler
             prompt = session_start(voice.tools, 24000)["session"]["instructions"]
             self.assertIn("SO-101", prompt)
             self.assertNotIn("lamp", prompt)

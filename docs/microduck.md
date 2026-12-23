@@ -49,15 +49,15 @@ The 13 native expressions play with a synchronized beak and voice. **Devastated*
 
 ## Talk to Microduck
 
-The [companion profile](../profiles/microduck/companion.yaml) adds the shared `voice_session` service. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file. Launch from this checkout with
+The [companion profile](../profiles/microduck/companion.yaml) adds the shared `voice_session_live` service. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file. Launch from this checkout with
 
 ```bash
 DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh companion
 ```
 
-Once the controller reports ready, speak directly to the laptop. The adapter opens the default PulseAudio microphone and speakers. As on TurtleBot, `voice_session` starts at launch and runs even with Studio closed. The controller sends microphone audio to OpenAI for the session and API charges can apply. Stop the launcher with Ctrl+C to end it. The viewer's **Sound** switch only affects native duck calls.
+Once the controller reports ready, speak directly to the laptop. The adapter opens the default PulseAudio microphone and speakers. As on TurtleBot, `voice_session_live` starts at launch and runs even with Studio closed. The controller sends microphone audio to OpenAI for the session and API charges can apply. Stop the launcher with Ctrl+C to end it. The viewer's **Sound** switch only affects native duck calls.
 
-Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [Microduck prompt pair](../src/behavior_controllers/behaviors/voice_session/prompts/microduck) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
+Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [Microduck prompt pair](../src/behavior_controllers/behaviors/helpers/voice/prompts/microduck) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
 
 If the duck cannot hear you, check `pactl info` on the adapter host. A default source of `auto_null.monitor` indicates a dummy device. Select a working microphone and output before launching. Use the default sim profile to run without audio or credentials.
 
@@ -67,7 +67,7 @@ Keep the robot, scene, sensor sources and conversational endpoint independently 
 
 | Capability | Boundary to reuse | Microduck integration still needed |
 | --- | --- | --- |
-| Conversation | `voice_session` reads ordered `audio.input` and writes `stream_audio` | The adapter supplies laptop audio. A hardware deployment can bind another provider to these interfaces. |
+| Conversation | `voice_session_live` reads ordered `audio.input` and writes `stream_audio` | The adapter supplies laptop audio. A hardware deployment can bind another provider to these interfaces. |
 | Expression sounds | `duck.voice` reserves one native vocalization | Coordinate with the speech output when they share a speaker. Use one playback path and pause or lower speech during a chirp. Keep listening independent of speaker ownership. |
 | Vision and range | Shared `camera.rgb` frames and a separate timestamped range stream | Publish the rendered or physical camera through the same image contract. Preserve zone validity, units, capture times and sensor pose on depth frames. Keep overhead simulator coordinates outside the planner. |
 | Named destinations | `base.pose` with `localized-pose2d.v1` and `navigate_to` with `map-pose2d.v1` | Supply localization, map identity, path following, obstacle checks, loss handling and cancellation. Claim the same legs as walking and tricks. |

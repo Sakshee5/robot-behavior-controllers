@@ -5,6 +5,7 @@ close() off-loop, after pausing that worker. A wake reuses the same instance.
 """
 
 from abc import abstractmethod
+from concurrent.futures import Future
 from copy import deepcopy
 from typing import Protocol, runtime_checkable
 
@@ -16,8 +17,8 @@ class Lender(Protocol):
     """Optional structural interface, required only for a declared lender."""
 
     @abstractmethod
-    def suspend(self, resources: frozenset[str]) -> None:
-        """Checkpoint progress and synchronously stop the affected writes before returning."""
+    def suspend(self, resources: frozenset[str]) -> bool | None:
+        """Stop the affected writes. Return False to retry while awaiting confirmation."""
         ...
 
     @abstractmethod
@@ -58,8 +59,8 @@ class BehaviorHandler:
         """Poll a committed output during finalization without blocking other runs."""
         return True
 
-    def close(self) -> None:
-        """Stop owned work even after partial setup, failed start or prior service pause."""
+    def close(self) -> Future | None:
+        """Stop owned work. A task may return a Future to retain its claims until stopped."""
         self.stop_operation()
 
     def stop_operation(self):

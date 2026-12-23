@@ -14,8 +14,8 @@ from unittest.mock import Mock, patch
 from behavior_adapter import schemas
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors import CATALOG
-from behavior_controllers.behaviors.voice_session.live import session_start
-from behavior_controllers.behaviors.voice_session.tools import definitions
+from behavior_controllers.behaviors.voice_session_live.live import session_start
+from behavior_controllers.behaviors.helpers.voice.tool_definitions import definitions
 from behavior_controllers.deployment import build, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
@@ -73,12 +73,12 @@ class MicroduckTests(TestCase):
     def test_companion_delegates_the_same_actions_and_cues(self):
         manual, _ = build(PROFILES / "microduck/sim.yaml", robot_port=None)
         plan, _ = build(PROFILES / "microduck/companion.yaml", robot_port=None)
-        actions = plan.describe()["behaviors"]["voice_session"]["communication"]["delegates"]
+        actions = plan.describe()["behaviors"]["voice_session_live"]["communication"]["delegates"]
         self.assertEqual(set(actions), set(manual.entries))
-        self.assertEqual(set(plan.entries), set(manual.entries) | {"voice_session"})
+        self.assertEqual(set(plan.entries), set(manual.entries) | {"voice_session_live"})
         for name in actions:
             self.assertEqual(plan.entries[name].spec.description, manual.entries[name].spec.description)
-        self.assertEqual(plan.entries["voice_session"].resources.required,
+        self.assertEqual(plan.entries["voice_session_live"].resources.required,
                          {"audio.input": "read", "audio.output": "write"})
 
     def companion(self):
@@ -95,7 +95,7 @@ class MicroduckTests(TestCase):
         laptop.start.return_value.poll.return_value = {"status": "running"}
         return plan, laptop
 
-    @patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+    @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
     def test_companion_starts_voice_without_studio(self, worker):
         plan, laptop = self.companion()
         with Runtime(plan, None) as runtime:
@@ -104,7 +104,7 @@ class MicroduckTests(TestCase):
             laptop.latest.assert_called_once_with("audio.input")
             laptop.read_since.assert_any_call("audio.input", None)
             laptop.start.assert_called_once_with("stream_audio", {})
-            voice = runtime.by_name("voice_session").handler
+            voice = runtime.by_name("voice_session_live").handler
             self.assertIn("cheer", voice.tools.command_names)
             self.assertIn("Microduck", session_start(voice.tools, 24000)["session"]["instructions"])
             runtime.tick()
@@ -112,13 +112,13 @@ class MicroduckTests(TestCase):
         worker.return_value.close.assert_called_once()
         laptop.start.return_value.cancel.assert_called_once()
 
-    @patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+    @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
     def test_telemetry_blocks_motion_before_acquisition_and_recovers(self, worker):
         plan, laptop = self.companion()
         duck = plan.providers["duck"]
         duck.latest.side_effect = RuntimeError("state link lost")
         with Runtime(plan, None) as rt:
-            voice = rt.by_name("voice_session")
+            voice = rt.by_name("voice_session_live")
             motion = rt.start("walk")
             request = voice.handler.ctx.request("cheer", {}, "call-1", requested=True)
             rt.tick()
@@ -127,7 +127,7 @@ class MicroduckTests(TestCase):
                 self.assertEqual(receipt["category"], "DEPENDENCY_FAILURE")
                 self.assertNotIn("acquiring", receipt["events"])
             self.assertTrue(rt.ready)
-            self.assertIs(rt.by_name("voice_session"), voice)
+            self.assertIs(rt.by_name("voice_session_live"), voice)
             duck.start.assert_not_called()
             worker.return_value.close.assert_not_called()
             laptop.read_since.assert_called_with("audio.input", 1)
@@ -141,7 +141,7 @@ class MicroduckTests(TestCase):
                     self.assertTrue(status["ready"])
                     self.assertEqual(status["health"], "DEGRADED")
                     self.assertEqual(status["fault"], "state link lost")
-                    self.assertEqual(set(status["blocked_actions"]), set(plan.entries) - {"voice_session"})
+                    self.assertEqual(set(status["blocked_actions"]), set(plan.entries) - {"voice_session_live"})
                     duck.latest.side_effect = None
                     duck.latest.return_value = (0, {})
                     with urlopen(url, timeout=2) as response:
@@ -153,7 +153,7 @@ class MicroduckTests(TestCase):
             duck.start.return_value.poll.return_value = {"status": "running"}
             self.assertEqual(rt.start("walk")["status"], "RUNNING")
 
-    @patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+    @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
     def test_cancelling_a_committed_action_keeps_claims_and_services_running(self, worker):
         plan, laptop = self.companion()
         handle = plan.providers["duck"].start.return_value

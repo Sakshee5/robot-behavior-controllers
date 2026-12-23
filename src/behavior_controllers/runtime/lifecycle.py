@@ -1,5 +1,7 @@
 """Drive one invocation through admission, work, cleanup and bounded recovery."""
 
+from concurrent.futures import Future
+
 from behavior_adapter.schemas.validation import validate_payload
 
 from ..schema.lifecycle import BehaviorFailure, Health, Outcome, Phase
@@ -42,12 +44,50 @@ def acquire(run):
             run.acquired = True
             return
         except BehaviorFailure as exc:
-            if exc.reason == "interrupt_pending" or (
+            if exc.reason in ("interrupt_pending", "loan_pending") or (
                 exc.reason == "resource_busy" and run.spec.resources.policy.wait
             ):
                 yield
             else:
                 raise
+
+
+def suspend(run):
+    """Keep the handler live but give up the root's entire reservation."""
+    resources = run.runtime.resources
+    if not run.spec.lifecycle.suspendable or resources.transferring or not run.live:
+        raise BehaviorFailure("invalid_suspension", category=Category.RESOURCE)
+    if run.suspension_reason == "voluntary":
+        return
+    if run.phase != Phase.RUNNING or run.parent or run.children or resources.is_preparing_loan(run):
+        raise BehaviorFailure("invalid_suspension", category=Category.RESOURCE)
+    try:
+        run.handler.stop_operation()
+    except Exception as exc:
+        raise BehaviorFailure("relinquish_failed", str(exc), category=Category.CLEANUP) from exc
+    resources.end_optional(run)
+    resources.release(run)
+    run.acquired = False
+    run.started_writes.clear()
+    run.transition(Phase.SUSPENDED)
+
+
+def resume(run):
+    """Try once under normal arbitration. No new admission, setup or handler."""
+    resources = run.runtime.resources
+    if (not run.spec.lifecycle.suspendable or resources.transferring
+            or not run.live or run.suspension_reason != "voluntary"):
+        raise BehaviorFailure("invalid_resume", category=Category.RESOURCE)
+    if run.runtime.fault:
+        raise BehaviorFailure("controller_fault", run.runtime.fault, category=Category.DEPENDENCY)
+    try:
+        resources.acquire(run)
+    except BehaviorFailure as exc:
+        if exc.category is None:
+            exc.category = Category.RESOURCE
+        raise
+    run.acquired = True
+    run.transition(Phase.RUNNING)
 
 
 def work(run):
@@ -118,8 +158,13 @@ def finish(run):
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     try:
-        run.close_handler()
+        pending = run.close_handler()
+        if isinstance(pending, Future):
+            while not pending.done():
+                yield
+            pending.result()
     except Exception as exc:  # noqa: BLE001 - continue with declared cleanup after driver errors
+        run.runtime.resources.unsafe_outputs.update(run.started_writes)
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     try:
@@ -163,10 +208,11 @@ def abort_exit(run, reason):
         abort_exit(child, reason)
     run.driver.close()
     run.fail(BehaviorFailure(reason), Category.TIMEOUT)
-    if run.acquired:
+    if run.acquired or run.handler_started:
         try:
             run.close_handler()
         except Exception as exc:  # noqa: BLE001 - preserve the deadline fault even if closing fails
+            run.runtime.resources.unsafe_outputs.update(run.started_writes)
             run.fail(exc, Category.CLEANUP)
     run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     run.runtime.complete(run)
@@ -194,7 +240,8 @@ def advance(run):
             if run.fields["category"] == Category.CLEANUP:
                 run.runtime.fault_run(run)
         run.driver.close()
-        if not run.acquired:
+        # Voluntary suspension releases reservations, not the duty to close.
+        if not run.acquired and run.suspension_reason != "voluntary":
             run.runtime.complete(run)
             return
         run.driver = finish(run)
