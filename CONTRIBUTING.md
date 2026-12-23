@@ -19,7 +19,7 @@ uv run --isolated --locked --with-editable ../robot_lamp_sdk --with-editable ../
 uv run --isolated --with-editable ../robot_lamp_sdk --with playwright python scripts/browser_smoke.py
 ```
 
-The browser test uses installed Chrome, temporary loopback servers and mock devices. Stop any other `lamp_noodle` controller first. Neither suite needs physical hardware.
+The browser test uses installed Chrome, temporary loopback servers and mock devices with a separate profile lock. Neither suite needs physical hardware.
 
 The [music tests](tests/test_music.py) use mocked catalog responses and a loopback Soloist WebSocket simulator. The [receiver tests](tests/test_music_receiver.py) verify automatic startup, reuse and shutdown without running a real Spotify process. The browser test covers search cancellation, selecting between recordings with the same title and interrupting sway during playback. Check audible output and microphone echo separately on the target hardware.
 

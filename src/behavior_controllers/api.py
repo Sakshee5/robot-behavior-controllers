@@ -14,6 +14,10 @@ from .explorer import render
 from .schema.lifecycle import BehaviorFailure
 
 UI = Path(__file__).parent / "ui"
+STUDIO_ASSETS = {
+    "/studio.css", "/studio.js", "/arguments.js", "/views.js", "/dom.js", "/fields.js",
+    *(f"/components/{path.name}" for path in (UI / "components").glob("*.js")),
+}
 
 
 def studio_camera(runtime):
@@ -28,6 +32,9 @@ def studio_camera(runtime):
 
 
 class Server(HTTPServer):
+    # Browsers request Studio modules in parallel while the controller ticks between requests.
+    request_queue_size = 16
+
     def __init__(self, runtime, port):
         self.runtime = runtime
         # A resolved profile is immutable for the lifetime of this server.
@@ -89,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data((UI / "index.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/explorer":
             return self.send_data(render(rt.plan).encode(), "text/html; charset=utf-8")
-        if path in ("/studio.css", "/studio.js", "/arguments.js", "/views.js"):
+        if path in STUDIO_ASSETS:
             mime = "text/css" if path.endswith(".css") else "text/javascript"
             return self.send_data((UI / path[1:]).read_bytes(), mime + "; charset=utf-8")
         if path == "/api/v1/actions":

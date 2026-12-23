@@ -26,5 +26,5 @@ SPEC = Behavior(
         result=PUBLIC_RECORD,
     ),
     dependencies=Dependencies(services=(REMINDERS,)),
-    presentation=Presentation(group="Reminders", form="reminder"),
+    presentation=Presentation(group="Reminders", form="reminder", result_view="reminder_set"),
 )

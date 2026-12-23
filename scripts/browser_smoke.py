@@ -254,6 +254,46 @@ def check_music_search(page, stream):
         expect(page.locator("#runs")).not_to_contain_text("Play music")
 
 
+def check_result_views(page):
+    """Exercise real navigation declarations with simulated responses and a second list producer."""
+    plan, _ = build("turtlebot3/companion", robot_port=None)
+    specs = plan.describe()["behaviors"]
+    catalog = page.request.get(page.url + "api/v1/actions").json()
+    actions = catalog["behaviors"]
+    for name in ("remember_place", "where_am_i", "go_to_place"):
+        actions[name] = specs[name]
+    actions["destinations"] = dict(specs["list_places"], name="destinations")
+    actions["fallback"] = dict(specs["list_places"], name="fallback", presentation={"result_view": "unknown"})
+    results = {
+        "destinations": {"names": ["desk"]},
+        "remember_place": {"name": "desk"},
+        "where_am_i": {"at": True, "nearest": "desk", "pose": {"x": 1, "y": 2, "yaw": 0}},
+        "fallback": {"names": ["desk"]},
+        "go_to_place": {},
+    }
+
+    def respond(route):
+        name = route.request.post_data_json["name"]
+        route.fulfill(json={"name": name, "result": results[name], "phase": "SUCCESS"})
+
+    page.route("**/api/v1/actions", lambda route: route.fulfill(json=catalog))
+    page.route("**/api/v1/actions/run_behavior", respond)
+    page.reload()
+    page.locator('[data-name="remember_place"] .launch').click()
+    page.locator("#fields input").fill("desk")
+    page.get_by_role("button", name="Run behavior").click()
+    expect(page.locator("#message")).to_have_text("Saved desk")
+    page.locator('[data-name="where_am_i"] .launch').click()
+    expect(page.locator("#message")).to_contain_text("At desk · X 1.00")
+    page.locator('[data-name="destinations"] .launch').click()
+    with page.expect_request("**/api/v1/actions/run_behavior") as request:
+        page.get_by_role("button", name="Go to desk").click()
+    assert request.value.post_data_json == {"name": "go_to_place", "arguments": {"name": "desk"}}
+    page.locator('[data-name="fallback"] .launch').click()
+    expect(page.locator("#message")).to_have_text("Fallback · Success")
+    expect(page.locator("#places")).to_be_hidden()
+
+
 def main():
     height = 48
 
@@ -315,6 +355,7 @@ def main():
             publish_viewer(host, url)
             with running(host):
                 plan, _ = build("lamp_noodle/laptop", robot_port=host.server_address[1], model=Path(__file__))
+                plan.robot = "studio_browser_fixture"  # Separate lock for the mock devices.
                 from behavior_controllers.scheduling.sleep import SleepWindow
                 plan.sleep = SleepWindow()  # Deterministic even when run at night.
                 with Runtime(plan, lambda: model) as rt, \
@@ -379,6 +420,7 @@ def main():
                     expect(page.locator('#actions [data-name="search_music"]')).to_have_count(0)
                     check_music_search(page, speech)
                     expect(page.locator("#health")).to_contain_text("Ready")
+                    check_result_views(page)
                     assert not errors, errors
                     browser.close()
         print("Read-only simulator, camera preview, service and controller passed")

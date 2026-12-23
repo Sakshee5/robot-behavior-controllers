@@ -25,5 +25,5 @@ SPEC = Behavior(
     dependencies=Dependencies(
         operations=(operation("capture_frame", output=schemas.TIMESTAMPED_PNG, access="read"),)
     ),
-    presentation=Presentation(icon="camera"),
+    presentation=Presentation(icon="camera", result_view="png"),
 )

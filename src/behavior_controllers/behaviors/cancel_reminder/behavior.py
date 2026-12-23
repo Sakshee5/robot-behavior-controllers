@@ -10,5 +10,5 @@ SPEC = Behavior(
     execution=Execution(type="immediate", handler=CancelReminder),
     interface=Interface(arguments=fields({"id": ID}, ["id"]), result=fields({"id": ID}, ["id"])),
     dependencies=Dependencies(services=(REMINDERS,)),
-    presentation=Presentation(group="Reminders"),
+    presentation=Presentation(group="Reminders", form="cancel_reminder"),
 )
