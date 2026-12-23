@@ -4,11 +4,31 @@ The [companion profile](../profiles/microduck/companion.yaml) runs Microduck in 
 
 ## Run
 
-Use the separate [Microduck adapter](https://github.com/Sakshee5/microduck-adapter) checkout and follow its README for the one-time Linux setup. It installs the [runtime](https://github.com/pollen-robotics/microduck) and [simulation assets](https://github.com/pollen-robotics/microduck_rl) beside the adapter. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file and select a working PulseAudio microphone and speakers.
+Follow the [Microduck adapter setup](https://github.com/Sakshee5/microduck-adapter#setup) in Linux or WSL 2. Keep the [runtime](https://github.com/pollen-robotics/microduck) and [simulation assets](https://github.com/pollen-robotics/microduck_rl) beside the adapter. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file. The adapter supplies microphone and speaker audio through PulseAudio. WSLg routes these devices through Windows.
 
 The `voice_session_live` service starts automatically and sends microphone audio to OpenAI, even with Studio closed. API charges can apply. Stop the launcher with Ctrl+C to end the session.
 
-From this controller checkout, if the adapter is in your home directory, run
+### Windows controller with WSL simulation
+
+In an Ubuntu terminal, start the simulation and adapter. These examples assume the adapter lives in your Linux home directory.
+
+```bash
+bash ~/microduck_adapter/studio.sh companion --adapter-only
+```
+
+Wait for `READY microduck/companion` and leave that terminal open. In PowerShell, from the Windows controller checkout, run
+
+```powershell
+uv run --locked behaviors serve microduck/companion
+```
+
+After the controller prints `READY microduck`, open [Studio](http://127.0.0.1:8765/). Stop the Windows controller with Ctrl+C first, then stop the WSL launcher with Ctrl+C. To check connectivity without starting voice, use `uv run --locked behaviors check microduck/companion` in place of `serve`.
+
+Both connections use localhost. Windows reaches the WSL adapter on port 8764 and the embedded viewer on 8766. A controller and browser on another computer need forwarding for both ports. The API key and controller data belong on the controller host. Audio stays with the adapter.
+
+### Linux controller and simulator together
+
+From the configured Linux controller checkout, run
 
 ```bash
 bash ~/microduck_adapter/studio.sh
@@ -18,7 +38,7 @@ Wait for `READY microduck`, then open [Studio](http://127.0.0.1:8765/) or [Explo
 
 ## Explore the apartment
 
-Use the same controller profile and select the scene when launching the simulator.
+Use the same controller profile and select the scene when launching the simulator. For the Windows controller, append `companion --adapter-only` to the WSL command below.
 
 ```bash
 DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh
