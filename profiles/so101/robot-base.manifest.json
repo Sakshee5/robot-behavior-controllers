@@ -8,6 +8,7 @@
       "robot_id": "so101",
       "provider": "arm",
       "rest_control": true,
+      "close_timeout_s": 90,
       "resources": [
         "arm.motion",
         "arm.state"

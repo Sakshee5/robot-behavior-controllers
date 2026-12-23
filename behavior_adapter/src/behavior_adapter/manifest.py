@@ -6,6 +6,14 @@ from . import schemas
 from .wire import PROTOCOL, supports_protocol
 
 
+def close_timeout(manifest):
+    """Allow a provider to extend the close RPC for bounded shutdown work."""
+    seconds = manifest.get("close_timeout_s", 20)
+    if type(seconds) is not int or not 20 <= seconds <= 120:
+        raise ValueError("Expected close_timeout_s to be an integer from 20 to 120")
+    return seconds
+
+
 def inventory(robot, adapters, *, allow_empty=False):
     """Validate provider descriptions and index their operation and stream routes."""
     manifests, providers, ports = {}, {}, {}
@@ -16,6 +24,7 @@ def inventory(robot, adapters, *, allow_empty=False):
             raise ValueError("Incomplete adapter manifest")
         if type(m.get("version")) is not int or m.get("version") != 1 or m.get("robot_id") != robot:
             raise ValueError(f"{robot}: incompatible adapter version or robot ID")
+        close_timeout(m)
         name = m["provider"]
         if not isinstance(name, str) or not name or name in providers:
             raise ValueError(f"Invalid or duplicate provider {name}")

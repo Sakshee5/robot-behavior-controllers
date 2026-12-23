@@ -79,7 +79,7 @@ Follow the one-time setup for [Noodle](docs/getting-started.md) or [SO-101](docs
 
 > Both laptop profiles stream microphone audio to OpenAI while awake. Camera frames stay local. Noodle can also [run without voice](docs/getting-started.md#run-without-voice).
 
-Pick one robot at a time. In **terminal 1**, open the indicated folder and start the SDK. Wait for `READY`. In **terminal 2**, run the matching command from the controller checkout (`robot-behavior-controllers` for SO-101, `behavior_controllers` for Noodle).
+Pick one robot at a time. In **terminal 1**, open the indicated folder and start the SDK. Wait for `READY`. In **terminal 2**, run the matching command from `behavior_controllers`.
 
 | Robot | Terminal 1 folder | Terminal 1 command | Terminal 2 command |
 | --- | --- | --- | --- |

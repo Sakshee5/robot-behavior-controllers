@@ -48,6 +48,8 @@ The controller can use `load_manifest(path, "cart", "office")` for offline check
 
 Requests identify the protocol version, robot, configuration and action. The handshake uses `describe` then `open` with a provider name. Sessions support `latest`, `read_since`, `start`, `poll`, `cancel`, streaming audio controls, provider-scoped rest and `close`. The [wire codec](src/behavior_adapter/wire.py) sends JSON headers followed by bounded contiguous arrays.
 
+The client waits up to 20 seconds for `open`, `set_rest` and `close`. A provider that needs extra time to park can declare `close_timeout_s` in its manifest (an integer from 20 to 120). This changes only that provider's `close` request. Ordinary requests keep their three-second timeout.
+
 The `latest` reply includes the sample's monotonic `timestamp` and the adapter's `server_time` immediately after the read. When the clocks have different origins, as on Windows and WSL, the client subtracts the sample age from the local request start time. This includes transport delay in freshness checks. Older adapters that omit `server_time` require a shared monotonic clock.
 
 An operation can advertise `retargetable: true` to accept `handle.retarget(arguments)` while running. The server validates each update against the same input schema and routes it to the active handle in the owning session. Polling, cancellation and output claims stay with that handle.

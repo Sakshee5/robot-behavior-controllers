@@ -41,6 +41,17 @@ class ArmTests(OfflineTestCase):
         self.arm = Arm(lambda: self.now)
         self.provider = ArmProvider(self.arm)
 
+    def test_hardware_manifests_match_sdk_parking_timeout(self):
+        from so101_sdk.adapter import ArmProvider
+        from so101_sdk.motions import WristAim
+
+        self.assertNotIn("close_timeout_s", self.provider.describe())
+        for config, wrist in (("robot-base", None), ("robot-with-camera", WristAim())):
+            with self.subTest(config=config):
+                provider = ArmProvider(Mock(), wrist=wrist)
+                plan, _ = build(PROFILES / f"so101/{config}.yaml", robot_port=None, model=Path(__file__))
+                self.assertEqual(plan.manifests["arm"], provider.describe())
+
     def test_robot_waits_for_explicit_request_and_snaps_once(self):
         deployment = profile(PROFILES / "so101/robot-base.yaml")
         plan, factory = plan_from_profile(deployment, [self.provider])
