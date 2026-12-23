@@ -52,9 +52,11 @@ class MicroduckTests(TestCase):
         moves = {"sit", "stand", "neutral", "happy_hop", "flamingo", "running", "mad_spin", "moonwalk",
                  "polite_bow", "kick_left", "kick_right", "ground_pick"}
         self.assertEqual(set(entries), moves | expressions | {"walk", "voice_session_live"})
+        self.assertEqual(entries["voice_session_live"].resources.lends_to,
+                         {name: ["audio.output"] for name in expressions})
         for name in expressions:
             self.assertEqual(entries[name].resources.required,
-                             {"duck.head": "write", "duck.legs": "write", "duck.voice": "write"})
+                             {"duck.head": "write", "duck.legs": "write", "audio.output": "write"})
         for name in moves:
             self.assertEqual(entries[name].resources.required,
                              {"duck.head": "write", "duck.legs": "write"})
@@ -100,6 +102,38 @@ class MicroduckTests(TestCase):
             laptop.read_since.assert_called_with("audio.input", 1)
         worker.return_value.close.assert_called_once()
         laptop.start.return_value.cancel.assert_called_once()
+
+    @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
+    def test_delegated_expression_borrows_only_the_speaker(self, worker):
+        plan, laptop = companion_fixture()
+        duck = plan.providers["duck"]
+        handle = duck.start.return_value
+        handle.poll.return_value = {"status": "running", "committed": True}
+        with Runtime(plan, None) as rt:
+            voice = rt.by_name("voice_session_live")
+            ticket = voice.handler.ctx.request("cheer", {}, "call-1", requested=True)
+            rt.tick()
+            loan = ticket.receipt()["resources"]["borrowed_from"]
+            self.assertEqual(loan["audio.output"]["run_id"], voice.id)
+            self.assertEqual(voice.receipt()["resources"]["held"], {"audio.input": "read"})
+            laptop.start.return_value.cancel.assert_called_once()
+            calls = laptop.read_since.call_count
+            voice.handler.audio.play(b"\x01\x00" * 480)
+            rt.tick()
+            self.assertGreater(laptop.read_since.call_count, calls)
+            laptop.start.assert_called_once_with("stream_audio", {})
+
+            handle.poll.return_value = {"status": "completed", "result": {"action": "cheer", "duration_s": 3.4}}
+            rt.tick()
+            self.assertEqual(ticket.receipt()["status"], "SUCCESS")
+            self.assertEqual(voice.receipt()["resources"]["held"]["audio.output"], "write")
+            rt.tick()
+            self.assertEqual(laptop.start.call_count, 2)
+            laptop.start.return_value.append.assert_not_called()
+            voice.handler.audio.play(b"\x02\x00" * 480)
+            rt.tick()
+            laptop.start.return_value.append.assert_called_once()
+            worker.return_value.start.assert_called_once()
 
     @patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
     def test_telemetry_blocks_motion_before_acquisition_and_recovers(self, worker):
@@ -161,11 +195,14 @@ class MicroduckTests(TestCase):
                     now += duration
                     rt.tick()
                     self.assertGreater(laptop.read_since.call_count, calls)
+                    voice = rt.by_name("voice_session_live")
+                    self.assertEqual(voice.handler.audio.enabled, action == "sit")
                     self.assertEqual(rt.start("laugh")["reason"], "resource_busy")
                     handle.poll.return_value = {"status": "completed", "result": {}}
                     rt.tick()
                     self.assertEqual(rt.get(key)["status"], "CANCELLED")
                     self.assertFalse(rt.get(key)["resources"]["held"])
+                    self.assertTrue(voice.handler.audio.enabled)
                     self.assertTrue(rt.ready)
             worker.return_value.close.assert_not_called()
 

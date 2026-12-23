@@ -62,6 +62,23 @@ delegations:
       - defiant
       - mock
 
+loans:
+  - lender: voice_session_live
+    borrower:
+      - cheer
+      - curious_chirp
+      - laugh
+      - nod
+      - nod_fast
+      - shake_head
+      - ponder
+      - sad
+      - devastated
+      - impatient
+      - angry
+      - defiant
+      - mock
+
 interrupts:
   - requester: neutral
     owner: walk

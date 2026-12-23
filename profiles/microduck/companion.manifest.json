@@ -10,7 +10,7 @@
       "resources": [
         "duck.head",
         "duck.legs",
-        "duck.voice",
+        "audio.output",
         "duck.state"
       ],
       "streams": {
@@ -155,7 +155,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "cheer": {
@@ -164,7 +164,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "curious_chirp": {
@@ -173,7 +173,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "defiant": {
@@ -182,7 +182,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "devastated": {
@@ -191,7 +191,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "impatient": {
@@ -200,7 +200,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "laugh": {
@@ -209,7 +209,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "mock": {
@@ -218,7 +218,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "nod": {
@@ -227,7 +227,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "nod_fast": {
@@ -236,7 +236,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "ponder": {
@@ -245,7 +245,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "sad": {
@@ -254,7 +254,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         },
         "shake_head": {
@@ -263,7 +263,7 @@
           "claims": {
             "duck.head": "write",
             "duck.legs": "write",
-            "duck.voice": "write"
+            "audio.output": "write"
           }
         }
       }

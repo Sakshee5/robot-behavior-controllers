@@ -77,11 +77,11 @@ Hover over an action in Studio to see its cue. Try **Curious chirp**, **Nod fast
 | Play with a prop | Kick left, Kick right, Ground pick |
 | Move or change posture | Walk, Sit, Stand, Neutral |
 
-The 13 native expressions play with a synchronized beak and voice. **Devastated** leaves the duck seated. Use **Stand** before another expression or trick. If you stop a committed timeline, the run stays in `FINALIZING` with its claims held until the motion settles. Voice continues during this interval. Running is a short burst and can veer off course. Kicks and ground picks have no object detection or success sensor.
+The 13 native expressions play with a synchronized beak and voice. **Devastated** leaves the duck seated. Use **Stand** before another expression or trick. If you stop a committed expression, the run stays in `FINALIZING` and keeps the speaker until the motion settles. Running is a short burst and can veer off course. Kicks and ground picks have no object detection or success sensor.
 
 ## Talk to Microduck
 
-Once the controller reports ready, speak directly to the laptop. The simulator handles native duck calls separately from conversational speech.
+Once the controller reports ready, speak directly to the laptop. Each voiced expression borrows `audio.output` from `voice_session_live` while the simulator plays the call. The session keeps listening, discards queued speech and ignores speech audio generated during the loan. New speech can play once the expression finishes. Silent movements such as walking and hopping leave speech uninterrupted.
 
 Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [expressive prompt set](../src/behavior_controllers/behaviors/helpers/voice/prompts/expressive) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
 
@@ -94,7 +94,7 @@ Keep the robot, scene, sensor sources and conversational endpoint independently 
 | Capability | Boundary to reuse | Microduck integration still needed |
 | --- | --- | --- |
 | Conversation | `voice_session_live` reads ordered `audio.input` and writes `stream_audio` | The adapter supplies laptop audio. A hardware deployment can bind another provider to these interfaces. |
-| Expression sounds | `duck.voice` reserves one native vocalization | Coordinate with the speech output when they share a speaker. Use one playback path and pause or lower speech during a chirp. Keep listening independent of speaker ownership. |
+| Expression sounds | Native expressions borrow `audio.output` for the full timeline. | Keep the shared speaker claim when routing native calls to a hardware speaker that also plays conversation. |
 | Vision and range | Shared `camera.rgb` frames and a separate timestamped range stream | Publish the rendered or physical camera through the same image contract. Preserve zone validity, units, capture times and sensor pose on depth frames. Keep overhead simulator coordinates outside the planner. |
 | Named destinations | `base.pose` with `localized-pose2d.v1` and `navigate_to` with `map-pose2d.v1` | Supply localization, map identity, path following, obstacle checks, loss handling and cancellation. Claim the same legs as walking and tricks. |
 | Decisions | [Voice delegations and named places](turtlebot3.md) | Enable only behaviors whose dependencies the current profile satisfies. The planner requests a destination or reaction. The adapter owns continuous motion and stopping. |
