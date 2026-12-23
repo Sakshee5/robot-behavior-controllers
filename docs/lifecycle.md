@@ -147,7 +147,7 @@ Follow a bottle to see how data moves between behaviors.
 
 ## Automatic behaviors in the laptop profile
 
-The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts five services when awake. These are two camera detectors, the scheduler, `music_session` and [voice_session](behavior-studio.md#automatic-behaviors-and-voice). Each uses [`launch_service()`](../src/behavior_controllers/schema/behavior.py) to declare an ongoing behavior with a launch trigger and a readiness timeout. The controller runs each through the standard behavior lifecycle.
+The [laptop profile](../profiles/lamp_noodle/laptop.yaml) starts five services when awake. These are two camera detectors, the scheduler, `music_session` and [voice_session_live](behavior-studio.md#automatic-behaviors-and-voice). Each uses [`launch_service()`](../src/behavior_controllers/schema/behavior.py) to declare an ongoing behavior with a launch trigger and a readiness timeout. The controller runs each through the standard behavior lifecycle.
 
 The detectors publish their latest observations. Greet person and Point at object use the [face](../src/behavior_controllers/behaviors/helpers/face_target.py) and [object](../src/behavior_controllers/behaviors/helpers/object_target.py) helpers to check for one fresh target before requesting motion. Both actions check again just before moving, since the target can change while they wait. These checks run inside the action and require no separate behavior or voice tool call.
 
@@ -161,7 +161,7 @@ flowchart LR
     camera --> face[detect_face]
     face -->|latest scene| greet[greet_person]
     face -->|face_alert requests a greeting| greet
-    face -->|same alert| voice[voice_session]
+    face -->|same alert| voice[voice_session_live]
     mic[audio.input] --> voice
     voice -->|completed tool call| controller[Controller]
     controller -->|requested dance| dance[Dance]

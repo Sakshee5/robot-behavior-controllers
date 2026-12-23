@@ -5,7 +5,7 @@ sleep:
   inactivity_timeout_s: 600
 
 settings:
-  voice_session:
+  voice_session_live:
     personality: playful
     identity: SO-101, a desktop robot arm with an expressive wrist and gripper
 
@@ -34,10 +34,10 @@ behaviors:
   - shy
   - spin
   - stand
-  - voice_session
+  - voice_session_live
 
 delegations:
-  - source: voice_session
+  - source: voice_session_live
     targets:
       - rest
       - set_reminder
@@ -63,7 +63,7 @@ delegations:
 loans:
   - lender: follow_object
     borrower: &gestures [acknowledge, curious, excited, greet_person, shy, spin]
-  - lender: voice_session
+  - lender: voice_session_live
     borrower: play_music
 
 interrupts:

@@ -22,7 +22,7 @@ The template stays outside the shipped catalog. Its [tests](../tests/test_clockw
 
 One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.
 
-**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to the `voice_session` targets under `delegations` in each [controller profile](../profiles/). Describe what the behavior does, when it finishes and what results the caller can use. For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
+**Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to the `voice_session_live` targets under `delegations` in each [controller profile](../profiles/). Describe what the behavior does, when it finishes and what results the caller can use. For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
 
 ## Choose the smallest implementation
 
@@ -50,7 +50,7 @@ Import [the shared schemas](../behavior_adapter/README.md#shared-payload-schemas
 
 For a custom handler, use `playback("nod")` as a dependency or `playback("look_at", input=schemas.IMAGE_POINT)` for a different input schema. The [dependency helpers](../src/behavior_controllers/schema/dependencies.py) also provide `operation`, `stream` and `ready`. They build the same checks the resolver validates against the adapter and enabled producers. Use `DependencyCheck` directly for deployment-specific checks such as a model file.
 
-Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. See [voice_session](../src/behavior_controllers/behaviors/voice_session/behavior.py) for ordered audio and sample rates. Use `Dependencies(checks=(all_sessions("rest_control"),))` for a capability required on [every active provider](adapter-v1.md#requirements-checked-before-opening-a-session).
+Use `metadata=` on a stream or operation to validate its descriptor against a JSON Schema before devices open. The [voice service factory](../src/behavior_controllers/behaviors/helpers/voice/service_factory.py) declares the ordered audio and sample rate requirements for both Live and Realtime. Use `Dependencies(checks=(all_sessions("rest_control"),))` for a capability required on [every active provider](adapter-v1.md#requirements-checked-before-opening-a-session).
 
 If the caller selects something from an earlier run, declare the run ID in the argument schema as a required string. Add `results={"search_id": "search_music"}` to `Dependencies` and read `self.ctx.results["search_id"]` during `prepare()`. Validate the selected item there. For data produced within a single sequence use `Call.save_as` and `inputs`. For a continuously running producer use `ready` and `ctx.output()`. See [dependency choices](behavior-contract.md#which-dependency-belongs-where).
 
@@ -319,13 +319,13 @@ A profile grants a launch service access to independent commands. The resolver c
 
 ```yaml
 delegations:
-  - source: voice_session
+  - source: voice_session_live
     targets: [acknowledge, set_reminder]
   - source: scheduler
     targets: [point_at_object]
 ```
 
-Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. This defaults to an automatic action. Pass `requested=True` only for a user request, such as a voice command. The controller checks the profile permission in either case. A lifecycle block at submission returns a failed ticket immediately. Queued tickets return `None` from `ticket.receipt()` until dispatch, when the controller rechecks permission. Blocked requests never replay after wake. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/voice_session/tools.py).
+Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. This defaults to an automatic action. Pass `requested=True` only for a user request, such as a voice command. The controller checks the profile permission in either case. A lifecycle block at submission returns a failed ticket immediately. Queued tickets return `None` from `ticket.receipt()` until dispatch, when the controller rechecks permission. Blocked requests never replay after wake. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/helpers/voice/behavior_execution.py).
 
 ### Start a behavior after an idle period
 

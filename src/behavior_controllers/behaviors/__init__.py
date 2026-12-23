@@ -32,7 +32,8 @@ from . import (
     shy,
     spin,
     stand,
-    voice_session,
+    voice_session_live,
+    voice_session_realtime,
 )
 
 CATALOG = {
@@ -67,7 +68,8 @@ CATALOG = {
         detect_face.SPEC,
         greet_person.SPEC,
         scheduler.SPEC,
-        voice_session.SPEC,
+        voice_session_live.SPEC,
+        voice_session_realtime.SPEC,
         idle_motion.SPEC,
     )
 }

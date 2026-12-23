@@ -82,9 +82,9 @@ class ExplorerExportTests(unittest.TestCase):
                 deployed = render(target)
                 self.assertCountEqual(deployed, profile(target).names)
                 self.assertNotIn("salute", deployed)
-                self.assertIn("dance_gangnam", deployed["voice_session"]["resources"]["lends_to"])
+                self.assertIn("dance_gangnam", deployed["voice_session_live"]["resources"]["lends_to"])
                 self.assertEqual(deployed["play_music"]["resources"]["borrows_from"],
-                                 {"voice_session": ["audio.output"]})
+                                 {"voice_session_live": ["audio.output"]})
                 self.assertFalse(deployed["search_music"]["resources"]["borrows_from"])
                 directory = output.parent / "resolved" / "lamp_noodle" / "laptop"
                 matrix = yaml.safe_load((directory / "resources.yaml").read_text(encoding="utf8"))["behaviors"]
@@ -102,8 +102,8 @@ class ExplorerExportTests(unittest.TestCase):
                 music = deployed["play_music"]
                 self.assertIs(music["lifecycle"]["suspendable"], True)
                 self.assertIn("suspendable", music["features"])
-                self.assertIs(deployed["voice_session"]["lifecycle"]["suspendable"], False)
-                self.assertNotIn("suspendable", deployed["voice_session"]["features"])
+                self.assertIs(deployed["voice_session_live"]["lifecycle"]["suspendable"], False)
+                self.assertNotIn("suspendable", deployed["voice_session_live"]["features"])
                 for name in ("play_music", "control_music"):
                     self.assertEqual(deployed[name]["dependencies"]["services"][0]["name"], "music_session")
                 self.assertEqual(music["execution"]["handler"], "PlayMusic")

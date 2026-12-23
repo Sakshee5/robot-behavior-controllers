@@ -77,7 +77,7 @@ class OfflineTestCase(TestCase):
         receiver = patch(RECEIVER)
         receiver.start()
         self.addCleanup(receiver.stop)
-        live = patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+        live = patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
         self.worker = live.start().return_value
         self.addCleanup(live.stop)
         self.worker.connected.is_set.return_value = True
@@ -95,7 +95,7 @@ class LaptopTestCase(OfflineTestCase):
         self.rt = Runtime(plan, factory, clock=lambda: self.now)
         self.rt.__enter__()
         self.addCleanup(self.rt.close)
-        self.voice = self.rt.by_name("voice_session")
+        self.voice = self.rt.by_name("voice_session_live")
         self.face = self.rt.by_name("detect_face").handler
         self.objects = self.rt.by_name("detect_objects").handler
         self.face.close()

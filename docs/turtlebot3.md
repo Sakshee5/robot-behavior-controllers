@@ -27,7 +27,7 @@ Nav2 decides when the goal is within tolerance. A successful run can end slightl
 
 ## Voice commands
 
-The voice planner can call the behaviors below through `run_behavior`. The companion profile lists them under `delegations` for `voice_session`.
+The voice planner can call the behaviors below through `run_behavior`. The companion profile lists them under `delegations` for `voice_session_live`.
 
 | Task | Behaviors |
 | --- | --- |

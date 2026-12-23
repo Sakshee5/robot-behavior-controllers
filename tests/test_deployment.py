@@ -11,11 +11,11 @@ from behavior_adapter import schemas
 from behavior_controllers import __main__ as cli
 from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.helpers.playback import playback_behavior
-from behavior_controllers.behaviors.voice_session.live import (
+from behavior_controllers.behaviors.voice_session_live.live import (
     PERSONALITIES,
     session_start,
 )
-from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
+from behavior_controllers.behaviors.voice_session_live.tools import BehaviorTools
 from behavior_controllers.deployment import build, plan_for, plan_from_profile
 from behavior_controllers.explorer import catalog
 from behavior_controllers.profiles import profile
@@ -88,9 +88,30 @@ class EnvironmentTests(unittest.TestCase):
 
 
 class ProfileFormatTests(unittest.TestCase):
-    def test_shipped_profiles_cover_the_catalog(self):
+    def test_shipped_profiles_cover_the_catalog_with_either_voice_service(self):
         profiles = Path(__file__).resolve().parents[1] / "profiles"
-        names = {name for path in profiles.glob("*/*.yaml") for name in profile(path).names}
+        names = set()
+        for source in profiles.glob("*/*.yaml"):
+            with self.subTest(profile=source), TemporaryDirectory() as folder:
+                deployed = profile(source)
+                names.update(deployed.names)
+                if "voice_session_live" not in deployed.names:
+                    continue
+                path = Path(folder) / source.parent.name / source.name
+                path.parent.mkdir()
+                path.write_text(source.read_text(encoding="utf8").replace(
+                    "voice_session_live", "voice_session_realtime"), encoding="utf8")
+                manifest = source.with_suffix(".manifest.json")
+                live, _ = build(source, manifest=manifest, model=Path(__file__))
+                realtime, _ = build(path, manifest=manifest, model=Path(__file__))
+                names.update(realtime.entries)
+                original = live.entries["voice_session_live"]
+                alternate = realtime.entries["voice_session_realtime"]
+                self.assertEqual(original.delegates, alternate.delegates)
+                self.assertEqual(original.resources.lends_to, alternate.resources.lends_to)
+                self.assertEqual(original.resources.required, alternate.resources.required)
+                for key, value in original.spec.configuration.values.items():
+                    self.assertEqual(alternate.spec.configuration.values[key], value)
         self.assertEqual(names, set(CATALOG))
 
     def test_profile_requires_a_behavior_mapping_and_known_fields(self):
@@ -107,7 +128,7 @@ class ProfileFormatTests(unittest.TestCase):
                 "behaviors: [park]\nadapter: [cart]",
                 "behaviors: [park]\nadapter: '  '",
                 "behaviors: [park]\noverrides: {}",
-                "behaviors: [park]\noptions: {voice: {behaviors: [voice_session]}}",
+                "behaviors: [park]\noptions: {voice: {behaviors: [voice_session_live]}}",
                 "behaviors: [park]\nloans: true",
                 "behaviors: [park]\nloans: [park]",
                 "behaviors: [park]\nloans: [{lender: park}]",
@@ -158,7 +179,7 @@ class ProfileFormatTests(unittest.TestCase):
     def test_playful_prompts_preserve_identity_and_permissions(self):
         ctx = Mock()
         ctx.commands.return_value = {"acknowledge": CATALOG["acknowledge"]}
-        session = CATALOG["voice_session"]
+        session = CATALOG["voice_session_live"]
         with self.assertRaises(ValueError):
             configure(session, {"personality": "../other"})
         config = configure(session, {"identity": "Atlas"}).configuration.values

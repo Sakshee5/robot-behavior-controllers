@@ -199,7 +199,7 @@ class OptionalFeaturesTests(unittest.TestCase):
                    "sample_rate": 48000}
         providers = [device("source", "mic", streams={"audio.input": mic}),
                      device("sink", "speaker", operations={"stream_audio": speaker})]
-        plan_for("fixture", ["voice_session"], providers)
+        plan_for("fixture", ["voice_session_live"], providers)
         for desc, key, invalid in ((mic, "ordered", [None, False, 1, "yes"]),
                                    (mic, "sample_rate", [None, 0, -1, False, "16000"]),
                                    (speaker, "sample_rate", [None, 0, -1, 1.5, True])):
@@ -208,7 +208,7 @@ class OptionalFeaturesTests(unittest.TestCase):
                 if value is not None:
                     desc[key] = value
                 with self.subTest(field=key, value=value), self.assertRaisesRegex(ValueError, key):
-                    plan_for("fixture", ["voice_session"], providers)
+                    plan_for("fixture", ["voice_session_live"], providers)
             desc[key] = old
         for provider in providers:
             provider.open.assert_not_called()

@@ -14,7 +14,7 @@ from helpers import RECEIVER, music_selection
 
 from behavior_adapter import load_manifest
 from behavior_controllers.api import Server
-from behavior_controllers.behaviors.voice_session.live import session_start
+from behavior_controllers.behaviors.voice_session_live.live import session_start
 from behavior_controllers.deployment import build, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
@@ -27,7 +27,7 @@ class CompanionTests(unittest.TestCase):
     def test_profiles_require_search_and_an_accessible_speaker(self):
         for name in ("lamp_noodle/laptop", "so101/laptop", "turtlebot3/companion"):
             deployment = profile(ROOT / f"{name}.yaml")
-            targets = {target for source, target in deployment.delegations if source == "voice_session"}
+            targets = {target for source, target in deployment.delegations if source == "voice_session_live"}
             self.assertTrue({"search_music", "play_music", "control_music"} <= targets)
             providers = load_manifest(ROOT / f"{name}.manifest.json", deployment.robot, deployment.config)
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "play_music -> search_music"):
@@ -38,7 +38,7 @@ class CompanionTests(unittest.TestCase):
                 )
                 plan_from_profile(without_search, providers, model=Path(__file__))
             loans = tuple(loan for loan in deployment.loans if loan.borrower != "play_music")
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "play_music -> voice_session.*audio.output"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "play_music -> voice_session_live.*audio.output"):
                 plan_from_profile(replace(deployment, loans=loans), providers, model=Path(__file__))
 
     def test_forms_follow_each_deployment(self):
@@ -71,9 +71,9 @@ class CompanionTests(unittest.TestCase):
         self.assertFalse(plan.sleep.enabled)
         plan.robot = "companion_fixture"
         wall = 1_800_000_000  # Avoid pre-1970 local time on Windows.
-        with patch(RECEIVER), patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker"), \
+        with patch(RECEIVER), patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker"), \
                 Runtime(plan, None, wall_clock=lambda: wall) as rt:
-            voice = rt.by_name("voice_session")
+            voice = rt.by_name("voice_session_live")
             self.assertTrue(voice.handler.ctx.can_trigger_actions)
             tools = voice.handler.tools
             self.assertEqual(set(voice.handler.ctx.commands()), {
