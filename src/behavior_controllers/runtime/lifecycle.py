@@ -53,7 +53,7 @@ def suspend(run):
         raise BehaviorFailure("invalid_suspension", category=Category.RESOURCE)
     if run.suspension_reason == "voluntary":
         return
-    if run.phase != Phase.RUNNING or run.parent or run.children or run in resources.preparing:
+    if run.phase != Phase.RUNNING or run.parent or run.children or resources.is_preparing_loan(run):
         raise BehaviorFailure("invalid_suspension", category=Category.RESOURCE)
     try:
         run.handler.stop_operation()

@@ -735,6 +735,55 @@ class MusicTests(LaptopTestCase):
         self.rt.cancel(dance["run_id"])
         self.source.resume.assert_called_once()
 
+    def test_user_pause_during_pending_speaker_loan_is_rejected(self):
+        key = self.play()
+        self.source.pause.return_value = False
+        dance = self.rt.start("dance_gangnam")
+        self.assertEqual(dance["phase"], "ACQUIRING")
+        song = self.rt.by_name("play_music")
+        self.assertTrue(self.rt.resources.is_preparing_loan(song))
+
+        pause = self.rt.start("control_music", {"action": "pause"})
+        self.assertEqual(pause["reason"], "music_not_playing")
+        self.source.control.assert_not_called()
+        # The lifecycle guard also protects callers that bypass music controls.
+        with self.assertRaisesRegex(BehaviorFailure, "invalid_suspension"):
+            song.handler.ctx.suspend()
+        self.assertEqual(self.rt.resources.snapshot()["audio.output"], {key: "write"})
+
+        self.source.pause.return_value = True
+        self.sample(.1)
+        self.assertFalse(self.rt.resources.is_preparing_loan(song))
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "loan")
+        self.rt.cancel(dance["run_id"])
+        self.source.resume.assert_called_once()
+        self.assertEqual(self.rt.resources.snapshot()["audio.output"], {key: "write"})
+
+    def test_user_pause_confirmed_during_pending_loan_survives_dance(self):
+        key = self.play()
+        reply = Future()
+        self.source.control.return_value = reply
+        pause = self.rt.start("control_music", {"action": "pause"})
+        self.source.pause.return_value = False
+        dance = self.rt.start("dance_gangnam")
+        self.assertEqual(dance["phase"], "ACQUIRING")
+
+        # The worker can acknowledge the user command before the loan pause.
+        reply.set_result({"action": "pause"})
+        self.sample(.1)
+        self.assertEqual(self.rt.get(pause["run_id"])["status"], "SUCCESS")
+        self.assertEqual(self.rt.resources.snapshot()["audio.output"], {key: "write"})
+        self.source.pause.return_value = True
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "loan")
+
+        self.rt.cancel(dance["run_id"])
+        self.source.read.return_value = ("user_paused", None)
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "voluntary")
+        self.assertEqual(self.rt.resources.snapshot()["audio.output"], {self.voice.id: "write"})
+        self.source.control.assert_called_once_with({"action": "pause"})
+
     def test_cancel_waiting_dance_rolls_back_pending_pause(self):
         key = self.play()
         self.source.pause.return_value = False
@@ -754,7 +803,7 @@ class MusicTests(LaptopTestCase):
         self.assertEqual(self.rt.get(dance["run_id"])["reason"], "acquisition_timeout")
         self.source.resume.assert_called_once()
         self.assertEqual(self.rt.resources.snapshot()["audio.output"], {key: "write"})
-        self.assertFalse(self.rt.resources.preparing)
+        self.assertFalse(self.rt.resources.is_preparing_loan(self.rt.by_name("play_music")))
 
     def test_cancel_holds_speaker_until_worker_confirms_stop(self):
         key = self.play()

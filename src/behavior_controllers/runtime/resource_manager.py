@@ -25,7 +25,7 @@ class ResourceManager:
         self.unsafe_outputs = set()
         # Each stack contains the original lender through the current writer.
         self.loans = {}
-        self.preparing = {}  # Lender -> (requester, keys) awaiting stop confirmation.
+        self._preparing = {}  # Lender -> (requester, keys) awaiting stop confirmation.
         self.delegations = {}
         self.transferring = False
 
@@ -39,6 +39,10 @@ class ResourceManager:
 
     def snapshot(self):
         return {key: {run.id: mode for run, mode in owners.items()} for key, owners in self.owners.items()}
+
+    def is_preparing_loan(self, run) -> bool:
+        """Is this lender still confirming that its writes have stopped?"""
+        return run in self._preparing
 
     def lent_resources(self, run) -> frozenset[str]:
         """Every run before the current writer in a loan stack is a lender."""
@@ -173,9 +177,9 @@ class ResourceManager:
 
     def cancel_preparation(self, run):
         # A waiting borrower can time out or be cancelled before it owns anything.
-        for owner, (borrower, keys) in list(self.preparing.items()):
+        for owner, (borrower, keys) in list(self._preparing.items()):
             if owner is run or borrower is run:
-                del self.preparing[owner]
+                del self._preparing[owner]
                 if owner is not run and self._live_lender(owner):
                     try:
                         owner.handler.resume(keys)
@@ -209,7 +213,7 @@ class ResourceManager:
                         blocked.add(owner.id)
                     else:
                         revoke[owner, optional] = None
-                elif owner in self.preparing and self.preparing[owner][0] is not run:
+                elif owner in self._preparing and self._preparing[owner][0] is not run:
                     blocked.add(owner.id)
                 elif (
                     run.requested and held == mode == "write"
@@ -236,13 +240,13 @@ class ResourceManager:
         try:
             for owner, keys in loans.items():
                 keys = frozenset(keys)
-                self.preparing.pop(owner, None)
+                self._preparing.pop(owner, None)
                 attempted.append((owner, keys))
                 if owner.handler.suspend(keys) is False:
                     # Leave ownership unchanged. Recheck the entire request on
                     # the next acquisition pass, including competing claims.
                     if run.phase == Phase.ACQUIRING:
-                        self.preparing[owner] = (run, keys)
+                        self._preparing[owner] = (run, keys)
                         attempted.pop()
                     raise BehaviorFailure("loan_pending")
             for owner, name in revoke:
