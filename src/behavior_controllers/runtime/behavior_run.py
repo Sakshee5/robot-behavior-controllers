@@ -69,12 +69,7 @@ class BehaviorRun:
         self.inbox.clear()
         if not self.closed:
             self.closed = True
-            try:
-                self.handler.close()
-            except Exception:
-                # A close hook cannot report which of its own operations stopped.
-                self.runtime.resources.unsafe_outputs.update(self.started_writes)
-                raise
+            return self.handler.close()
 
     def record(self, event):
         elapsed_ms = round((self.runtime.clock() - self.started_at) * 1000)

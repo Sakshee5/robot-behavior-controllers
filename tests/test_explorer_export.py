@@ -104,6 +104,8 @@ class ExplorerExportTests(unittest.TestCase):
                 self.assertIn("suspendable", music["features"])
                 self.assertIs(deployed["voice_session"]["lifecycle"]["suspendable"], False)
                 self.assertNotIn("suspendable", deployed["voice_session"]["features"])
+                for name in ("play_music", "control_music"):
+                    self.assertEqual(deployed[name]["dependencies"]["services"][0]["name"], "music_session")
                 self.assertEqual(music["execution"]["handler"], "PlayMusic")
                 self.assertEqual(music["dependencies"]["results"], {"search_id": "search_music"})
                 self.assertEqual(deployed["control_music"]["lifecycle"]["preconditions"], [

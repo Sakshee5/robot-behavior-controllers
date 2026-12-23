@@ -368,7 +368,7 @@ class ProfileTests(OfflineTestCase):
             from behavior_controllers.schema.triggers import on_event
             expected = {
                 "neutral": (EXPLICIT, CHILD), "detect_objects": (LAUNCH,), "detect_face": (LAUNCH,),
-                "scheduler": (LAUNCH,), "voice_session": (LAUNCH,),
+                "scheduler": (LAUNCH,), "voice_session": (LAUNCH,), "music_session": (LAUNCH,),
                 "idle_motion": (on_event("idle_motion_due", source="scheduler"),),
                 "rest": (EXPLICIT, on_event("sleep_due", source="scheduler")),
                 "droop": (EXPLICIT, CHILD),

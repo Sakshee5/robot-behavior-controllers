@@ -10,6 +10,7 @@ behaviors:
   - patrol
   - voice_session
   - search_music
+  - music_session
   - play_music
   - control_music
   - scheduler
@@ -34,9 +35,6 @@ delegations:
       - set_reminder
       - list_reminders
       - cancel_reminder
-      - search_music
-      - play_music
-      - control_music
       - remember_place
       - list_places
       - where_am_i

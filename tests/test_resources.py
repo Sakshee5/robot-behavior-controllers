@@ -160,6 +160,37 @@ class ResourceTests(unittest.TestCase):
         ctx.resume()
         self.assertEqual(rt.get(key)["phase"], "RUNNING")
 
+    def test_suspended_reader_cannot_use_a_released_stream(self):
+        device = Mock()
+        device.open.return_value = nullcontext(device)
+        device.describe.return_value = {
+            "version": 1, "robot_id": "resources", "provider": "test", "resources": ["a"],
+            "streams": {"sample": {"output": "out", "claims": {"a": "read"}}},
+            "operations": {"change": {"input": "in", "output": "out", "claims": {"a": "write"}}},
+        }
+        reader = Behavior(
+            name="reader", execution=Execution(handler=BehaviorHandler), lifecycle=Lifecycle(suspendable=True),
+            dependencies=Dependencies(streams=(DependencyCheck("streams", "sample", "out"),)),
+        )
+        catalog = {"reader": reader, "change": writer("change", "a")}
+        with Runtime(resolve("resources", catalog, catalog, [device])) as rt:
+            rt.start("reader")
+            ctx = rt.by_name("reader").handler.ctx
+            ctx.suspend()
+            change = rt.start("change")
+            self.assertEqual(change["resources"]["held"], {"a": "write"})
+            device.reset_mock()
+            for read, args in ((ctx.latest, ()), (ctx.read_since, (None,))):
+                with self.assertRaises(BehaviorFailure) as denied:
+                    read("sample", *args)
+                self.assertEqual(denied.exception.reason, "claim_missing")
+            device.latest.assert_not_called()
+            device.read_since.assert_not_called()
+            rt.cancel(change["run_id"])
+            ctx.resume()
+            ctx.latest("sample")
+            device.latest.assert_called_once_with("sample")
+
     def test_suspended_cancellation_runs_resource_free_cleanup(self):
         calls = []
 

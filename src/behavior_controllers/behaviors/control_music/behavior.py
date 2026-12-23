@@ -1,8 +1,8 @@
 """Route a single command to the current playback session."""
 
-from ...runtime.handler import BehaviorHandler
 from ...schema.behavior import (
     Behavior,
+    Communication,
     Concurrency,
     Execution,
     Interface,
@@ -11,26 +11,9 @@ from ...schema.behavior import (
     Timeouts,
 )
 from ...schema.composition import Condition
-from ..helpers.music import provider
-
-
-class ControlMusic(BehaviorHandler):
-    def prepare(self, arguments):
-        self.options = arguments
-        # A queued command must never move to a replacement session.
-        self.song = self.ctx.runtime.by_name("play_music")
-
-    def has_active_session(self):
-        return (self.song is not None and self.song.live and not self.song.paused
-                and self.song.handler.status in ("playing", "user_paused"))
-
-    def start(self):
-        self.pending = self.song.handler.control(self.options)
-
-    def poll(self):
-        if self.pending.done():
-            return self.pending.result()
-
+from ...schema.dependencies import Dependencies
+from ..helpers.music import MUSIC_SESSION, spotify
+from .handler import ControlMusic
 
 LEVEL = {"type": "integer", "minimum": 0, "maximum": 100}
 POSITION = {"type": "integer", "minimum": 0, "title": "Position (seconds)"}
@@ -45,7 +28,9 @@ SPEC = Behavior(
     "To stop it use cancel_run. "
     "For volume use an exact level or a signed delta (default to +10 for louder, -10 for quieter). "
     "Wait for completion.",
+    communication=Communication(allow_service_cancel=False),
     execution=Execution(handler=ControlMusic),
+    dependencies=Dependencies(services=(MUSIC_SESSION,)),
     lifecycle=Lifecycle(preconditions=(
         Condition("music_not_playing", ControlMusic.has_active_session,
                   check_at=("validation", "before_execution")),
@@ -53,7 +38,10 @@ SPEC = Behavior(
     concurrency=Concurrency(policy="queue"),
     timeouts=Timeouts(execution_s=8),
     interface=Interface(
-        failures=provider.CONTROL_FAILURES,
+        failures={
+            **spotify.CONTROL_FAILURES,
+            "resume_requires_request": "Only a user request can resume playback.",
+        },
         arguments={
             "type": "object", "additionalProperties": False, "required": ["action"], "maxProperties": 2,
             "properties": {

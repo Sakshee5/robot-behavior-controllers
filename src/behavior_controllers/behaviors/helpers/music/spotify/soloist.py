@@ -34,6 +34,7 @@ class Player:
         self.confirmed = False
         self.paused_item = None
         self.user_paused = False
+        self.last_position = None
 
     def matches(self, state):
         entity = state["context" if self.context else "item"]
@@ -55,6 +56,7 @@ class Player:
         # A lost reply does not mean Soloist ignored the command. From here
         # cleanup must verify the receiver, including on resume.
         self.active = True
+        self.last_position = None
         self.confirmed = False
         try:
             self.device.command("play", **fields)
@@ -193,15 +195,20 @@ class Player:
         elif action in ("pause", "resume"):
             pause = action == "pause"
             if pause != self.user_paused:
+                # A prior pause is not evidence that a late resume has stopped.
+                if not pause:
+                    self.confirmed = False
                 try:
                     self.device.command("pause" if pause else "play")
                 except SpotifyError as exc:
-                    # A lost dispatch reply can still mean audio started or stopped.
-                    # Confirm the actual receiver state before changing ownership.
+                    if exc.args[0] == "soloist_rejected":
+                        self.confirmed = True  # The previous state still applies.
                     if exc.args[0] != "soloist_timeout":
                         raise
                 status = "paused" if pause else "playing"
                 self.wait_for(lambda s: s["status"] == status and s["item"]["uri"] == state["item"]["uri"])
+                self.confirmed = True
+                self.last_position = None
                 self.user_paused = pause
                 self.paused_item = state["item"]["uri"] if pause else None
         elif action in ("next", "previous"):
@@ -224,7 +231,15 @@ class Player:
                 if self.paused_item is None:
                     self.configure()
             self.advance(state)
-            return "playing" if state.get("position", {}).get("speed", 1) > 0 else "buffering"
+            position = state.get("position", {})
+            if position.get("speed", 1) <= 0:
+                return "buffering"
+            if "position_ms" in position:
+                marker = (state["item"]["uri"], position["position_ms"])
+                if marker == self.last_position:
+                    return "unchanged"
+                self.last_position = marker
+            return "playing"
         if state["status"] == "buffering" and self.confirmed:
             return "buffering"
         return None
@@ -241,6 +256,10 @@ class Player:
                     result = self.control(command)
                 except Exception as exc:  # noqa: BLE001 - fail the control independently
                     channel.send(("control_error", failure(exc)))
+                    if not self.confirmed:
+                        # Leave active set. The common exit path must confirm
+                        # a stop or report an unsafe receiver before release.
+                        return "stop"
                 else:
                     channel.send(("control_result", result))
             status = self.playback_status(self.device.state())

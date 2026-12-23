@@ -16,6 +16,7 @@ from behavior_controllers.scheduling.sleep import SleepWindow
 
 PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 LAPTOP = PROFILES / "lamp_noodle/laptop.yaml"
+RECEIVER = "behavior_controllers.behaviors.helpers.music.spotify.manage_receiver"
 MUSIC_WORKER = "behavior_controllers.behaviors.helpers.music.worker.Worker"
 
 
@@ -73,6 +74,9 @@ def local_plan(robot="lamp_noodle", names=None, *, clock=monotonic):
 
 class OfflineTestCase(TestCase):
     def setUp(self):
+        receiver = patch(RECEIVER)
+        receiver.start()
+        self.addCleanup(receiver.stop)
         live = patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
         self.worker = live.start().return_value
         self.addCleanup(live.stop)

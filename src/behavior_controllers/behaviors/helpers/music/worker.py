@@ -1,18 +1,19 @@
 """One pipe carries music commands and status between the controller and worker."""
 
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from multiprocessing import get_context
 from time import monotonic
 
 from ....runtime.handler import BehaviorHandler
 from ....schema.lifecycle import BehaviorFailure
-from . import provider
+from . import spotify
 
 
 class Worker:
     def __init__(self, target, *args):
         ctx = get_context("spawn")
         self.started = False
+        self.loan = None
         self.terminal = None
         self.control_request = None
         self.channel, child = ctx.Pipe()
@@ -44,7 +45,7 @@ class Worker:
             # Pause and stop also drain this pipe, so resolve the request here.
             pending, self.control_request = self.control_request, None
             if kind == "control_error":
-                pending.set_exception(BehaviorFailure(value, provider.CONTROL_FAILURES.get(value)))
+                pending.set_exception(BehaviorFailure(value, spotify.CONTROL_FAILURES.get(value)))
             else:
                 pending.set_result(value)
             return message
@@ -54,7 +55,15 @@ class Worker:
         if kind == "unsafe":
             raise BehaviorFailure("relinquish_failed", "Could not confirm music stopped.")
         if kind == "error":
-            raise BehaviorFailure(value, provider.FAILURES.get(value))
+            raise BehaviorFailure(value, spotify.FAILURES.get(value))
+        if self.loan == "rollback" and not self.terminal and kind != "paused":
+            return None
+        if kind == "paused":
+            if self.loan == "rollback":
+                self._send("resume")
+                self.loan = None
+            else:
+                self.loan = "paused"
         return message
 
     def control(self, options):
@@ -79,28 +88,44 @@ class Worker:
                 # A track can end between ticks. Read its final report from the pipe.
                 pass
 
-    def _halt(self, command, timeout):
-        self._send(command)
-        deadline = monotonic() + timeout
-        while True:
-            message = self.read(max(0, deadline - monotonic()))
-            if message is None:
-                raise BehaviorFailure("music_worker_stopped", f"Music player did not acknowledge {command}.")
-            if self.terminal or (command == "pause" and message[0] == "paused"):
-                return
-
     def pause(self):
-        if self.started:
-            self._halt("pause", 3)
+        if not self.started or self.terminal:
+            return True
+        if self.loan is None:
+            self._send("pause")
+        self.loan = "pausing"
+        self.read()
+        return bool(self.terminal or self.loan == "paused")
 
     def resume(self):
-        if self.started:
+        if self.loan == "pausing":
+            # Cancellation can precede the acknowledgement. A second borrower
+            # may reuse the pending pause, but never a stale acknowledgement.
+            self.loan = "rollback"
+        elif self.loan == "paused":
             self._send("resume")
+            self.loan = None
 
     def close(self):
+        if self.started and not self.terminal:
+            self.loan = None
+            self._send("stop")
+            # Keep ownership until the worker confirms a stop off the controller thread.
+            pool = ThreadPoolExecutor(max_workers=1)
+            pending = pool.submit(self._reap)
+            pool.shutdown(wait=False)
+            return pending
+        self._reap()
+
+    def _reap(self):
         try:
             if self.started:
-                self._halt("stop", 5)
+                deadline = monotonic() + 5
+                while not self.terminal:
+                    if self.read(max(0, deadline - monotonic())) is None:
+                        raise BehaviorFailure("music_worker_stopped", "Music player did not acknowledge stop.")
+                if self.terminal[0] == "unsafe":
+                    raise BehaviorFailure("relinquish_failed", "Could not confirm music stopped.")
         except BehaviorFailure:
             # An ordinary provider error is sent only after playback has ended.
             if not self.terminal or self.terminal[0] != "error":
@@ -127,5 +152,5 @@ class MusicHandler(BehaviorHandler):
 
     def close(self):
         if self.worker:
-            self.worker.close()
-            self.worker = None
+            worker, self.worker = self.worker, None
+            return worker.close()

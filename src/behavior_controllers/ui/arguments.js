@@ -106,23 +106,22 @@ function fields(parent, schema, defaults = {}) {
 }
 
 function musicControls(container, spec) {
-  const props = spec.interface.arguments.properties;
-  const action = field(container, 'action', props.action, true, 'volume');
+  const {properties, anyOf} = spec.interface.arguments;
+  const action = field(container, 'action', properties.action, true, properties.action.enum[0]);
   const options = document.createElement('div');
   container.append(options);
   const selector = container.querySelector('select');
   let readOptions;
   selector.onchange = () => {
     options.replaceChildren();
-    if (action() === 'volume') {
-      readOptions = fields(options, {
-        properties:{volume:props.volume, delta:props.delta},
-        minProperties:1, not:{required:['volume','delta']},
-      });
-    } else if (action() === 'seek') {
-      const position = field(options, 'position_s', props.position_s, true);
-      readOptions = () => ({position_s:position()});
-    } else readOptions = () => ({});
+    // Each parameterized command requires exactly one of its declared alternatives.
+    const keys = anyOf.filter(rule => rule.properties.action.const === action())
+      .flatMap(rule => rule.required || []);
+    readOptions = keys.length ? fields(options, {
+      properties:Object.fromEntries(keys.map(key => [key, properties[key]])),
+      required:keys.length === 1 ? keys : [],
+      minProperties:1, not:keys.length > 1 ? {required:keys} : undefined,
+    }) : () => ({});
   };
   selector.onchange();
   return () => ({action:action(), ...readOptions()});

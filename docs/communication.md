@@ -99,9 +99,9 @@ Both laptop profiles use `playful`, the only bundled personality and the default
 
 **Sequencing actions.** Set `wait_for_completion: true` on `run_behavior` when the next step needs the result. For example, wait for a trip to succeed before saving the current location. Otherwise the tool returns once the action starts. Use `get_run` to check progress. The planner chooses the sequence.
 
-**Stopping tasks.** `list_active_runs` includes suspended roots. Use `cancel_run` with the selected run ID. Voice can stop any independent run by ID, including tasks started by Studio, an event or a previous conversation. Launch services and child runs stay outside these tools. Voice sees status only for tasks outside its delegation list.
+**Stopping tasks.** `list_active_runs` includes suspended roots. Use `cancel_run` with the selected run ID. Voice can stop independent runs that allow service cancellation, including tasks started by Studio, an event or a previous conversation. Music tasks require a direct cancellation. Launch services and child runs stay outside these tools. Voice sees status only for tasks outside its delegation list.
 
-**Finding a song.** The delegation model sees the [same music behaviors and arguments](api.md#music-requests) as the dashboard. It calls `search_music` through `run_behavior` with `wait_for_completion: true`. The tool returns typed items. Named selections use `source: selection` with the search run ID and an item ID. Personal collections can play directly. Review [Spotify voice restrictions](behavior-studio.md#voice-delegation).
+**Finding a song.** Use [Studio or the HTTP API](api.md#music-requests) for music. The shipped profiles exclude Spotify actions from voice delegation. See [Spotify voice restrictions](behavior-studio.md#voice-delegation).
 
 **During a dance or music playback.** Lending the speaker cancels current speech and discards buffered output. On Noodle a requested dance can borrow the speaker from music. Music resumes first, then returns the speaker to voice when it ends. TurtleBot trips leave the speaker with its current owner, so music can mute a spoken reply after arrival. Searching for a song leaves the speaker with voice. Microphone input, tool processing and [face notifications](lifecycle.md#when-the-lamp-sees-a-face) continue. When the speaker returns, speech starts fresh.
 

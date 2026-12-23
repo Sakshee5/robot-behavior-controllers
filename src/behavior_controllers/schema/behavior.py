@@ -68,6 +68,7 @@ def seconds(default):
 class Communication:
     provides: str = ""
     controls_runs: bool = False
+    allow_service_cancel: bool = True
     emits: dict[str, dict] = field(default_factory=dict)
     listens: tuple[Trigger, ...] = ()
 

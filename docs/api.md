@@ -144,4 +144,4 @@ The `music_not_playing` precondition checks for a controllable `play_music` sess
 
 While explicitly paused, voice can speak and music volume and seeking still work. If a dance borrows the speaker from voice, `resume` returns `resource_busy` and leaves the song paused. Retry after the dance. Resume before changing tracks. A single track has no next or previous selection. Personal collections wrap only when `repeat` is `context`. An unavailable track returns `track_unavailable`.
 
-For the dashboard and voice equivalents, see [Music in Behavior Studio](behavior-studio.md#music).
+Only user requests may resume playback. An automatic delegation receives `resume_requires_request`. For the dashboard controls, see [Music in Behavior Studio](behavior-studio.md#music).

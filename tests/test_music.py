@@ -17,7 +17,7 @@ from websockets.sync.server import serve
 
 from behavior_controllers.behaviors.detect_face.handler import FaceScene
 from behavior_controllers.behaviors.detect_objects.tracks import Box
-from behavior_controllers.behaviors.helpers.music import provider
+from behavior_controllers.behaviors.helpers.music import spotify
 from behavior_controllers.behaviors.helpers.music.spotify import (
     auth,
     catalog,
@@ -38,6 +38,14 @@ def state(track="abc", status="playing", active=True, context=""):
 def blocked(channel, *args):
     channel.send(("fetching", None))
     sleep(30)
+
+
+def pause_worker(worker):
+    deadline = monotonic() + 5
+    while not worker.pause():
+        if monotonic() >= deadline:
+            raise AssertionError("No pause acknowledgement")
+        sleep(.01)
 
 
 def controlled(channel):
@@ -211,7 +219,7 @@ class ProviderTests(unittest.TestCase):
                 self.assertEqual(control("pause"), {"action": "pause"})
                 self.assertEqual(snapshot["status"], "paused")
                 self.assertEqual(control("volume", delta=5)["volume"], 5)
-                worker.pause()  # A dance while explicitly paused must leave the song paused.
+                pause_worker(worker)  # A dance while explicitly paused must leave the song paused.
                 worker.resume()
                 self.assertEqual(worker.read(5), ("user_paused", None))
                 self.assertEqual(snapshot["status"], "paused")
@@ -223,13 +231,13 @@ class ProviderTests(unittest.TestCase):
                     control("next")
                 self.assertEqual(unavailable.exception.reason, "track_unavailable")
                 pending = worker.control({"action": "volume", "volume": 42})
-                worker.pause()
+                pause_worker(worker)
                 self.assertEqual(pending.result(timeout=0), {"action": "volume", "volume": 42})
                 self.assertEqual(snapshot["status"], "paused")
                 worker.resume()
                 self.assertEqual(worker.read(5), ("playing", None))
             finally:
-                worker.close()
+                worker.close().result(timeout=8)
         self.assertEqual(snapshot["status"], "paused")
         self.assertEqual([x.get("uri") for x in commands if x["command"] == "play"], ["spotify:track:abc", None, None])
         self.assertIn({"type": "command", "command": "set_volume", "volume": 37}, commands)
@@ -357,6 +365,23 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(player.control({"action": "resume"}), {"action": "resume"})
         self.assertEqual(player.playback_status(state()), "playing")
 
+    def test_late_user_resume_must_stop_before_release(self):
+        channel = MagicMock()
+        channel.poll.side_effect = [False, False, True, True]
+        channel.recv.side_effect = ["start", {"action": "pause"}, {"action": "resume"}]
+        paused = state(status="paused")
+        with patch.object(soloist, "connection"), patch.object(soloist, "Soloist") as receiver, \
+                patch.object(soloist, "monotonic", side_effect=[0, 0, 0, 2, 2, 2]), patch.object(soloist, "sleep"):
+            device = receiver.return_value
+            device.state.side_effect = [
+                state("old"), state(), state(), paused, paused,  # play, then pause
+                paused, paused, state(), paused,  # resume times out, then starts during cleanup
+            ]
+            soloist.play(channel, TRACK, {"repeat": "off"})
+        channel.send.assert_any_call(("control_error", "soloist_timeout"))
+        self.assertEqual(device.command.call_args_list[-2:], [call("play"), call("pause")])
+        self.assertEqual(channel.send.call_args, call(("end", None)))
+
     def test_user_pause_never_resumes_an_external_selection(self):
         device = MagicMock()
         context = "spotify:album:abc"
@@ -414,18 +439,31 @@ class ProviderTests(unittest.TestCase):
             self.assertIsNone(worker.read(10))
             self.assertTrue(worker.started)
             self.assertEqual(worker.read(10), ("playing", None))
-            worker.pause()
+            pause_worker(worker)
             worker.resume()
             self.assertEqual(worker.read(5), ("playing", None))
         finally:
-            worker.close()
+            worker.close().result(timeout=8)
         self.assertEqual(worker.terminal, ("end", None))
+
+    def test_cancelled_pause_cannot_acknowledge_a_second_loan_after_resuming(self):
+        worker = Worker.__new__(Worker)
+        worker.started, worker.terminal, worker.loan = True, None, None
+        worker.channel = MagicMock()
+        worker.channel.poll.side_effect = [False, True]
+        worker.channel.recv.return_value = ("paused", None)
+        self.assertFalse(worker.pause())
+        worker.resume()
+        self.assertTrue(worker.pause())
+        worker.channel.send.assert_called_once_with("pause")
+        worker.resume()
+        self.assertEqual(worker.channel.send.call_args_list, [call("pause"), call("resume")])
 
     def test_stop_with_unread_start_request_does_not_grant_playback(self):
         worker = Worker(controlled)
         try:
             self.assertTrue(worker.channel.poll(10))
-            worker.pause()
+            pause_worker(worker)
             worker.resume()
         finally:
             worker.close()
@@ -478,6 +516,16 @@ class MusicTests(LaptopTestCase):
         self.assertEqual(self.rt.get(key)["reason"], "music_stalled")
         self.assertFalse(self.voice.handler.ctx.lent_resources)
 
+    def test_frozen_position_is_not_progress(self):
+        key = self.play(sway=False)
+        player = soloist.Player(MagicMock(), ["spotify:track:abc"], {"repeat": "off"})
+        snapshot = dict(state(), position={"position_ms": 123, "speed": 1})
+        for i in range(16):
+            snapshot["position"]["timestamp_ms"] = i * 1000
+            self.source.read.return_value = (player.playback_status(snapshot), None)
+            self.sample(1)
+        self.assertEqual(self.rt.get(key)["reason"], "music_stalled")
+
     def test_control_requires_exact_action_arguments_and_a_session(self):
         for args in ({}, {"volume": 10, "delta": -2}, {"delta": 101}, {"delta": -101},
                      {"volume": -1}, {"volume": 101}, {"delta": 0.5}, {"position_s": 5}):
@@ -504,14 +552,18 @@ class MusicTests(LaptopTestCase):
         self.rt.start("control_music", {"action": "volume", "delta": 10})
         queued = self.rt.start("control_music", {"action": "pause"})
         self.assertEqual(queued["phase"], "ACQUIRING")
+        original = self.source
         self.rt.cancel(key)
+        replacement = self.play()
         pending.set_exception(BehaviorFailure("music_not_playing"))
         self.sample(.1)
         failure = self.rt.get(queued["run_id"])
         self.assertEqual(failure["category"], "PRECONDITION_FAILURE")
         self.assertEqual(failure["failure_phase"], "PREPARING")
         self.assertEqual(failure["reason"], "music_not_playing")
-        self.source.control.assert_called_once()
+        original.control.assert_called_once()
+        self.source.control.assert_not_called()
+        self.assertEqual(self.rt.get(replacement)["status"], "RUNNING")
 
     def test_control_requests_preserve_song_sway_and_speaker_loan(self):
         key = self.play()
@@ -553,6 +605,25 @@ class MusicTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.ctx.lent_resources)
         self.assertEqual(self.voice.phase, "RUNNING")
         return key
+
+    def test_service_cannot_stop_studio_playback_by_id(self):
+        key = self.play()
+        with self.assertRaisesRegex(ValueError, "cancelled directly"):
+            self.voice.handler.ctx.cancel_run(key)
+        self.assertEqual(self.rt.get(key)["status"], "RUNNING")
+        self.assertEqual(self.rt.cancel(key)["status"], "CANCELLED")
+
+    def test_automatic_resume_cannot_borrow_with_the_original_request(self):
+        key = self.pause_music()
+        # Exercise an authorized automatic service independently of voice permissions.
+        scheduler = self.rt.by_name("scheduler")
+        scheduler.entry.delegates.append("control_music")
+        ticket = scheduler.handler.ctx.request("control_music", {"action": "resume"}, "automatic")
+        self.sample(.1)
+        self.assertEqual(ticket.receipt()["reason"], "resume_requires_request")
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "voluntary")
+        self.assertFalse(self.voice.handler.ctx.lent_resources)
+        self.source.control.assert_called_once_with({"action": "pause"})
 
     def test_pause_allows_speech_and_resume_acquires_before_play(self):
         key = self.pause_music()
@@ -658,6 +729,60 @@ class MusicTests(LaptopTestCase):
         self.sample(.1)
         self.assertEqual(self.speaker.stream.call_count, 2)
 
+    def test_pending_pause_holds_speaker_and_allows_other_actions(self):
+        key = self.play()
+        self.source.pause.return_value = False
+        dance = self.rt.start("dance_gangnam")
+        self.assertEqual(dance["phase"], "ACQUIRING")
+        self.assertEqual(self.rt.resources.snapshot()["audio.output"], {key: "write"})
+        light = self.rt.start("set_light", {"brightness": .42})
+        self.assertNotEqual(light["status"], "FAILED")
+        self.assertEqual(self.rt.get(key)["phase"], "RUNNING")
+        self.source.pause.return_value = True
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["suspension_reason"], "loan")
+        self.assertEqual(self.rt.resources.snapshot()["audio.output"], {dance["run_id"]: "write"})
+        self.rt.cancel(dance["run_id"])
+        self.source.resume.assert_called_once()
+
+    def test_cancel_waiting_dance_rolls_back_pending_pause(self):
+        key = self.play()
+        self.source.pause.return_value = False
+        dance = self.rt.start("dance_gangnam")
+        self.rt.cancel(dance["run_id"])
+        self.source.resume.assert_called_once()
+        self.assertEqual(self.rt.resources.snapshot()["audio.output"], {key: "write"})
+        self.source.read.return_value = ("playing", None)
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["resources"]["optional_held"], ["sway"])
+
+    def test_loan_timeout_rolls_back_without_granting_the_speaker(self):
+        key = self.play()
+        self.source.pause.return_value = False
+        dance = self.rt.start("dance_gangnam")
+        self.sample(5)
+        self.assertEqual(self.rt.get(dance["run_id"])["reason"], "acquisition_timeout")
+        self.source.resume.assert_called_once()
+        self.assertEqual(self.rt.resources.snapshot()["audio.output"], {key: "write"})
+        self.assertFalse(self.rt.resources.preparing)
+
+    def test_cancel_holds_speaker_until_worker_confirms_stop(self):
+        key = self.play()
+        stopped = Future()
+        self.source.close.return_value = stopped
+        closing = self.rt.cancel(key)
+        try:
+            self.assertEqual(closing["phase"], "FINALIZING")
+            self.sample(.1)
+            self.assertEqual(self.rt.resources.snapshot()["audio.output"], {key: "write"})
+            self.assertFalse(self.voice.handler.audio.enabled)
+        finally:
+            stopped.set_result(None)
+        self.sample(.1)
+        self.assertEqual(self.rt.get(key)["status"], "CANCELLED")
+        self.assertTrue(self.voice.handler.audio.enabled)
+        self.source.close.assert_called_once()
+
     def test_dance_borrows_music_then_music_returns_to_voice(self):
         key = self.play()
         dance = self.rt.start("dance_gangnam")
@@ -696,7 +821,9 @@ class MusicTests(LaptopTestCase):
     def test_optional_failure_suppressed_until_end(self):
         with patch.object(self.robot.capabilities["sway"], "start", side_effect=ValueError("busy")) as start:
             key = self.play()
+            self.source.read.return_value = ("buffering", None)
             self.sample(.1)
+            self.source.read.return_value = ("playing", None)
             self.sample(.1)
             start.assert_called_once()
         self.assertIn("sway", self.rt.get(key)["resources"]["optional_errors"])
@@ -705,8 +832,10 @@ class MusicTests(LaptopTestCase):
     def test_unconfirmed_stop_never_returns_speaker(self):
         key = self.play(sway=False)
         self.assertEqual(self.rt.get(key)["resources"]["optional_held"], [])
-        self.source.close.side_effect = RuntimeError("stuck speaker")
+        stopped = Future()
+        self.source.close.return_value = stopped
         self.rt.cancel(key)
+        stopped.set_exception(RuntimeError("stuck speaker"))
         self.rt.tick()
         self.assertTrue(self.rt.fault)
         self.speaker.stream.assert_called_once()
@@ -744,7 +873,7 @@ class MusicTests(LaptopTestCase):
         self.assertFalse(self.voice.handler.ctx.lent_resources)
 
     def test_cancel_during_collection_lookup_releases_speaker_without_fault(self):
-        with patch.object(provider, "play", blocked):
+        with patch.object(spotify, "play", blocked):
             run = self.rt.start("play_music", {"source": "liked"})
             self.assertEqual(run["status"], "RUNNING", run)
             worker = self.rt.by_name("play_music").handler.worker

@@ -291,6 +291,8 @@ def validate_spec(spec, catalog):
         validate_payload(spec.interface.arguments, {}, defaults=True)
     elif timeouts.ready_s is not None or communication.provides:
         raise ValueError("Live producers and readiness require launch")
+    if type(communication.allow_service_cancel) is not bool:
+        raise ValueError("communication.allow_service_cancel must be a boolean")
     if type(communication.controls_runs) is not bool or (communication.controls_runs and not spec.launch):
         raise ValueError("Only launch services can declare controls_runs=True")
     if communication.listens and (not execution.handler or execution.type != "ongoing"):

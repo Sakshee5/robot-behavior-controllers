@@ -107,6 +107,8 @@ class BehaviorContext:
         receipt = self.get_run(run_id)
         if receipt["phase"] == Phase.TERMINATED:
             return receipt
+        if not self.runtime.plan.entries[receipt["name"]].spec.communication.allow_service_cancel:
+            raise ValueError("This task can only be cancelled directly")
         return deepcopy(self.runtime.cancel(run_id))
 
     def observations(self):
@@ -152,8 +154,15 @@ class BehaviorContext:
         manifest = self.runtime.plan.manifests[self.run.entry.bindings[name].provider]
         return manifest["streams"].get(name) or manifest["operations"][name]
 
+    def _stream_session(self, name):
+        binding = self.run.entry.bindings[name]
+        for key, mode in binding.claims.items():
+            if not self.runtime.resources.permits(self.run, key, mode):
+                raise BehaviorFailure("claim_missing", key, category=FailureCategory.RESOURCE)
+        return self.runtime.sessions[binding.provider]
+
     def read_since(self, name, cursor):
-        return self.runtime.sessions[self.run.entry.bindings[name].provider].read_since(name, cursor)
+        return self._stream_session(name).read_since(name, cursor)
 
     def emit(self, name, payload=None, *, observed_at=None):
         if self.run.phase not in (Phase.RUNNING, Phase.SUSPENDED):
@@ -170,7 +179,7 @@ class BehaviorContext:
         return self.runtime.ready_producer(name).output
 
     def latest(self, name):
-        return self.runtime.sessions[self.run.entry.bindings[name].provider].latest(name)
+        return self._stream_session(name).latest(name)
 
     @property
     def lent_resources(self) -> frozenset[str]:

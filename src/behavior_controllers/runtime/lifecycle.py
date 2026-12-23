@@ -1,5 +1,7 @@
 """Drive one invocation through admission, work, cleanup and bounded recovery."""
 
+from concurrent.futures import Future
+
 from behavior_adapter.schemas.validation import validate_payload
 
 from ..schema.lifecycle import BehaviorFailure, Health, Outcome, Phase
@@ -38,7 +40,7 @@ def acquire(run):
             return
         except BehaviorFailure as exc:
             waiting = exc.reason == "resource_busy" and run.spec.resources.policy.wait
-            if exc.reason == "interrupt_pending" or waiting:
+            if exc.reason in ("interrupt_pending", "loan_pending") or waiting:
                 yield
             else:
                 raise
@@ -51,7 +53,7 @@ def suspend(run):
         raise BehaviorFailure("invalid_suspension", category=Category.RESOURCE)
     if run.suspension_reason == "voluntary":
         return
-    if run.phase != Phase.RUNNING or run.parent or run.children:
+    if run.phase != Phase.RUNNING or run.parent or run.children or run in resources.preparing:
         raise BehaviorFailure("invalid_suspension", category=Category.RESOURCE)
     try:
         run.handler.stop_operation()
@@ -142,8 +144,13 @@ def finish(run):
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     try:
-        run.close_handler()
+        pending = run.close_handler()
+        if isinstance(pending, Future):
+            while not pending.done():
+                yield
+            pending.result()
     except Exception as exc:  # noqa: BLE001 - continue with declared cleanup after driver errors
+        run.runtime.resources.unsafe_outputs.update(run.started_writes)
         run.fail(exc, Category.CLEANUP)
         run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     try:
@@ -191,6 +198,7 @@ def abort_exit(run, reason):
         try:
             run.close_handler()
         except Exception as exc:  # noqa: BLE001 - preserve the deadline fault even if closing fails
+            run.runtime.resources.unsafe_outputs.update(run.started_writes)
             run.fail(exc, Category.CLEANUP)
     run.runtime.fault_run(run, Health.ASSISTANCE_REQUIRED)
     run.runtime.complete(run)

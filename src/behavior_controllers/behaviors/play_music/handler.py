@@ -1,9 +1,11 @@
 from ...schema.lifecycle import BehaviorFailure
-from ..helpers.music import provider
+from ..helpers.music import MUSIC_SESSION, spotify
 from ..helpers.music.worker import MusicHandler
 
 
 class PlayMusic(MusicHandler):
+    session = None
+
     def prepare(self, arguments):
         self.options = arguments.copy()
         self.sway = self.options.pop("sway", False)
@@ -17,16 +19,25 @@ class PlayMusic(MusicHandler):
                 raise BehaviorFailure("invalid_selection", "Choose an item from the referenced search.")
 
     def start(self):
-        self.start_worker(provider.play, self.selection, self.options)
+        self.session = self.ctx.output(MUSIC_SESSION.name)
+        self.command = self.control
+        self.start_worker(spotify.play, self.selection, self.options)
         self.progress = self.ctx.clock()
         self.status = "starting"
 
+    def close(self):
+        if self.session is not None:
+            self.session.current = None
+        return super().close()
+
     def suspend(self, resources):
-        self.worker.pause()
-        self.status = "suspended"
+        self.session.current = None
+        self.status = "suspending"
+        return self.worker.pause()
 
     def resume(self, resources):
         self.worker.resume()
+        self.status = "starting"
         self.progress = self.ctx.clock()
 
     def control(self, options):
@@ -39,6 +50,7 @@ class PlayMusic(MusicHandler):
             # The command never entered the pipe. Playback is still paused.
             self.ctx.suspend()
             raise
+        self.session.current = None
         self.status = "resuming"
         self.progress = self.ctx.clock()
         return pending
@@ -60,7 +72,7 @@ class PlayMusic(MusicHandler):
                 self.progress = self.ctx.clock()
 
     def poll(self):
-        if self.ctx.lent_resources:
+        if self.ctx.lent_resources or self.status == "suspending":
             if self.ctx.has_optional("sway"):
                 self.ctx.stop_optional("sway")
             return
@@ -69,6 +81,7 @@ class PlayMusic(MusicHandler):
             if message[0] == "end":
                 return {}
             self.update_status(*message)
+        self.session.current = self.command if self.status in ("playing", "user_paused") else None
         if self.status == "user_paused":
             self.ctx.suspend()
             return
@@ -76,5 +89,5 @@ class PlayMusic(MusicHandler):
             raise BehaviorFailure("music_stalled")
         if self.status == "playing" and self.sway:
             self.ctx.try_start("sway", {})
-        elif self.sway:
+        elif self.ctx.has_optional("sway"):
             self.ctx.stop_optional("sway")

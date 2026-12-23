@@ -1,8 +1,9 @@
-"""Shared selection and collection schemas for the configured music provider."""
+"""Shared selection and collection schemas for Spotify."""
 
-from . import spotify as provider
+from ....schema.dependencies import ready
+from .spotify import COLLECTIONS, options
 
-options = provider.options
+MUSIC_SESSION = ready("music_session", "music_session.v1")
 ITEM_ID = {"type": "string", "minLength": 1, "maxLength": 128}
 TIME_RANGE = {
     "type": "string",
@@ -13,7 +14,7 @@ TIME_RANGE = {
 def collection_rules(field, *excluded):
     # Top-level defaults are applied before validation. Keep conditional defaults
     # on the matching branch so selections never acquire collection arguments.
-    for source in provider.COLLECTIONS:
+    for source in COLLECTIONS:
         properties = {field: {"const": source}, **dict.fromkeys(excluded, False)}
         properties["time_range"] = {"default": options.DEFAULT_PERIOD} if source in options.PERIOD_SOURCES else False
         if field == "source":
