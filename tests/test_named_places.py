@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from helpers import music_selection
+from helpers import RECEIVER, music_selection
 
 from behavior_adapter import load_manifest
 from behavior_controllers.deployment import plan_from_profile
@@ -42,7 +42,10 @@ class PlacesTests(unittest.TestCase):
         self.audio.start.side_effect = self.start_audio
         self.plan, _ = plan_from_profile(deployment, list(devices.values()))
         self.plan.robot = "named_places_fixture"
-        worker = patch("behavior_controllers.behaviors.voice_session.handler.LiveWorker")
+        receiver = patch(RECEIVER)
+        receiver.start()
+        self.addCleanup(receiver.stop)
+        worker = patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker")
         worker.start()
         self.addCleanup(worker.stop)
         self.runtime()
@@ -51,7 +54,7 @@ class PlacesTests(unittest.TestCase):
     def runtime(self):
         self.rt = Runtime(self.plan, None, clock=lambda: self.now, data_dir=self.root)
         self.rt.__enter__()
-        self.tools = self.rt.by_name("voice_session").handler.tools
+        self.tools = self.rt.by_name("voice_session_live").handler.tools
 
     def start_goal(self, name, goal):
         self.assertEqual(name, "navigate_to")
@@ -228,7 +231,7 @@ class PlacesTests(unittest.TestCase):
 
     def test_automatic_delegation_cannot_borrow_motion(self):
         patrol = self.start("patrol", places=["home"])
-        ctx = self.rt.by_name("voice_session").handler.ctx
+        ctx = self.rt.by_name("voice_session_live").handler.ctx
         ticket = ctx.request("return_home", {}, "notice")
         self.rt.tick()
         self.assertEqual(ticket.receipt()["reason"], "resource_busy")
@@ -295,8 +298,8 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.outputs()["inspect"]["status"], "CANCELLED")
         self.send("return_home", "home")
         trip = self.outputs()["home"]["run_id"]
-        self.rt.by_name("voice_session").handler.connect()
-        self.tools = self.rt.by_name("voice_session").handler.tools
+        self.rt.by_name("voice_session_live").handler.connect()
+        self.tools = self.rt.by_name("voice_session_live").handler.tools
         self.call("cancel_run", "stop-old", run_id=trip)
         self.assertEqual(self.outputs()["stop-old"]["status"], "CANCELLED")
 
@@ -314,7 +317,7 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.outputs()["save"]["status"], "SUCCESS")
 
     def test_launch_services_and_unknown_runs_are_protected(self):
-        for name in ("voice_session", "scheduler", "named_places", "unknown"):
+        for name in ("voice_session_live", "scheduler", "named_places", "unknown"):
             run = self.rt.by_name(name)
             self.call("cancel_run", name, run_id=run.id if run else "unknown")
             self.assertEqual(self.outputs()[name]["status"], "FAILED")
@@ -342,14 +345,14 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.nav.start.call_count, 2)
 
     def test_voice_cancels_only_patrol_during_music(self):
-        self.send("play_music", "song", **music_selection(self, self.rt))
+        song = self.start("play_music", **music_selection(self, self.rt))
         self.send("patrol", "route", places=["home"])
         replies = self.outputs()
         patrol = replies["route"]["run_id"]
         self.call("cancel_run", "stop", run_id=patrol)
         self.assertEqual(self.rt.get(patrol)["status"], "CANCELLED")
-        self.assertEqual(self.rt.get(replies["song"]["run_id"])["status"], "RUNNING")
-        self.stream.cancel.assert_not_called()
+        self.assertEqual(self.rt.get(song["run_id"])["status"], "RUNNING")
+        self.rt.by_name("play_music").handler.worker.close.assert_not_called()
 
     def test_dwell_survives_an_errand_and_default_patrol_repeats(self):
         self.teach()
@@ -372,7 +375,7 @@ class PlacesTests(unittest.TestCase):
 
     def test_voice_waits_for_arrival_without_taking_the_speaker(self):
         self.teach()
-        voice = self.rt.by_name("voice_session")
+        voice = self.rt.by_name("voice_session_live")
         self.send("go_to_place", "trip", wait=True, name="desk")
         self.assertNotIn("trip", self.outputs())
         self.pose.update(self.goal, stationary=False)
@@ -395,7 +398,7 @@ class PlacesTests(unittest.TestCase):
         self.teach()
         patrol = self.start("patrol", places=["Desk"])["run_id"]
         song = self.start("play_music", **music_selection(self, self.rt))["run_id"]
-        music = self.stream
+        music = self.rt.by_name("play_music").handler.worker
         self.send("go_to_place", "trip", wait=True, name="home")
         self.assertEqual(self.rt.get(patrol)["phase"], "SUSPENDED")
         self.arrive()
@@ -404,7 +407,7 @@ class PlacesTests(unittest.TestCase):
         self.assertEqual(self.rt.get(patrol)["phase"], "RUNNING")
         self.assertEqual(self.goal["x"], -1)
         self.assertEqual(self.rt.resources.snapshot()["audio.output"], {song: "write"})
-        music.cancel.assert_not_called()
+        music.close.assert_not_called()
 
     def test_unconfirmed_loan_stop_latches_fault(self):
         self.start("patrol", places=["home"])

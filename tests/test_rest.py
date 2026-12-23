@@ -123,13 +123,13 @@ class RestTests(OfflineTestCase):
         self.assertTrue(self.rt.by_name("detect_face").handler.ready())
 
     def test_lamp_rechecks_camera_after_voice_reopens(self):
-        self.make(extra=("detect_objects", "voice_session"))
+        self.make(extra=("detect_objects", "voice_session_live"))
         nap = self.rt.start("rest", {"duration_s": 60})
         self.until("asleep")
         objects = self.rt.by_name("detect_objects").handler
         self.worker.connected.is_set.return_value = False
         self.advance(60)
-        self.until_resumed("voice_session")
+        self.until_resumed("voice_session_live")
         # Hold the last scene still while audio connects.
         objects.close()
         objects.tracks.update(self.now, 1.5, [])
@@ -139,8 +139,8 @@ class RestTests(OfflineTestCase):
         self.advance(3)
         self.assertIsNone(self.rt.fault)
         self.assertEqual(self.rt.rest.mode, "waking")
-        self.assertTrue(self.rt.ready_producer("voice_session").ready())
-        voice = self.rt.by_name("voice_session").handler
+        self.assertTrue(self.rt.ready_producer("voice_session_live").ready())
+        voice = self.rt.by_name("voice_session_live").handler
         with patch.object(voice.tools, "service") as service, patch.object(voice.audio, "receive") as receive:
             self.rt.tick()
             service.assert_not_called()
@@ -152,14 +152,14 @@ class RestTests(OfflineTestCase):
         self.assertEqual(self.rt.fault, "detect_objects: detector_stalled")
 
     def test_lamp_wake_timeout_returns_devices_to_rest(self):
-        self.make(extra=("detect_objects", "voice_session"))
+        self.make(extra=("detect_objects", "voice_session_live"))
         nap = self.rt.start("rest", {"duration_s": 60})
         self.until("asleep")
         objects = self.rt.by_name("detect_objects")
         with patch.object(objects.handler, "_sample"):
             self.rt.rest.wake()
             self.until_resumed("detect_objects")
-            self.assertFalse(self.rt.by_name("voice_session").paused)
+            self.assertFalse(self.rt.by_name("voice_session_live").paused)
             self.advance(objects.spec.timeouts.ready_s + .01)
             self.until("faulted")
         receipt = self.rt.get(nap["run_id"])
@@ -167,17 +167,17 @@ class RestTests(OfflineTestCase):
         self.assertIn("detect_objects", receipt["detail"])
         self.assertIsNotNone(self.robot.rest_owner)
         self.assertTrue(objects.paused)
-        self.assertTrue(self.rt.by_name("voice_session").paused)
+        self.assertTrue(self.rt.by_name("voice_session_live").paused)
 
     def test_persistent_microphone_failure_keeps_adapter_detail(self):
-        self.make(extra=("voice_session",))
-        voice = self.rt.by_name("voice_session")
+        self.make(extra=("voice_session_live",))
+        voice = self.rt.by_name("voice_session_live")
         self.rt.start("rest", {"duration_s": 60})
         self.until("asleep")
         microphone = self.robot.microphone
         microphone.read_since.side_effect = RuntimeError("No recent microphone samples")
         self.rt.rest.wake()
-        self.until_resumed("voice_session")
+        self.until_resumed("voice_session_live")
         limit = monotonic() + 4
         while self.rt.rest.mode != "faulted":
             self.assertLess(monotonic(), limit, self.rt.rest.mode)
@@ -221,8 +221,8 @@ class RestTests(OfflineTestCase):
         self.until("asleep")
 
     def test_speech_before_and_after_bedtime_defers_sleep(self):
-        self.make(22, extra=("voice_session",))
-        speech = self.rt.by_name("voice_session").handler.tools.speech
+        self.make(22, extra=("voice_session_live",))
+        speech = self.rt.by_name("voice_session_live").handler.tools.speech
         speech.set()
         self.advance(3540)  # 22:59
         self.advance(60)

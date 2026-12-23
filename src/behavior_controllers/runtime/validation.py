@@ -190,10 +190,22 @@ def validate_spec(spec, catalog):
         if inspect.isabstract(execution.handler):
             raise ValueError("Cannot instantiate an abstract behavior handler")
         validate_hooks(execution.handler, {
-            "__init__": 2, "prepare": 1, "refresh": 0, "start": 0, "poll": 0, "ready": 0, "close": 0,
+            "__init__": 2, "prepare": 1, "refresh": 0, "start": 0, "poll": 0, "ready": 0,
+            "ready_to_close": 0, "close": 0,
         })
     if type(execution.controls_rest) is not bool or type(execution.continue_during_rest) is not bool:
         raise ValueError("Expected boolean rest policies")
+    if type(lifecycle.suspendable) is not bool:
+        raise ValueError("lifecycle.suspendable must be a boolean")
+    root_handler = (
+        execution.handler is not None and execution.type != "immediate"
+        and CHILD not in spec.activation.triggers and not spec.launch
+    )
+    if lifecycle.suspendable and (not root_handler or execution.controls_rest):
+        raise ValueError(
+            "lifecycle.suspendable requires a finite or ongoing non-launch root handler "
+            "that does not control rest"
+        )
     if execution.continue_during_rest and not spec.launch:
         raise ValueError("Only launch services can continue during rest")
     if execution.controls_rest:
@@ -236,12 +248,7 @@ def validate_spec(spec, catalog):
         if check.acquisition == "optional":
             if check.kind != "operations" or check.access != "write":
                 raise ValueError("Only write operations can have optional claims")
-            if (
-                not execution.handler
-                or CHILD in spec.activation.triggers
-                or spec.launch
-                or execution.type == "immediate"
-            ):
+            if not root_handler:
                 raise ValueError(
                     "Optional operations require a finite or ongoing non-launch root handler"
                 )

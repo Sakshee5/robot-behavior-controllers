@@ -23,7 +23,7 @@ To stop an active root run, post `{"run_id":"your-run-id"}` to `/api/v1/actions/
 |---|---|
 | GET /api/v1/actions | Robot ID, config, visualizations, provider manifests, resolved behavior declarations and launch order |
 | GET /api/v1/camera.jpg | Local Studio feed when `camera_preview` is true. Send the current `catalog_id` as `X-Catalog-Id`. Frames are unavailable during sleep and when stale. |
-| GET /api/v1/state | Readiness, active runs, claims and simulated pose. Add `?pose=0` to skip reading the pose. |
+| GET /api/v1/state | Readiness, active runs, claims and simulated pose. Add `?pose=0` to omit pose data. Required telemetry is still checked. During a transient outage `health` becomes `DEGRADED` and `blocked_actions` lists unavailable explicit actions. Independent services stay ready. |
 | GET /api/v1/resources | Owners per local resource |
 | POST /api/v1/actions/run_behavior | Start an `explicit` behavior directly from Studio or another API client |
 | GET /api/v1/runs/{run_id} | Live or retained receipt |
@@ -33,7 +33,7 @@ To stop an active root run, post `{"run_id":"your-run-id"}` to `/api/v1/actions/
 
 The actions and state responses share a `catalog_id` for each controller instance. Behavior Studio sends this value in the `X-Catalog-Id` header on commands. A stale ID returns HTTP 409 so a command from an old tab cannot start a behavior on a different profile. The header is optional for other clients.
 
-The laptop profile exposes 24 explicit behaviors. Studio groups search and playback under **Play music**, giving 23 actions in the sidebar. Both `neutral` and `droop` also accept child calls. Dances use `neutral` during setup, and `rest` uses `droop` before sleep. See [Choose triggers](adding-a-behavior.md#choose-triggers) for the available start permissions.
+The lamp laptop profile exposes 25 explicit behaviors. Studio groups search and playback under **Play music**, giving 24 actions in the sidebar. Both `neutral` and `droop` also accept child calls. Dances use `neutral` during setup, and `rest` uses `droop` before sleep. See [Choose triggers](adding-a-behavior.md#choose-triggers) for the available start permissions.
 
 ## Resource fields
 
@@ -49,7 +49,9 @@ $music.resources | ConvertTo-Json -Depth 8
 
 The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior) lists requirements and permissions. A receipt reports `resources.held` (root reservations or a child grant), `borrowed_from` and `lent_to` keyed by resource with the other run's name and ID, plus `optional_held` and `optional_errors`. Each loan reports its immediate neighbor. A suspended run can show both `borrowed_from` and `lent_to` for the same output while the last borrower holds it. Completed runs have released ownership.
 
-For `trigger: delegated`, `requested` distinguishes a user command from an automatic service request. Both carry `source_run_id` and `call_id`. For `play_music`, send a retained successful `search_music` run ID as `search_id` and a matching `track_id`. Repeat the search if the reference has expired.
+When `phase` is `SUSPENDED`, check `suspension_reason`. A `loan` resumes automatically after the last borrowed resource returns. A `voluntary` suspension holds no reservations and needs an explicit resume. Both keep `status: RUNNING` and the same run ID.
+
+For `trigger: delegated`, `requested` distinguishes a user command from an automatic service request. Both carry `source_run_id` and `call_id`. For `play_music` with `source: selection`, send a retained successful `search_music` run ID as `search_id` and a matching `item_id`. Repeat the search if the reference has expired.
 
 ### Migrating catalog clients
 
@@ -64,6 +66,7 @@ Read `schema_version` on `GET /api/v1/actions` or on an individual resolved beha
 | `interface.result`, `interface.failures` | Success payload schema and a dictionary of domain-specific reasons. Generic runtime failures remain possible. Read `reason` and `category` on a failed receipt. |
 | `lifecycle.preconditions[].check_at` | Array of checkpoints. Earlier `after_setup: true` maps to `["before_execution"]` and false maps to `["validation"]`. Both can now apply. |
 | `lifecycle.postconditions[].on` | Selected exits from `success`, `failure` and `cancellation`. |
+| `lifecycle.suspendable` | Whether the handler can [voluntarily suspend and resume](behavior-contract.md#voluntary-suspension). Defaults to `false`. Loan permissions are independent. |
 | Child calls | `on_failure` is `fail` or `continue`, replacing the `optional` flag. `save_as` stores a result and `inputs` maps arguments to a result `source` and `path`. |
 
 The fields under `behaviors.<name>` now match the [grouped declaration](behavior-contract.md#field-groups). The run request body still takes `name` and `arguments` at the top level.
@@ -97,11 +100,48 @@ An eligible repeated request for the same target reuses its run ID. Requesting a
 
 ## Music requests
 
-Send these requests to `POST /api/v1/actions/run_behavior`. Search and playback have separate run IDs. To stop either one, send its `run_id` to `POST /api/v1/actions/cancel_run`.
+[Connect Spotify and pair Soloist](behavior-studio.md#connect-spotify) before playback. Send requests to `POST /api/v1/actions/run_behavior`. Search and playback have separate run IDs. To stop either one, send its `run_id` to `POST /api/v1/actions/cancel_run`.
 
-1. Send `{"name":"search_music","arguments":{"query":"Clouds Mira"}}`. Poll `GET /api/v1/runs/{run_id}` until the search finishes. A successful response contains up to eight public, playable recordings in `result.tracks`.
-2. After the user chooses a recording, send `{"name":"play_music","arguments":{"search_id":"search-run-id","track_id":"abc"}}`. Replace `search-run-id` with the successful search’s `run_id` and `abc` with the chosen entry’s `id`. If the result has expired, search again.
+**Choose a specific item.** Search by `type` and `query`. The catalog supports `track` (default), `album`, `artist` and `playlist`. For `my_playlists`, the name filter is optional. To browse personal tracks, specify `liked`, `top_tracks` or `recently_played` without a query. Search returns up to `limit` items, 1–10 with a default of 8.
 
-On robots that support sway, `sway` defaults to `true`. Include `"sway":false` alongside both IDs for audio alone.
+```json
+{"name":"search_music","arguments":{"type":"album","query":"Kind of Blue Miles Davis"}}
+```
 
-For the dashboard and voice equivalents, see [Music in Behavior Studio](behavior-studio.md#music).
+Poll `GET /api/v1/runs/{run_id}` for success. Each entry in `result.items` has an `id`, `type`, `title` and `subtitle`. Pass the search run ID and one matching item ID. Repeat the search if the result has expired.
+
+```json
+{"name":"play_music","arguments":{"source":"selection","search_id":"search-run-id","item_id":"chosen-id"}}
+```
+
+**Play a personal collection.** Use `liked`, `top_tracks` or `recently_played` directly without IDs. The controller requests up to `limit` tracks, 1–50 with a default of 20. Only `top_tracks` accepts `time_range`, for both browsing and playback. Choose `short_term`, `medium_term` (default) or `long_term`.
+
+```json
+{"name":"play_music","arguments":{"source":"top_tracks","time_range":"short_term","limit":12,"shuffle":true}}
+```
+
+All sources accept `shuffle` (default false), `repeat` (`off`, `track`, `context`) and optional `volume` (0–100). `sway` defaults to true on robots that support it. One run spans the selected context or batch. Playback always targets the paired local Soloist receiver.
+
+**Control the current session.** Send one `control_music` action per request. For example, this turns the music down five percentage points.
+
+```json
+{"name":"control_music","arguments":{"action":"volume","delta":-5}}
+```
+
+| Action | Extra arguments | Effect |
+|---|---|---|
+| `volume` | Exactly one of `volume` (0–100) or `delta` (−100 to 100) | Set an integer percentage or adjust the current level by whole percentage points, limited to 0–100. |
+| `pause` | None | Confirm the pause, stop sway and return the speaker to voice while preserving the session. |
+| `resume` | None | Borrow the speaker again, continue the paused track and restore sway when available. |
+| `next` | None | Skip to the next track in the selection. |
+| `previous` | None | Go to the previous track in the selection. |
+| `restart` | None | Seek to the beginning of the current track. |
+| `seek` | `position_s` | Seek to an absolute position in whole seconds, starting at zero. |
+
+Poll the command's run ID for completion. The result includes `action` and, when applicable, `volume` or `position_s`. The original `play_music` run keeps its ID. Stop it with `cancel_run` using the playback run ID.
+
+The `music_not_playing` precondition checks for a controllable `play_music` session at validation and again before execution. A command cannot move to a replacement session. If a dance borrowed the speaker from playing music, controls are unavailable until the dance finishes.
+
+While explicitly paused, voice can speak and music volume and seeking still work. If a dance borrows the speaker from voice, `resume` returns `resource_busy` and leaves the song paused. Retry after the dance. Resume before changing tracks. A single track has no next or previous selection. Personal collections wrap only when `repeat` is `context`. An unavailable track returns `track_unavailable`.
+
+Only user requests may resume playback. An automatic delegation receives `resume_requires_request`. For the dashboard controls, see [Music in Behavior Studio](behavior-studio.md#music).

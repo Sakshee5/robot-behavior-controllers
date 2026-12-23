@@ -63,6 +63,38 @@ class Runtime:
         """Launch, cleanup children and wake itself do not need this permission."""
         return self.action_block_reason is None
 
+    def _read_state(self):
+        provider, stream = self.plan.state_stream
+        try:
+            return self.sessions[provider].latest(stream)[1]
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise BehaviorFailure("state_unavailable", str(exc) or "Robot state unavailable",
+                                  category=Category.DEPENDENCY) from exc
+
+    def check_action_state(self, run):
+        if run.entry.requires_state and not run.in_exit:
+            self._read_state()
+
+    def action_status(self, include_pose):
+        """Report transient telemetry loss without stopping independent services."""
+        status = dict(ready=self.ready, health=self.health, fault=self.fault, state=None, blocked_actions=[])
+        if not self.plan.state_stream or self.plan.state_stream[0] not in self.sessions:
+            return status
+        dependent = [name for name, entry in self.plan.entries.items()
+                     if entry.requires_state and EXPLICIT in entry.spec.activation.triggers]
+        if include_pose or dependent:
+            try:
+                sample = self._read_state()
+                if include_pose:
+                    status["state"] = sample
+            except BehaviorFailure as exc:
+                if not dependent:
+                    raise
+                status["blocked_actions"] = dependent
+                if self.ready:
+                    status.update(health=Health.DEGRADED, fault=str(exc))
+        return status
+
     def __enter__(self):
         lock = FileLock(str(Path(gettempdir()) / f"robot-profile-{self.plan.robot}.lock"), timeout=0)
         try:
@@ -202,6 +234,7 @@ class Runtime:
                 raise BehaviorFailure(reason)
             run.paused = self.rest.starts_paused(run)
             run.arguments = validate_payload(run.spec.interface.arguments, arguments, defaults=True)
+            self.check_action_state(run)
             run.handler = (run.spec.execution.handler or BehaviorHandler)(BehaviorContext(self, run), run.spec)
             run.key = run.handler.prepare(run.arguments)
             check_preconditions(run, "validation")
@@ -266,6 +299,7 @@ class Runtime:
         self.events.dispatch_yielding(yielding)
 
     def complete(self, run):
+        self.resources.cancel_preparation(run)
         if run.acquired:
             try:
                 self.resources.release(run)

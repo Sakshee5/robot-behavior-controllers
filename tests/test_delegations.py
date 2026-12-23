@@ -6,8 +6,8 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from behavior_controllers.behaviors.voice_session.live import session_start
-from behavior_controllers.behaviors.voice_session.tools import BehaviorTools
+from behavior_controllers.behaviors.voice_session_live.live import session_start
+from behavior_controllers.behaviors.voice_session_live.tools import BehaviorTools
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.runtime.dependency_resolver import resolve
@@ -25,7 +25,7 @@ from behavior_controllers.schema.triggers import CHILD
 
 class Planner(BehaviorHandler):
     def start(self):
-        self.tools = BehaviorTools(self.ctx, "Test robot", "playful")
+        self.tools = BehaviorTools(self.ctx, "Test robot", "expressive")
 
     def poll(self):
         if self.ctx.accepting_requests:

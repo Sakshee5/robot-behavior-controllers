@@ -8,18 +8,20 @@ behaviors:
   - return_home
   - visit_places
   - patrol
-  - voice_session
+  - voice_session_live
   - search_music
+  - music_session
   - play_music
+  - control_music
   - scheduler
   - set_reminder
   - list_reminders
   - cancel_reminder
 
 settings:
-  voice_session:
+  voice_session_live:
     identity: TurtleBot, a simulated mobile companion with a laptop microphone and speaker
-    personality: playful
+    prompt_set: expressive
   named_places:
     home:
       map_id: "1a152c827692ff144da99763a229716f4df891460368de4ba4bee3f17dc5ab47"
@@ -28,13 +30,14 @@ settings:
       yaw: 0.0
 
 delegations:
-  - source: voice_session
+  - source: voice_session_live
     targets:
       - set_reminder
       - list_reminders
       - cancel_reminder
       - search_music
       - play_music
+      - control_music
       - remember_place
       - list_places
       - where_am_i
@@ -44,7 +47,7 @@ delegations:
       - patrol
 
 loans:
-  - lender: voice_session
+  - lender: voice_session_live
     borrower: play_music
   - lender: patrol
     borrower: [navigate_to, go_to_place, return_home, visit_places]

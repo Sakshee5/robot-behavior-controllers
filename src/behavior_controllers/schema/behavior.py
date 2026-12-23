@@ -80,6 +80,7 @@ class Concurrency:
 
 @dataclass(frozen=True, kw_only=True)
 class Lifecycle:
+    suspendable: bool = False
     preconditions: tuple[Condition, ...] = ()
     setup: Step | None = None
     invariants: tuple[Condition, ...] = ()
@@ -103,6 +104,7 @@ class Presentation:
     icon: str | None = None
     group: str | None = None
     form: str | None = None
+    result_view: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

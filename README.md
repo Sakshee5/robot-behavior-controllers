@@ -22,6 +22,10 @@ Start with the [behavior template](template/) and the [handler contract](docs/be
 
 [Drive a simulated TurtleBot3](docs/turtlebot3.md) with ROS 2 Nav2 and a live map. The companion includes voice, music and reminders. Launching it streams microphone audio to OpenAI. [Teach saved locations](docs/turtlebot3.md#teach-a-place-and-take-a-trip) by voice, send the robot on patrol or ask it to say something when it reaches a saved place.
 
+## Try Microduck in Behavior Studio
+
+[Walk a simulated Microduck](docs/microduck.md) with Pollen's pretrained policies. Watch the duck in the native MuJoCo window while you run **Cheer** and **Happy hop** from Studio. The [voice service](docs/microduck.md#talk-to-microduck) starts automatically and requires laptop audio and an OpenAI API key.
+
 ## Try the SO-101 arm
 
 [Run manual gestures on a physical SO-101 follower](docs/so101.md#physical-follower) from Studio or the HTTP API. The [wrist camera profile](docs/so101.md#wrist-camera-on-the-physical-follower) adds automatic face greetings, object following and on-demand pointing. The [simulator](docs/so101.md) uses the same face detection, greetings, object tracking and voice behaviors as Noodle.
@@ -82,9 +86,11 @@ Pick one robot at a time. In **terminal 1**, open the indicated folder and start
 | Noodle | `robot_lamp_sdk` | `uv run robot serve lamp_noodle/laptop` | `uv run behaviors serve lamp_noodle/laptop` |
 | SO-101 | `lerobot/so101_sdk` | `uv run robot serve so101/laptop` | `uv run behaviors serve so101/laptop` |
 
+The `music_session` launch service starts or reuses [Spotify Soloist](docs/behavior-studio.md#connect-spotify) automatically after one-time setup.
+
 Open [Behavior Studio](http://127.0.0.1:8765/) or [Explorer](http://127.0.0.1:8765/explorer). If you chose Noodle's quiet profile, use `lamp_noodle/quiet` in both commands.
 
-Choose **Play music**, search Audius for a song and select a recording with **Sway when free** checked. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the song continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.
+[Connect Spotify Premium](docs/behavior-studio.md#connect-spotify), then choose **Play music**, search Spotify for a song and select a recording with **Sway when free** checked. While Noodle sways, press **Acknowledge**. Noodle nods three times and resumes swaying while the song continues. Open [Behavior trace](docs/lifecycle.md#read-a-run-in-studio) to see which behavior held each resource.
 
 Press Ctrl+C in the controller terminal first, then in the SDK terminal.
 

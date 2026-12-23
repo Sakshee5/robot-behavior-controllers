@@ -86,7 +86,7 @@ See [voice sessions and permissions](communication.md#voice-sessions-and-permiss
 Keep the original laptop profiles available by making a [matching pair of profiles](behavior-contract.md#profiles) named `lamp_noodle/quiet`.
 
 1. In the lamp SDK, copy [`adapter/profiles/lamp_noodle/laptop.yaml`](https://github.com/Sakshee5/robot-lamp-sdk/blob/main/adapter/profiles/lamp_noodle/laptop.yaml) to `quiet.yaml` in the same folder. Remove the `microphone` block to leave the microphone closed. Keep the speaker for music and dances.
-2. In this repository, copy [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) to `quiet.yaml` in the same folder. Remove `voice_session` from `behaviors` and `settings`, its source entry from `delegations` and its lender entries from `loans`. Keep the scheduler delegation. Remove empty mappings.
+2. In this repository, copy [`profiles/lamp_noodle/laptop.yaml`](../profiles/lamp_noodle/laptop.yaml) to `quiet.yaml` in the same folder. Remove `voice_session_live` from `behaviors` and `settings`, its source entry from `delegations` and its lender entries from `loans`. Keep the scheduler delegation. Remove empty mappings.
 3. Use `lamp_noodle/quiet` in both commands below. The detector still needs the model. Music and dances can claim the speaker directly.
 
 ## Start Noodle and the controller
@@ -105,7 +105,7 @@ To check the profile without starting a conversation, run `uv run behaviors chec
 ## Try the music and nod example
 
 1. Open [Behavior Studio](http://127.0.0.1:8765/) and select **Play music**.
-2. Enter a song title and select **Search Audius**. Leave **Sway when free** checked and choose a recording. This requires an internet connection.
+2. [Connect Spotify Premium](behavior-studio.md#connect-spotify), enter a song title and select **Search Spotify**. Leave **Sway when free** checked and choose a recording. This requires an internet connection.
 3. As soon as Noodle starts swaying, select **Acknowledge**. Watch the neck switch from swaying to nodding and back while the song continues.
 4. Open [**Behavior trace**](lifecycle.md#read-a-run-in-studio) to see what started each behavior, which resources it claimed and when.
 

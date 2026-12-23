@@ -12,5 +12,5 @@ SPEC = Behavior(
         result=fields({"reminders": {"type": "array", "items": PUBLIC_RECORD}}, ["reminders"])
     ),
     dependencies=Dependencies(services=(REMINDERS,)),
-    presentation=Presentation(group="Reminders"),
+    presentation=Presentation(group="Reminders", result_view="reminders"),
 )

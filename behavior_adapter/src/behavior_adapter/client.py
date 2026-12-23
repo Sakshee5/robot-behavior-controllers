@@ -2,6 +2,7 @@
 import socket
 from contextlib import contextmanager
 from threading import Lock
+from time import monotonic
 
 import numpy as np
 
@@ -100,6 +101,7 @@ class RemoteSession:
     def __init__(self, connection, manifest):
         self.connection = connection
         self.manifest = manifest
+        self._translated = {}
 
     def adopt_rest(self):
         reply, _ = self.connection.request("adopt_rest", self.manifest["provider"])
@@ -114,14 +116,35 @@ class RemoteSession:
         reply, blocks = self.connection.request("read_since", stream, cursor=cursor)
         return reply["cursor"], tuple(blocks)
 
+    def _local_timestamp(self, stream, before, reply):
+        stamp = reply["timestamp"]
+        server_time = reply.get("server_time")
+        # A shared monotonic clock must put the server read inside the RPC.
+        if server_time is None or before <= server_time <= monotonic():
+            return stamp
+        # Windows and WSL have different origins. Charge the entire round trip
+        # to the sample so a delayed reply cannot make stale data look fresh.
+        age = server_time - stamp
+        if age < 0:
+            raise ValueError("Sample timestamp is ahead of the provider clock")
+        # A repeated camera frame must not look new because of RPC jitter.
+        previous = self._translated.get(stream)
+        if previous is not None and previous[0] == stamp:
+            return previous[1]
+        local = before - age
+        self._translated[stream] = (stamp, local)
+        return local
+
     def latest(self, stream):
         if stream not in self.manifest["streams"]:
             raise ValueError(f"Unknown stream {stream}")
+        before = monotonic()
         reply, arrays = self.connection.request("latest", stream)
+        stamp = self._local_timestamp(stream, before, reply)
         if "state" in reply:
-            return reply["timestamp"], reply["state"]
+            return stamp, reply["state"]
         payload = tuple(arrays) if reply.get("tuple") else arrays[0]
-        return reply["timestamp"], payload
+        return stamp, payload
 
     def start(self, name, arguments):
         if self.connection.file.closed or name not in self.manifest["operations"]:
