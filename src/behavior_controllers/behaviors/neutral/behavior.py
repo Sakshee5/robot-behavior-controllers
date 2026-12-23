@@ -4,6 +4,6 @@ from ..helpers.playback import playback_behavior
 
 SPEC = playback_behavior(
     "neutral",
-    description="Return to the relaxed resting pose and hold it.",
+    description="Stop moving and return to the default resting pose. A committed movement finishes first.",
     activation=Activation(triggers=(EXPLICIT, CHILD)),
 )

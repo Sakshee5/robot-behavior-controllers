@@ -3,6 +3,6 @@ from ..helpers.playback import playback_behavior
 
 SPEC = playback_behavior(
     "sit",
-    description="Lower into a seated posture and stay seated until asked to stand.",
+    description="Sit down and stay seated. Use stand before walking or performing a standing action.",
     presentation=Presentation(group="Poses"),
 )

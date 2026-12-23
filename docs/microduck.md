@@ -36,13 +36,13 @@ The adapter separately subscribes to `robot.state`. A stale or disconnected stre
 
 ## Give the duck a reaction
 
-Click **Sound off** inside the simulator to enable browser playback. Leave it off if you already hear the duck through the simulator host. Hover over an action in Studio to see its cue. Try **Curious**, **Yes fast**, **Laugh** and **Cheer**, one at a time.
+Click **Sound off** inside the simulator to enable browser playback. Leave it off if you already hear the duck through the simulator host. Hover over an action in Studio to see its cue. Try **Curious chirp**, **Yes fast**, **Laugh** and **Cheer**, one at a time.
 
 | Situation | Behaviors |
 | --- | --- |
-| Explore a surprising idea or think it over | Curious, Mmh |
+| Explore a surprising idea or think it over | Curious chirp, Mmh |
 | Agree, eagerly accept or decline | Yes, Yes fast, No |
-| Share a joke or celebrate | Laugh, Cheer for a happy call, Excited for hops |
+| Share a joke or celebrate | Laugh, Cheer for a happy call, Happy hop for jumps |
 | Act out a character during a game | Angry, Defiant, Impatient, Mock |
 | React to a small loss or stage a dramatic defeat | Sad, Devastated |
 | Perform a trick | Flamingo, Polite bow, Moonwalk, Mad spin, Running |
@@ -75,10 +75,12 @@ For “go to the kitchen and cheer”, use the named-place behavior with a confi
 
 ## Try the motions
 
+Update the controller and adapter together. In Microduck API calls and saved scripts, replace `excited` with `happy_hop` and `curious` with `curious_chirp`. The lamp and SO101 still use `excited` and `curious`.
+
 1. Choose **Stand** if seated. **Sit** lowers the duck back down. Let each transition finish.
-2. Choose **Excited**. The duck centers for a second, then does a short burst of two-foot hops using [Happy Hop](https://huggingface.co/joanfox/microduck-happy-hop). The adapter downloads and verifies the model on first launch. This simulation produces smaller, repeated hops because the runtime lacks the model's one-step action delay.
+2. Choose **Happy hop**. The duck centers for a second, then does a short burst of two-foot hops using [Happy Hop](https://huggingface.co/joanfox/microduck-happy-hop). The adapter downloads and verifies the model on first launch. This simulation produces smaller, repeated hops because the runtime lacks the model's one-step action delay.
 3. Start **Walk**. The default is three seconds forward. Use the options button to choose a left or right turn, or change the duration between 0.5 and 8 seconds.
-4. Use **Neutral** to stop walking and center the duck. It can cancel Excited during preparation. Once hopping starts, it waits for the landing. Sit and Stand also finish their transitions when cancelled.
+4. Use **Neutral** to stop walking and center the duck. It can cancel Happy hop during preparation. Once hopping starts, it waits for the landing. Sit and Stand also finish their transitions when cancelled.
 
 To test a turn using the [HTTP API](api.md):
 

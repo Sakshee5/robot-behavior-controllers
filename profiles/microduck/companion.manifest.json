@@ -141,7 +141,7 @@
             "duck.legs": "write"
           }
         },
-        "excited": {
+        "happy_hop": {
           "input": "empty.v1",
           "output": "playback.v1",
           "claims": {
@@ -167,7 +167,7 @@
             "duck.voice": "write"
           }
         },
-        "curious": {
+        "curious_chirp": {
           "input": "empty.v1",
           "output": "playback.v1",
           "claims": {

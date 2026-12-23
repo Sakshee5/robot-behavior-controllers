@@ -3,6 +3,6 @@ from ..helpers.playback import playback_behavior
 
 SPEC = playback_behavior(
     "stand",
-    description="Straighten up and hold a tall, alert posture. This pose lasts until another movement changes it.",
+    description="Rise or straighten up into a tall, alert posture. Wait for the pose to settle before moving again.",
     presentation=Presentation(group="Poses"),
 )

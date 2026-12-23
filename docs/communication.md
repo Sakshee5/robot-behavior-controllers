@@ -100,7 +100,7 @@ settings:
 
 Each folder under [prompts](../src/behavior_controllers/behaviors/helpers/voice/prompts) needs both `interaction.md` for conversation and `delegation.md` for choosing actions. Each service keeps its own templates for tool calls and reporting outcomes. The bundled pairs are `noodle` (default) and `microduck`. To add `microduck-angry`, create that folder with both files and restart the controller. An unknown or incomplete selection fails profile resolution.
 
-Any profile can reuse any pair. The profile's `delegations` determine tool access. Behavior descriptions, profile overrides and argument schemas supply the individual tool descriptions separately. Keep device names, hardware limits and available actions out of prompt preferences.
+Any profile can reuse any pair. The profile's `delegations` determine tool access. The planner uses each behavior's declared description and resolved argument schema. Studio shows the same description. Keep device names, hardware limits and available actions out of prompt preferences.
 
 ### How a spoken request reaches the lamp
 

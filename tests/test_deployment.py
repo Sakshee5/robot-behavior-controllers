@@ -126,6 +126,7 @@ class ProfileFormatTests(unittest.TestCase):
                 "behaviors: [park]\nadapter: [cart]",
                 "behaviors: [park]\nadapter: '  '",
                 "behaviors: [park]\noverrides: {}",
+                "behaviors: [park]\ndescriptions: {park: Stop here}",
                 "behaviors: [park]\noptions: {voice: {behaviors: [voice_session_live]}}",
                 "behaviors: [park]\nloans: true",
                 "behaviors: [park]\nloans: [park]",

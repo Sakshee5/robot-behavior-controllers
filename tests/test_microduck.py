@@ -3,8 +3,6 @@
 import json
 from contextlib import nullcontext
 from importlib.util import find_spec
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic
 from urllib.request import urlopen
@@ -17,7 +15,6 @@ from behavior_controllers.behaviors import CATALOG
 from behavior_controllers.behaviors.voice_session_live.live import session_start
 from behavior_controllers.behaviors.helpers.voice.tool_definitions import definitions
 from behavior_controllers.deployment import build
-from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 from behavior_controllers.schema.dependencies import operation, stream
 
@@ -50,9 +47,9 @@ class MicroduckTests(TestCase):
         self.assertEqual(plan.state_stream, ("duck", "duck.state"))
         entries = plan.entries
         self.assertEqual(entries["walk"].resources.required, {"duck.legs": "write"})
-        expressions = {"angry", "cheer", "curious", "defiant", "devastated", "impatient", "laugh",
+        expressions = {"angry", "cheer", "curious_chirp", "defiant", "devastated", "impatient", "laugh",
                        "mmh", "mock", "no", "sad", "yes", "yes_fast"}
-        moves = {"sit", "stand", "neutral", "excited", "flamingo", "running", "mad_spin", "moonwalk",
+        moves = {"sit", "stand", "neutral", "happy_hop", "flamingo", "running", "mad_spin", "moonwalk",
                  "polite_bow", "kick_left", "kick_right", "ground_pick"}
         self.assertEqual(set(entries), moves | expressions | {"walk", "voice_session_live"})
         for name in expressions:
@@ -62,33 +59,25 @@ class MicroduckTests(TestCase):
             self.assertEqual(entries[name].resources.required,
                              {"duck.head": "write", "duck.legs": "write"})
         self.assertEqual(set(entries["neutral"].resources.interrupts),
-                         {"walk", "excited"})
+                         {"walk", "happy_hop"})
 
-    def test_planner_receives_profile_cues_without_changing_shared_specs(self):
-        original = CATALOG["excited"].description
+    def test_studio_and_planner_use_catalog_descriptions(self):
         plan, _ = build(COMPANION, robot_port=None)
-        actions = plan.describe()["behaviors"]["voice_session_live"]["communication"]["delegates"]
+        behaviors = plan.describe()["behaviors"]
+        actions = behaviors["voice_session_live"]["communication"]["delegates"]
         self.assertEqual(set(actions), set(plan.entries) - {"voice_session_live"})
         tools = definitions({name: plan.entries[name].spec for name in actions})
         variants = tools["run_behavior"]["parameters"]["anyOf"]
         cues = {v["properties"]["name"]["enum"][0]: v["properties"]["name"]["description"]
                 for v in variants}
-        self.assertEqual(set(cues), set(actions))
+        self.assertEqual(cues, {name: CATALOG[name].description for name in actions})
+        self.assertEqual(cues, {name: behaviors[name]["description"] for name in actions})
         self.assertTrue(all(cues.values()))
-        self.assertIn("hops", cues["excited"])
+        self.assertIn("hops", cues["happy_hop"])
+        self.assertIn("chirp", cues["curious_chirp"])
+        self.assertIn("happy_hop", cues["cheer"])
         self.assertIn("feet down", cues["cheer"])
         self.assertIn("seated", cues["devastated"])
-        self.assertNotEqual(original, cues["excited"])
-        self.assertEqual(CATALOG["excited"].description, original)
-
-    def test_descriptions_require_enabled_names_and_nonempty_text(self):
-        with TemporaryDirectory() as folder:
-            path = Path(folder) / "microduck" / COMPANION.name
-            path.parent.mkdir()
-            for value in ("[]", "{laugh: hello}", "{sit: 5}", "{sit: ' '}"):
-                path.write_text(f"behaviors: [sit]\ndescriptions: {value}\n")
-                with self.assertRaisesRegex(ValueError, "descriptions"):
-                    profile(path)
 
     def test_companion_requires_laptop_audio(self):
         plan, _ = build(COMPANION, robot_port=None)
@@ -228,10 +217,10 @@ class DuckContractTests(ProviderContract, TestCase):
         plan.providers["duck"] = self.make_provider()
         with Runtime(plan, None) as rt:
             robot = rt.sessions["duck"].current()
-            first = rt.start("excited")["run_id"]
+            first = rt.start("happy_hop")["run_id"]
             rt.cancel(first)
             self.assertFalse(any(c.args[0] == "do" for c in robot.command.call_args_list))
-            second = rt.start("excited")["run_id"]
+            second = rt.start("happy_hop")["run_id"]
             motion = rt.sessions["duck"].active
             motion.start -= 1.1
             rt.tick()

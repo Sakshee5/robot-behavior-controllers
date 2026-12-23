@@ -1,7 +1,5 @@
 """Build a controller execution plan from a profile or a set of behavior names."""
 
-from dataclasses import replace
-
 from behavior_adapter import connect, load_manifest
 
 from .profiles import Profile, profile, profile_path
@@ -25,10 +23,6 @@ def plan_from_profile(deployment: Profile, providers, model=None, *, catalog=Non
         delegations=deployment.delegations, loans=deployment.loans, interrupts=deployment.interrupts,
         settings=deployment.settings, catalog=catalog, checks=checks,
     )
-    # Studio and the voice planner both read the resolved behavior description.
-    for name, description in deployment.descriptions.items():
-        entry = plan.entries[name]
-        entry.spec = replace(entry.spec, description=description)
     plan.config = deployment.config
     if deployment.sleep.enabled and not plan.supports_scheduled_rest():
         raise ValueError("Scheduled sleep requires a rest controller triggered by a service active during rest")

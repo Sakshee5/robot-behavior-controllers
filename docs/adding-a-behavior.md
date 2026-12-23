@@ -24,6 +24,12 @@ One request can use all three layers. For “nod twice,” the controller starts
 
 **Should the voice model call this behavior directly?** Decide separately. Can the model identify the user's intent and supply the arguments from information it has? Add suitable explicit behaviors to the `voice_session_live` targets under `delegations` in each [controller profile](../profiles/). Describe what the behavior does, when it finishes and what results the caller can use. For example, voice can request `point_at_object` by name and leave camera coordinates to the controller. Studio also offers `capture_frame`, which stays outside the voice tool list.
 
+## Reuse a behavior or declare a new one
+
+Keep the description in the behavior declaration. Studio and the voice planner both use it. Reuse a behavior when its purpose, inputs and expected outcome fit another robot. For example, `stand` can straighten a lamp or raise a seated duck. Each adapter publishes its own resource claims.
+
+Give an action its own name when the caller needs to choose a specific motion, sound or prerequisite. Microduck's [`happy_hop`](../src/behavior_controllers/behaviors/duck_moves/behavior.py) promises a jump from standing, while `cheer` keeps both feet down. The profile selects the actions and their coordination rules. For simple playback, expose the same name on the adapter and translate it to the native command there.
+
 ## Choose the smallest implementation
 
 | Goal | Implementation |

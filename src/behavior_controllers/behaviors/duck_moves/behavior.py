@@ -21,6 +21,8 @@ def expression(name, description):
 
 
 SPECS = (
+    skill("happy_hop", "Celebrate big news or a request to jump with several two-foot hops. "
+          "Once hopping starts, wait for landing. Choose cheer for a call with both feet down."),
     skill("flamingo", "Balance on one foot, then lower it. Use for a playful pose or a balance challenge."),
     skill("polite_bow", "Give a small bow to greet someone, thank them or take a curtain call."),
     skill("moonwalk", "Glide backwards for a dance request or a playful exit. Leave room behind the duck."),
@@ -31,7 +33,9 @@ SPECS = (
     skill("ground_pick", "Dip the beak to the floor for a pretend forage or pickup attempt. "
           "The movement alone cannot confirm a grasp."),
     expression("cheer", "Celebrate a small win with a happy call and beak movement while keeping both feet down. "
-               "Choose excited for a jumping celebration."),
+               "Choose happy_hop for a jumping celebration."),
+    expression("curious_chirp", "Tilt the head and chirp to show curiosity or surprise. "
+               "This expression cannot inspect an object."),
     expression("laugh", "Laugh along with a joke or shared silliness. Avoid laughing at someone's mistake or distress."),
     expression("yes", "Give a measured nod to signal genuine agreement or answer a known yes. "
                "Never imply that a pending task succeeded."),

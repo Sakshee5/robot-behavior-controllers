@@ -3,7 +3,7 @@ behaviors:
   - sit
   - stand
   - neutral
-  - excited
+  - happy_hop
   - flamingo
   - polite_bow
   - moonwalk
@@ -13,7 +13,7 @@ behaviors:
   - kick_right
   - ground_pick
   - cheer
-  - curious
+  - curious_chirp
   - laugh
   - "yes"
   - yes_fast
@@ -39,7 +39,7 @@ delegations:
       - sit
       - stand
       - neutral
-      - excited
+      - happy_hop
       - flamingo
       - polite_bow
       - moonwalk
@@ -49,7 +49,7 @@ delegations:
       - kick_right
       - ground_pick
       - cheer
-      - curious
+      - curious_chirp
       - laugh
       - "yes"
       - yes_fast
@@ -62,16 +62,8 @@ delegations:
       - defiant
       - mock
 
-descriptions:
-  walk: Walk forward or turn for a short time when asked to move. Start standing. Stop after the chosen duration.
-  sit: Lower into a seat for a rest or a request to sit. Stay seated until Stand or Neutral.
-  stand: Rise from sitting when asked to get up or before a standing action. Wait for balance before continuing.
-  neutral: Stop walking or settle after excitement. Center the head and stand still. A committed hop finishes first.
-  excited: Celebrate big news or a request to jump with several two-foot hops. Start standing. Choose cheer for a vocal reaction with planted feet.
-  curious: Tilt the head with an inquisitive call when something surprising invites a closer look. Start standing. This expression cannot inspect an object.
-
 interrupts:
   - requester: neutral
     owner: walk
   - requester: neutral
-    owner: excited
+    owner: happy_hop

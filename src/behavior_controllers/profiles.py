@@ -20,7 +20,6 @@ class Profile:
     sleep: SleepWindow = SleepWindow()
     config: str | None = None
     settings: dict[str, dict] = field(default_factory=dict)
-    descriptions: dict[str, str] = field(default_factory=dict)
 
 
 def profile_path(path):
@@ -38,7 +37,7 @@ def profile(path):
     data = yaml.safe_load(path.read_text(encoding="utf8"))
     if not isinstance(data, dict):
         raise ValueError("Expected a profile mapping with a behaviors list")
-    unknown = data.keys() - {"behaviors", "delegations", "loans", "interrupts", "sleep", "settings", "descriptions"}
+    unknown = data.keys() - {"behaviors", "delegations", "loans", "interrupts", "sleep", "settings"}
     if unknown:
         raise ValueError(f"Unknown profile fields: {', '.join(sorted(map(str, unknown)))}")
     sleep = SleepWindow.parse(data.get("sleep", {}))
@@ -66,15 +65,8 @@ def profile(path):
         name not in names or not isinstance(values, dict) for name, values in settings.items()
     ):
         raise ValueError("Expected settings mapping enabled behaviors to configuration values")
-    descriptions = data.get("descriptions", {})
-    if not isinstance(descriptions, dict) or any(
-        name not in names or not isinstance(text, str) or not text.strip()
-        for name, text in descriptions.items()
-    ):
-        raise ValueError("Expected descriptions mapping enabled behaviors to nonempty text")
     return Profile(robot, tuple(sorted(names)), delegations=tuple(delegations), loans=tuple(loans),
-                   interrupts=tuple(interrupts), sleep=sleep, config=path.stem, settings=settings,
-                   descriptions=descriptions)
+                   interrupts=tuple(interrupts), sleep=sleep, config=path.stem, settings=settings)
 
 
 def _rules(data, field, required, optional=frozenset()):
