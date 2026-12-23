@@ -80,6 +80,7 @@ class Concurrency:
 
 @dataclass(frozen=True, kw_only=True)
 class Lifecycle:
+    suspendable: bool = False
     preconditions: tuple[Condition, ...] = ()
     setup: Step | None = None
     invariants: tuple[Condition, ...] = ()

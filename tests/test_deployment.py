@@ -78,13 +78,13 @@ class EnvironmentTests(unittest.TestCase):
             plan.describe.return_value = {}
             build.return_value = (plan, None)
             cli.main()
-            self.assertNotIn("AUDIUS_API_KEY", os.environ)
+            self.assertNotIn("SPOTIFY_CLIENT_ID", os.environ)
             (Path(folder) / ".env").write_text(
-                "OPENAI_API_KEY=file\nAUDIUS_API_KEY='music'\n", encoding="utf-8-sig"
+                "OPENAI_API_KEY=file\nSPOTIFY_CLIENT_ID='music'\n", encoding="utf-8-sig"
             )
             cli.main()
             self.assertEqual(os.environ["OPENAI_API_KEY"], "shell")
-            self.assertEqual(os.environ["AUDIUS_API_KEY"], "music")
+            self.assertEqual(os.environ["SPOTIFY_CLIENT_ID"], "music")
 
 
 class ProfileFormatTests(unittest.TestCase):
@@ -254,7 +254,7 @@ class ProfileFormatTests(unittest.TestCase):
     def test_result_edges_reject_wrong_argument_shape_non_actions_and_cycles(self):
         source = CATALOG["search_music"]
         consumer = replace(source, name="consume", dependencies=Dependencies(results={"previous": source.name}))
-        with self.assertRaisesRegex(ValueError, "previous must be a required string"):
+        with self.assertRaisesRegex(ValueError, "previous must be a declared string"):
             resolve("cart", ["consume", source.name], {"consume": consumer, source.name: source}, [])
         interface = Interface(arguments={"type": "object", "properties": {"previous": {"type": "string"}},
                                          "required": ["previous"], "additionalProperties": False})

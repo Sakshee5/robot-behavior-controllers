@@ -1,5 +1,5 @@
 """Exclusive rest transitions. Coordinate provider sessions and declared launch-service policies."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from ..schema.lifecycle import BehaviorFailure, Phase
 
@@ -86,7 +86,9 @@ class RestControl:
         errors = []
         for handler in handlers:
             try:
-                handler.close()
+                pending = handler.close()
+                if isinstance(pending, Future):
+                    pending.result(timeout=handler.spec.timeouts.cleanup_s)
             except Exception as exc:
                 errors.append(str(exc))
         for key, session in self.runtime.sessions.items():

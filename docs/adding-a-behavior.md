@@ -17,7 +17,7 @@ The template stays outside the shipped catalog. Its [tests](../tests/test_clockw
 | Question | If yes | Example |
 |---|---|---|
 | Would someone request this task on its own, or does it need its own lifecycle? | Declare a **behavior**. | A person can request `acknowledge`. The scheduler starts `idle_motion` so the controller can interrupt movement while scheduling continues. |
-| Can several behaviors reuse this logic within their own runs? | Put it in a **helper**. | [Object targeting](../src/behavior_controllers/behaviors/helpers/object_target.py) selects visible matches. [Repeated playback](../src/behavior_controllers/behaviors/helpers/playback.py) counts completed cycles. |
+| Can several behaviors reuse this logic within their own runs? | Put it in a **helper**. | [Object targeting](../src/behavior_controllers/behaviors/helpers/object_target.py) selects visible matches. [Repeated playback](../src/behavior_controllers/behaviors/helpers/playback.py) counts completed cycles. The [music helper](../src/behavior_controllers/behaviors/helpers/music/) shares a worker and Spotify provider between `search_music` and `play_music`. |
 | Does this operation control the hardware directly? | Keep it in the **SDK** and declare the dependency where needed. | `acknowledge` calls the SDK's `nod` operation. Both `point_at_object` and `follow_object` call `look_at` with coordinates they compute from detections. |
 
 One request can use all three layers. For “nod twice,” the controller starts one `acknowledge` run with `{"cycles": 2}`. The playback helper starts two SDK nods in sequence. The run holds motion until both finish and returns the completed count.
@@ -54,7 +54,7 @@ Use `metadata=` on a stream or operation to validate its descriptor against a JS
 
 If the caller selects something from an earlier run, declare the run ID in the argument schema as a required string. Add `results={"search_id": "search_music"}` to `Dependencies` and read `self.ctx.results["search_id"]` during `prepare()`. Validate the selected item there. For data produced within a single sequence use `Call.save_as` and `inputs`. For a continuously running producer use `ready` and `ctx.output()`. See [dependency choices](behavior-contract.md#which-dependency-belongs-where).
 
-Studio generates forms from the resolved argument schema. For the built-in specialized controls use `Presentation(form="track_picker")`, `form="nap"` or `form="reminder"`. The track picker gets its search action from `dependencies.results.search_id`. Each custom form expects the corresponding behavior's argument shape.
+Studio generates forms from the resolved argument schema. For the built-in specialized controls use `Presentation(form="music_picker")`, `form="nap"` or `form="reminder"`. The music picker gets its search action from `dependencies.results.search_id`. Each custom form expects the corresponding behavior's argument shape.
 
 ## Add a handler using the existing lifecycle
 
@@ -201,6 +201,8 @@ settings:
 Only enabled behaviors can receive profile settings. Each supplied value replaces one named setting, including a whole list if applicable. Unknown keys, invalid types, out-of-range values and invalid defaults fail resolution before sessions open. Inspect `configuration.schema` for defaults and `configuration.values` for the effective values. The declaration and other profiles keep their own settings. Re-export after changes.
 
 ### Choose when to check preconditions
+
+Set `lifecycle=Lifecycle(suspendable=True)` if the handler needs to pause in place, release all reservations and later resume the same run. See [voluntary suspension](behavior-contract.md#voluntary-suspension) for eligibility and the context methods. Ordinary loans work with the default `False`.
 
 Use one `lifecycle.preconditions` tuple. By default a predicate sees the handler just after `prepare(arguments)`. Save a snapshot there if several checks and the reuse key must refer to the same observation. A false predicate fails the request before it can displace another run. Use `check_at=("before_execution",)` for checks that need the reservation or the result of a setup step.
 

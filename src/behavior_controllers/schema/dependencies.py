@@ -45,7 +45,7 @@ class Dependencies:
     streams: tuple[DependencyCheck, ...] = ()
     services: tuple[DependencyCheck, ...] = ()
     checks: tuple[DependencyCheck, ...] = ()
-    # Required run ID argument -> enabled behavior that produced the result.
+    # Run ID argument, when supplied -> enabled behavior that produced the result.
     results: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):

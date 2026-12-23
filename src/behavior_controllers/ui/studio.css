@@ -171,16 +171,20 @@ dialog { background:var(--panel); color:inherit; border:1px solid #3a414d; borde
 dialog::backdrop { background:#06090db5; backdrop-filter:blur(4px) }
 dialog .bar { padding:0; min-height:30px }
 dialog h2 { font-size:20px }
-#music-search { display:flex; gap:8px; margin-top:18px }
+#music { width:min(510px,93vw) }
+.music-controls { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px }
+.music-controls label { flex:1 1 120px; color:var(--muted); font-size:12px }
+.music-controls input,.music-controls select { width:100%; padding:9px; margin-top:5px; color:var(--text); background:var(--base); border:1px solid var(--border); font-size:14px }
+#music-search { display:flex; gap:8px; margin-top:14px }
 #song { flex:1; min-width:0; padding:10px; color:inherit; background:var(--base); border:1px solid var(--border); border-radius:7px }
-#music-search button { padding:8px 12px }
+#music-search button { flex-shrink:0; padding:8px 12px }
 #music footer { justify-content:space-between; flex-wrap:wrap }
 #music footer label { cursor:pointer; accent-color:var(--mint) }
-#tracks { max-height:42vh; overflow:auto }
-#tracks button { width:100%; text-align:left; justify-content:flex-start; padding:10px; gap:12px }
-#tracks span { display:grid; overflow-wrap:anywhere }
-#tracks small { color:var(--muted) }
-#tracks svg { flex:none; color:var(--mint) }
+#music-items { max-height:32vh; overflow:auto }
+#music-items button { width:100%; text-align:left; justify-content:flex-start; padding:10px; gap:12px }
+#music-items span { display:grid; overflow-wrap:anywhere }
+#music-items small { color:var(--muted) }
+#music-items svg { flex:none; color:var(--mint) }
 dialog p { color:#b5bfcc; margin:9px 0 }
 #fields label { display:grid; gap:6px; margin:16px 0; font-weight:500 }
 #fields small { color:var(--muted); font-weight:400 }

@@ -79,14 +79,25 @@
   </dialog>
   <dialog id="music" aria-labelledby="music-title">
     <div class="bar"><h2 id="music-title">Play music</h2><button aria-label="Close" data-close><i data-icon="close"></i></button></div>
+    <p id="music-player"></p>
+    <div class="music-controls">
+      <label>Browse<select id="music-kind"></select></label>
+      <label hidden>Period<select id="music-period"></select></label>
+      <label hidden>Song limit<input id="music-limit" type="number" required></label>
+    </div>
     <form id="music-search">
-      <input id="song" type="search" required maxlength="160" placeholder="Song title or artist" aria-label="Song title or artist">
-      <button class="primary">Search Audius</button>
+      <input id="song" type="search" required aria-label="Search query">
+      <button class="primary">Search</button>
     </form>
     <p role="status" id="music-status"></p>
-    <div id="tracks"></div>
+    <div id="music-items"></div>
+    <div class="music-controls">
+      <label>Repeat<select id="music-repeat"></select></label>
+      <label>Volume (%)<input id="music-volume" type="number" placeholder="Keep current"></label>
+    </div>
     <footer>
-      <label><input id="sway" type="checkbox" checked> Sway when free</label>
+      <label><input id="music-shuffle" type="checkbox"> Shuffle</label>
+      <label><input id="sway" type="checkbox"> Sway when free</label>
       <button id="stop-search" hidden>Stop search</button>
     </footer>
   </dialog>

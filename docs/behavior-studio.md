@@ -22,22 +22,43 @@ Place one bottle in view. Open **Follow object**, select `bottle` and start foll
 
 ## Music
 
-You can ask Noodle to play a song or use **Play music** in the [local web dashboard](http://127.0.0.1:8765/). Both use the same [search and playback behaviors](api.md#music-requests).
+Studio uses [search_music, play_music and control_music](api.md#music-requests). The Web API reads catalog and library data. [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) handles audio on the controller computer, including when the browser is closed.
 
-- Leave **Sway when free** checked to let Noodle sway during playback. Uncheck it for audio alone.
-- **Search Audius** sends the song title and optional artist to [Audius](https://docs.audius.co/api/). Choose a recording by title and artist to start playback. Search leaves the speaker free, even if there is only one match. **Stop search** or closing the dialog cancels a pending search.
+### Connect Spotify
 
-### Music by voice
+1. Create a Web API app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Register the exact redirect URI `http://127.0.0.1:8888/callback`.
+2. Add `SPOTIFY_CLIENT_ID=your_client_id` to the controller's `.env` file. Run `uv run spotify-login` and authorize read access to saved tracks, playlists, top tracks and recent history. Restart the controller after changing its environment. Keep the token file under `~/.behavior_controllers/` private.
+3. Generate a separate Soloist API key with Premium. Download the [official build](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) for your system and extract it to `build/soloist/`. Soloist builds expire after 90 days. Update the binary in place and keep the data directory.
+4. From the controller project directory, run `.\build\soloist\soloist.exe setup-api-key` once. Enter the key at the hidden prompt. On macOS and Linux use `./build/soloist/soloist setup-api-key`.
+5. [Start the robot service and controller](getting-started.md) as usual. With `play_music` enabled, `uv run behaviors serve lamp_noodle/laptop` starts Soloist as **Behavior Controller**. No third terminal is needed.
+6. For first-time pairing, open the Spotify app on the same local network and select **Behavior Controller** in Spotify Connect. Soloist [restores the saved session](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication) on subsequent starts. You can close the Spotify app after pairing.
 
-Try “Play Jenny by Steve Aoki and 3LAU without swaying.” For a song request, Noodle searches Audius, plays a clear match and asks which recording you mean if several fit. “Search for Jenny” asks for results only. You can then choose a track in conversation.
+### Receiver lifecycle
 
-For music you requested in this conversation, say “Stop the music” to end playback or “Cancel the search” while waiting. You can always use **Stop** on the active run in Studio. The laptop microphone keeps sending audio to OpenAI and may pick up the song. Noodle can hear requests while playing, but its spoken replies are muted until playback ends.
+Profiles with `music_session` manage the receiver through the standard launch lifecycle. Both `serve` and `ready` start launch services. `ready` closes them after the readiness check. Standalone search, `check` and `export` leave the receiver alone. The controller reuses a running local receiver, including one waiting for pairing. On normal shutdown or Ctrl+C, it finishes active behaviors before stopping the receiver it started. A separately started receiver stays running.
 
-The standard install includes PyAV. Use a lamp SDK that supports [streaming and sway](adapter-v1.md#music-playback). Public tracks need no Audius key. You can add `AUDIUS_API_KEY` to `.env` for higher rate limits. Only searches and track selections contact Audius. Playback uses the lamp speaker and supports one track at a time. Spotify libraries, playlists and queues are unsupported.
+- **Check pairing.** While the controller runs, use `.\build\soloist\soloist.exe ctl status` in PowerShell. Look for `logged in: yes`. For an existing receiver, select its configured name in Spotify Connect.
+- **Playback unavailable.** Other behaviors and catalog search still work. Check the startup warning, the installed binary, the saved Soloist key and pairing. Restart the controller after fixing setup. An externally started receiver must expose [its local WebSocket](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api) with `--ws 127.0.0.1:0`. Keep it on loopback because the socket has no authentication. Playback never falls back to another device.
+- **Custom data directory.** Use the same OS account for setup and serving. For a custom directory, set `SOLOIST_DATA_DIR` in the controller environment and pass the same path with `--data-dir` to `setup-api-key` and `ctl status`. The controller uses that directory for startup and discovery.
+
+### Play music
+
+- Choose **Track**, **Album**, **Artist** or **Playlist**, enter a query, then select a result. **My playlists** can browse saved playlists or filter by name. Availability depends on the Spotify account and catalog.
+- Choose **Liked**, **Top tracks** or **Recently played** for direct playback. Pick the number of songs and, for top tracks, the period. Shuffle rearranges this batch. Duplicate tracks count once.
+- Set repeat, shuffle and optional volume before playing. Blank volume keeps the current level. **Sway when free** appears only when the robot supports it.
+- Choose **Control music** under **Music**. For **Volume**, enter a percentage or a signed change. For example, `-10` lowers a song from 45% to 35%. **Seek** takes a position in seconds. **Restart** goes back to the beginning of this track.
+- **Pause** stops music and sway. You can talk with the robot and hear its replies. **Resume** borrows the speaker again and continues the same song from the paused position. If a dance is using the speaker, wait until it finishes and resume again. Use **Next** or **Previous** while playing a collection, album or playlist.
+- **Stop search** cancels lookup. **Stop** on the playback run ends the session. Pausing externally in Spotify, transferring devices or changing to a different selection also ends the run. A queued song may remain in Spotify. Turn off Spotify autoplay and clear any existing queue when you want silence after the selection.
+
+### Voice delegation
+
+Start music in Studio or ask Noodle to play a song or collection. Try "Play my liked songs", "Turn it down", "Pause the music", "Resume" or "Stop the music". Voice and Studio control the same playback session.
+
+The microphone can capture music during playback and sends audio to OpenAI while voice is running. Spoken replies stay muted during the speaker loan.
 
 ## Automatic behaviors and voice
 
-The laptop profile starts four services when awake. They handle object detection, face detection, scheduling and voice. A sustained frontal face can trigger one greeting. A single book in view for 0.75 seconds can start automatic following with the current brightness. To trigger it again, remove all books for at least three seconds and bring one back. After a minute of free motion, the lamp can move briefly on its own. See [automatic behaviors](lifecycle.md#automatic-behaviors-in-the-laptop-profile) for timing and [resource conflicts](lifecycle.md#which-behavior-gets-control) for what happens when the lamp is already busy.
+The laptop profile starts five services when awake. They handle object detection, face detection, scheduling, music sessions and voice. A sustained frontal face can trigger one greeting. A single book in view for 0.75 seconds can start automatic following with the current brightness. To trigger it again, remove all books for at least three seconds and bring one back. After a minute of free motion, the lamp can move briefly on its own. See [automatic behaviors](lifecycle.md#automatic-behaviors-in-the-laptop-profile) for timing and [resource conflicts](lifecycle.md#which-behavior-gets-control) for what happens when the lamp is already busy.
 
 While awake, the laptop profile sends continuous microphone audio to OpenAI. Camera frames stay local. Read [what voice can access](communication.md#voice-sessions-and-permissions) or [configure a profile without voice](getting-started.md#run-without-voice).
 

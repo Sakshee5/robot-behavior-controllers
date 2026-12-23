@@ -20,8 +20,10 @@ behaviors:
   - follow_object
   - greet_person
   - idle_motion
+  - music_session
   - play_music
   - search_music
+  - control_music
   - point_at_object
   - rest
   - set_reminder
@@ -54,6 +56,7 @@ delegations:
       - stand
       - search_music
       - play_music
+      - control_music
   - source: scheduler
     targets: [point_at_object]
 

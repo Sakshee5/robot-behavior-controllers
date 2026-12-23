@@ -18,6 +18,11 @@ from ...schema.dependencies import Dependencies, operation
 from ...schema.lifecycle import BehaviorFailure, FailureCategory
 
 
+def speaker_output():
+    """Reserve the same output for spoken replies and music."""
+    return operation("stream_audio", output=schemas.AUDIO_STREAM, access="write", metadata=schemas.audio_metadata())
+
+
 def playback(name, *, input=schemas.EMPTY, availability="required", acquisition="required"):
     return operation(
         name,

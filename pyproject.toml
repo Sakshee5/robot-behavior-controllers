@@ -15,7 +15,7 @@ dependencies = [
     "numpy>=1.26.4,<2.6",
     "opencv-python-headless==4.11.0.86",
     "jsonschema>=4.20,<5",
-    "av>=14,<17",
+    "spotipy>=2.25.1,<3",
     "websockets>=15,<16",
     "python-dotenv>=1,<2",
 ]
@@ -34,6 +34,7 @@ behavior-adapter = { path = "behavior_adapter", editable = true }
 where = ["src"]
 
 [project.scripts]
+spotify-login = "behavior_controllers.behaviors.helpers.music.spotify.auth:login"
 behaviors = "behavior_controllers.__main__:main"
 
 [tool.setuptools.package-data]
