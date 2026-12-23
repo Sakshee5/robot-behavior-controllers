@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+from contextlib import ExitStack
 from functools import cache
 from pathlib import Path
 
@@ -41,7 +42,13 @@ def main():
             factory = cache(factory)
             factory()
         data_dir = Path.home() / ".behavior_controllers" / plan.robot
-        with Runtime(plan, factory, data_dir=data_dir) as runtime:
+        with ExitStack() as stack:
+            if args.command == "serve" and "play_music" in plan.entries:
+                from .behaviors.helpers.music import provider
+
+                # Keep the receiver alive through cancellation of active runs.
+                stack.enter_context(provider.manage_receiver())
+            runtime = stack.enter_context(Runtime(plan, factory, data_dir=data_dir))
             print(f"READY {plan.robot} | {', '.join(plan.entries)}", flush=True)
             if args.command == "serve":
                 from .api import serve

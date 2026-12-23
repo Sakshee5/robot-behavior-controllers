@@ -190,6 +190,18 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual([x.get("uri") for x in commands if x["command"] == "play"], ["spotify:track:abc", None])
         self.assertIn({"type": "command", "command": "set_volume", "volume": 37}, commands)
 
+    def test_worker_closes_socket_before_reporting_completion(self):
+        channel = MagicMock()
+        channel.recv.side_effect = ["start", "stop"]
+        channel.poll.return_value = True
+        with patch.object(soloist, "connection") as connect, patch.object(soloist, "Soloist"):
+            connect.return_value.__exit__.side_effect = lambda *_: channel.send.assert_called_once_with(
+                ("request_start", None)
+            )
+            soloist.play(channel, TRACK, {})
+        connect.return_value.__exit__.assert_called_once()
+        self.assertEqual(channel.send.call_args, call(("end", None)))
+
     def test_lost_play_or_resume_reply_still_pauses_matching_audio(self):
         for resume in (False, True):
             with self.subTest(resume=resume), patch.object(soloist, "connection"), \
@@ -218,7 +230,8 @@ class ProviderTests(unittest.TestCase):
         channel = MagicMock()
         channel.recv.return_value = "start"
         channel.poll.return_value = False
-        with patch.object(soloist, "connection"), patch.object(soloist, "Soloist") as receiver:
+        with patch.object(soloist, "connection") as connect, patch.object(soloist, "Soloist") as receiver:
+            connect.return_value.__exit__.side_effect = OSError("socket closed")
             device = receiver.return_value
             device.state.side_effect = [state("old"), auth.SpotifyError("soloist_offline")]
             device.command.side_effect = auth.SpotifyError("soloist_timeout")

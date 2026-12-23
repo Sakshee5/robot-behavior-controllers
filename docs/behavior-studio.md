@@ -29,16 +29,17 @@ Studio uses [search_music and play_music](api.md#music-requests). The Web API re
 1. Create a Web API app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Register the exact redirect URI `http://127.0.0.1:8888/callback`.
 2. Add `SPOTIFY_CLIENT_ID=your_client_id` to the controller's `.env` file. Run `uv run spotify-login` and authorize read access to saved tracks, playlists, top tracks and recent history. Restart the controller after changing its environment. Keep the token file under `~/.behavior_controllers/` private.
 3. Generate a separate Soloist API key with Premium. Download the [official build](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) for your system and extract it to `build/soloist/`. Soloist builds expire after 90 days. Update the binary in place and keep the data directory.
-4. In PowerShell, save the key once at the hidden prompt. Then start the receiver. On subsequent starts, run only the second command.
+4. From the controller project directory, run `.\build\soloist\soloist.exe setup-api-key` once. Enter the key at the hidden prompt. On macOS and Linux use `./build/soloist/soloist setup-api-key`.
+5. [Start the robot service and controller](getting-started.md) as usual. With `play_music` enabled, `uv run behaviors serve lamp_noodle/laptop` starts Soloist as **Behavior Controller**. No third terminal is needed.
+6. For first-time pairing, open the Spotify app on the same local network and select **Behavior Controller** in Spotify Connect. Soloist [restores the saved session](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication) on subsequent starts. You can close the Spotify app after pairing.
 
-```powershell
-.\build\soloist\soloist.exe setup-api-key
-.\build\soloist\soloist.exe --device-name Noodle --ws 127.0.0.1:0 --integrator-name behavior_controllers
-```
+### Receiver lifecycle
 
-5. Open the Spotify app on the same local network and select **Noodle** in Spotify Connect. Soloist [stores the pairing](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication). Check `.\build\soloist\soloist.exe ctl status` for a running, logged-in receiver. Leave it running while using music. The controller never falls back to another device.
+Only `behaviors serve` with `play_music` enabled manages the receiver. Search alone, `check`, `export` and `ready` do not launch it. The controller reuses a running local receiver, including one waiting for pairing. On normal shutdown or Ctrl+C, it finishes active behaviors before stopping the receiver it started. A separately started receiver stays running.
 
-Use the same OS account for Soloist and the controller. On macOS and Linux run the equivalent `./build/soloist/soloist` commands. When using a custom Soloist `--data-dir`, set `SOLOIST_DATA_DIR` to that directory for the controller. The controller reads `ws.addr` and `ws.port` to discover the [local WebSocket](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api). Keep it on IPv4 loopback because Soloist provides no WebSocket authentication.
+- **Check pairing.** While the controller runs, use `.\build\soloist\soloist.exe ctl status` in PowerShell. Look for `logged in: yes`. For an existing receiver, select its configured name in Spotify Connect.
+- **Playback unavailable.** Other behaviors and catalog search still work. Check the startup warning, the installed binary, the saved Soloist key and pairing. Restart the controller after fixing setup. An externally started receiver must expose [its local WebSocket](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api) with `--ws 127.0.0.1:0`. Keep it on loopback because the socket has no authentication. Playback never falls back to another device.
+- **Custom data directory.** Use the same OS account for setup and serving. For a custom directory, set `SOLOIST_DATA_DIR` in the controller environment and pass the same path with `--data-dir` to `setup-api-key` and `ctl status`. The controller uses that directory for startup and discovery.
 
 ### Play music
 

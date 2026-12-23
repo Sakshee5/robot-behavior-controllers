@@ -154,6 +154,7 @@ class Player:
 
 
 def play(channel, selection, options):
+    result = None
     try:
         uris = targets(selection, options)
         with connection() as socket:
@@ -161,7 +162,6 @@ def play(channel, selection, options):
             channel.send(("request_start", None))
             if channel.recv() != "start":
                 return
-            result = ("end", None)
             try:
                 player.run(channel)
             except Exception as exc:  # noqa: BLE001 - attempt to stop even after a malformed reply
@@ -171,6 +171,8 @@ def play(channel, selection, options):
                     player.pause()
                 except Exception:  # noqa: BLE001 - unconfirmed cleanup must fault the controller
                     result = ("unsafe", None)
-            channel.send(result)
-    except Exception as exc:  # noqa: BLE001 - never forward raw service errors
-        channel.send(("error", failure(exc)))
+    except Exception as exc:  # noqa: BLE001 - preserve an unsafe stop even if socket close fails
+        if result is None:
+            result = ("error", failure(exc))
+    # The controller may reap the worker immediately after its final message.
+    channel.send(result or ("end", None))

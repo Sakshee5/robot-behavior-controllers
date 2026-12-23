@@ -32,7 +32,7 @@ SEARCH_FAILURES = {
 
 FAILURES = {
     **SEARCH_FAILURES,
-    "soloist_offline": "Start Spotify Soloist with its local WebSocket enabled.",
+    "soloist_offline": "Check Soloist setup and restart the controller. External receivers need --ws 127.0.0.1:0.",
     "soloist_unpaired": "Select the Soloist speaker in Spotify Connect to pair it.",
     "soloist_rejected": "Soloist rejected a playback command.",
     "soloist_timeout": "Soloist did not confirm playback in time.",
