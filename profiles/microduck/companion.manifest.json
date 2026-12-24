@@ -265,8 +265,47 @@
             "duck.legs": "write",
             "audio.output": "write"
           }
+        },
+        "play_soccer": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "wander": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
         }
       }
+    },
+    {
+      "version": 1,
+      "robot_id": "microduck",
+      "provider": "camera",
+      "resources": [
+        "camera.rgb"
+      ],
+      "streams": {
+        "camera.rgb": {
+          "output": "bgr8.v1",
+          "claims": {
+            "camera.rgb": "read"
+          }
+        },
+        "camera.ball": {
+          "output": "ball-sighting.v1",
+          "claims": {
+            "camera.rgb": "read"
+          }
+        }
+      },
+      "operations": {}
     },
     {
       "version": 1,

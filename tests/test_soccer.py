@@ -46,6 +46,7 @@ class SoccerTests(TestCase):
         game = self.rt.by_name("play_soccer")
         self.assertEqual(game.receipt()["trigger_event"], "ball_detected")
         self.assertEqual(self.rt.start("walk")["reason"], "resource_busy")
+        self.samples(False, 45)  # A search during play must not rearm the detector.
         self.rt.cancel(game.receipt()["run_id"])
         self.duck.start.return_value.cancel.assert_called_once()
         self.samples(True, 12)
@@ -55,6 +56,22 @@ class SoccerTests(TestCase):
         self.samples(False, 33)
         self.samples(True, 6)
         self.assertEqual(self.duck.start.call_count, 2)
+
+    def test_cancel_in_kick_waits_for_balance_and_does_not_rearm_on_camera_loss(self):
+        handle = self.duck.start.return_value
+        handle.poll.return_value = {"status": "running", "committed": True}
+        self.samples(True, 8)
+        game = self.rt.by_name("play_soccer")
+        self.assertEqual(self.rt.cancel(game.id)["phase"], "FINALIZING")
+        handle.cancel.assert_not_called()
+        handle.poll.return_value = {"status": "running"}
+        self.samples(False, 10)
+        handle.cancel.assert_called_once()
+        self.assertIsNone(self.rt.by_name("play_soccer"))
+        self.now += 4  # Missing camera time is not evidence of absence.
+        self.samples(False, 10)
+        self.samples(True, 8)
+        self.duck.start.assert_called_once()
 
     def test_sitting_then_standing_and_stale_sightings(self):
         self.state["policy"] = "sit"

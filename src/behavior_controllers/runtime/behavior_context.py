@@ -197,6 +197,10 @@ class BehaviorContext:
         """Attempt to acquire this root's current requirements before restarting work."""
         lifecycle.resume(self.run)
 
+    def optional_error(self, name):
+        """Return the last optional operation failure until stop_optional resets it."""
+        return self.run.optional_errors.get(name)
+
     def has_optional(self, name):
         """Whether this run currently holds the entire optional operation."""
         return name in self.run.optional_handles

@@ -1,4 +1,7 @@
 behaviors:
+  - detect_ball
+  - play_soccer
+  - wander
   - walk
   - sit
   - stand
@@ -29,12 +32,14 @@ behaviors:
 
 settings:
   voice_session_live:
-    identity: Microduck, a tiny simulated biped with an expressive beak and a laptop microphone and speaker
+    identity: Microduck, a tiny simulated biped with an expressive beak, a simulated head camera for ball play and a laptop microphone and speaker
     prompt_set: expressive
 
 delegations:
   - source: voice_session_live
     targets:
+      - play_soccer
+      - wander
       - walk
       - sit
       - stand
@@ -63,6 +68,8 @@ delegations:
       - mock
 
 loans:
+  - lender: play_soccer
+    borrower: [cheer, curious_chirp, laugh, nod, nod_fast, shake_head, ponder, sad, impatient, angry, defiant, mock]
   - lender: voice_session_live
     borrower:
       - cheer
@@ -80,6 +87,8 @@ loans:
       - mock
 
 interrupts:
+  - requester: [neutral, sit, devastated]
+    owner: play_soccer
   - requester: neutral
     owner: walk
   - requester: neutral

@@ -115,9 +115,16 @@ class Runtime:
                 if self.rest.booting_asleep:
                     break
                 for check in entry.spec.dependencies.streams:
+                    provider = entry.bindings[check.name].provider
                     try:
-                        self.sessions[entry.bindings[check.name].provider].latest(check.name)
+                        self.sessions[provider].latest(check.name)
                     except Exception as exc:
+                        # Action telemetry is checked again per motion. Its temporary
+                        # absence must not prevent independent services from booting.
+                        if ((provider, check.name) == self.plan.state_stream
+                                and self.plan.manifests[provider]["streams"][check.name].get("required_for_actions")
+                                and isinstance(exc, (OSError, RuntimeError, ValueError))):
+                            continue
                         raise RuntimeError(f"{entry.spec.name} -> {check.name}: {exc}") from exc
             for name in self.plan.order:
                 spec = self.plan.entries[name].spec

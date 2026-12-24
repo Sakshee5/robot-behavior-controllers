@@ -26,7 +26,7 @@ Start with the [behavior template](template/) and the [handler contract](docs/be
 
 [Walk a simulated Microduck](docs/microduck.md) with Pollen's pretrained policies. Watch the duck in the native MuJoCo window while you run **Cheer** and **Happy hop** from Studio. The [voice service](docs/microduck.md#talk-to-microduck) starts automatically and requires laptop audio and an OpenAI API key.
 
-[Play soccer in the apartment](docs/microduck.md#play-soccer-in-the-apartment) with the duck's head camera. The soccer profile automatically approaches a visible purple ball and attempts one kick. It runs without voice or an API key.
+[Play soccer in the apartment](docs/microduck.md#play-soccer-in-the-apartment) in Companion. A sustained ball sighting starts play automatically. Ask Microduck to wander by voice or in Studio. The separate soccer profile also works without voice or an API key.
 
 ## Try the SO-101 arm
 
