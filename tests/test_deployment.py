@@ -188,6 +188,10 @@ class ProfileFormatTests(unittest.TestCase):
         wire = session_start(tools, 24000)["session"]
         planner = wire["delegation"]["responses"]
         self.assertIn("Atlas", wire["instructions"])
+        self.assertEqual(wire["model"], "gpt-live-1")
+        self.assertIn("Generate <|SpawnThinking|>", wire["instructions"])
+        self.assertIn("Do not generate <|SpawnThinking|>", wire["instructions"])
+        self.assertNotIn("SpawnThinking", planner["instructions"])
         self.assertIn("Atlas", planner["instructions"])
         folder = PROMPT_SETS[config["prompt_set"]]
         interaction = (folder / "interaction.md").read_text(encoding="utf8").strip()

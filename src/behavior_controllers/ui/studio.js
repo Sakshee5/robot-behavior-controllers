@@ -226,6 +226,9 @@ function renderRun(parent, run, expanded) {
   const time = new Date(run.started_at_unix * 1000);
   add(meta,'time',time.toTimeString().slice(0,8)).title = time.toLocaleString();
   meta.append(' · ' + (service ? 'Service' : run.parent_run_id ? 'Child' : active ? label(state.toLowerCase()) : duration(run.event_ms.at(-1))));
+  const voice = run.events.findLast(event => event.startsWith('voice:'));
+  if (voice) add(name,'small',voice.slice(6));
+  if (run.operation_active === false) meta.append(' · Waiting for resources or posture');
   if (run.suspension_reason) meta.append(run.suspension_reason === 'voluntary' ? ' · Voluntary' : ' · Resource loan');
   add(summary,'span',state === 'SUCCESS' ? 'Completed' : label(state.toLowerCase()),'badge');
   summary.append(icon('down'));
@@ -262,7 +265,7 @@ function renderRun(parent, run, expanded) {
   }
   const timeline = add(info,'ol','','timeline');
   run.events.forEach((event,index) => {
-    const step = add(timeline,'li',eventNames[event] || label(event));
+    const step = add(timeline,'li',event.startsWith('voice:') ? event.slice(6) : eventNames[event] || label(event));
     add(step,'time','+' + duration(run.event_ms[index]));
   });
   if (run.failure_phase) add(info,'p',label(run.category.toLowerCase()) + ' during ' + run.failure_phase.toLowerCase(),'error');

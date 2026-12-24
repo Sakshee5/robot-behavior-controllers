@@ -158,7 +158,7 @@ Daily schedules use local time. A one-time delay (`once` with `after_s`) or inte
 
 **Sequencing actions.** Set `wait_for_completion: true` on `run_behavior` when the next step needs the result. For example, wait for a trip to succeed before saving the current location. Otherwise the tool returns once the action starts. Use `get_run` to check progress. The planner chooses the sequence.
 
-**Stopping tasks.** `list_active_runs` includes suspended roots. Use `cancel_run` with the selected run ID. Voice can stop independent runs, including tasks started by Studio, an event or a previous conversation. Launch services and child runs stay outside these tools. Voice sees status only for tasks outside its delegation list.
+**Stopping tasks.** `list_active_runs` includes suspended roots. Use `cancel_run` with the selected run ID or an exact delegated behavior name that identifies one active root. If no single task matches the name, inspect the active runs before choosing an ID. Voice can stop independent runs, including tasks started by Studio, an event or a previous conversation. Launch services and child runs stay outside these tools. Voice sees status only for tasks outside its delegation list.
 
 **Finding a song.** Voice uses the [same music actions as Studio](api.md#music-requests). For a named selection it waits for `search_music` to finish and passes the search run ID and selected item ID to `play_music`. Personal collections can play directly. Use `control_music` for changes to the current session and `cancel_run` to stop playback.
 

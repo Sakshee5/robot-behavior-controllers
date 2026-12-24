@@ -36,7 +36,7 @@ class Autonomy(BehaviorHandler):
             for key in ("boredom_s", "cooldown_s"):
                 if (name in grouped) == (key in activity):
                     raise ValueError(f"Define {key} only on the primary autonomy activity for {name}")
-            if activity.get("drives", {}).keys() - cfg["drives"].keys():
+            if (activity.get("drives", {}).keys() | activity.get("priority_at", {}).keys()) - cfg["drives"].keys():
                 raise ValueError(f"Unknown autonomy drive for {name}")
             if spec.execution.controls_rest or any(t.kind == "event" for t in spec.activation.triggers):
                 raise ValueError(f"Autonomy cannot delegate device rest or directly triggered behavior {name}")
@@ -53,9 +53,11 @@ class Autonomy(BehaviorHandler):
         self.sequence = 0
         self.ticket = self.owned = self.stop_reason = None
         self.origin = self.authority = self.step = None
-        self.next_choice = now + self.configuration["quiet_s"]
+        self.waiting = False
+        self.next_choice = now + self.configuration["idle_interval_s"]
         self.reason = "Observing before choosing an activity"
         self.weights = {}
+        self.selection = None
         self.current = None
         self.snapshot(now)
 
@@ -68,18 +70,22 @@ class Autonomy(BehaviorHandler):
         options = []
         for name in self.brain.activities:
             group = self.brain.group(name)
-            weight, state = self.brain.assess(name, now)
+            weight, state = self.brain.assess(name, now, self.ctx.sleep.last_activity)
             if name == self.current:
-                state = "Active"
+                state = "Waiting for resources or posture" if self.waiting else "Active"
             elif weight and name in self.routes:
                 state = "Waiting for " + self.routes[name][0].event.replace("_", " ")
-            options.append(dict(name=name, state=state, boredom=round(self.brain.boredom[group], 2),
+            activity = self.brain.activities[name]
+            options.append(dict(name=name, state=state, min_energy=activity["min_energy"],
+                                priority_at=activity.get("priority_at", {}),
+                                events=[t.event for t in self.routes.get(name, ())], boredom=round(self.brain.boredom[group], 2),
                                 cooldown_s=max(0, ceil(self.brain.cooldown[group] - now))))
         self.output = dict(
             drives={k: round(v, 2) for k, v in self.brain.drives.items()}, activity=self.current,
-            origin=self.origin, authority=self.authority, step=self.step,
+            origin=self.origin, authority=self.authority, step=self.step, waiting=self.waiting,
             reason=self.reason, history=list(self.history),
-            options=options, weights=self.weights,
+            options=options, weights=self.weights, selection=self.selection,
+            next_idle_s=None if self.current or self.ticket else max(0, ceil(self.next_choice - now)),
             remaining_s=max(0, ceil(self.until - now)) if self.owned and self.current == self.owned else None,
             suppressions=[dict(activity=group, by=info["by"], remaining_s=ceil(info["until"] - now))
                           for group, info in self.brain.suppressed.items()],
@@ -96,7 +102,7 @@ class Autonomy(BehaviorHandler):
             outcome = "ended" if receipt.get("status") != "FAILED" else "failed"
             self.log(f"{self.owned.replace('_', ' ').capitalize()} {outcome} · {reason.replace('_', ' ')}")
             self.ticket = self.owned = self.stop_reason = None
-            self.next_choice = now + self.configuration["quiet_s"]
+            self.next_choice = now + self.configuration["idle_interval_s"]
         elif not self.stop_reason:
             if self.brain.drives["energy"] <= self.configuration["stop_energy"]:
                 self.stop_reason = "low energy"
@@ -107,9 +113,7 @@ class Autonomy(BehaviorHandler):
                 # with the same behavior name has a different identity.
                 self.ctx.cancel_run(receipt["run_id"], authority="background", reason=self.stop_reason)
 
-    def blocked(self, now):
-        if now - self.ctx.sleep.last_activity < self.configuration["quiet_s"]:
-            return "Giving the person time to respond"
+    def blocked(self):
         required = self.configuration["ready_state"]
         if required:
             try:
@@ -121,11 +125,12 @@ class Autonomy(BehaviorHandler):
         return None
 
     def decide(self, now, stimulus, candidates):
-        choice, weights = self.brain.choose(candidates, now)
+        choice, weights, priority = self.brain.choose(candidates, now, self.ctx.sleep.last_activity)
+        self.selection = "priority" if priority else "weighted"
         self.weights = {name or "rest": round(w, 3) for name, w in weights.items()}
-        self.next_choice = now + self.configuration["quiet_s"]
+        self.next_choice = now + self.configuration["idle_interval_s"]
         if not choice:
-            reasons = [self.brain.assess(name, now)[1] for name in candidates if not weights[name]]
+            reasons = [self.brain.assess(name, now, self.ctx.sleep.last_activity)[1] for name in candidates if not weights[name]]
             if len(reasons) == len(candidates) and len(set(reasons)) == 1:
                 self.log(reasons[0], stimulus)
             else:
@@ -144,7 +149,11 @@ class Autonomy(BehaviorHandler):
                 return
         self.owned = choice
         self.until = now + self.brain.duration(choice)
-        self.log("Selected " + choice.replace("_", " "), stimulus)
+        reason = "Selected " + choice.replace("_", " ")
+        if priority:
+            limits = self.brain.activities[choice]["priority_at"]
+            reason += " · " + ", ".join(f"{k} {self.brain.drives[k]:.0%} ≥ {v:.0%}" for k, v in limits.items())
+        self.log(reason, stimulus)
         self.ticket = self.ctx.request(choice, {}, f"activity-{self.sequence}", authority="background")
         self.ctx.emit("activity_selected", {"activity": choice})
 
@@ -156,7 +165,7 @@ class Autonomy(BehaviorHandler):
         for fact in self.ctx.activities():
             self.brain.observe(fact)
             if fact.event == "ended" and fact.run_id == fact.root_id:
-                self.next_choice = now + self.configuration["quiet_s"]
+                self.next_choice = now + self.configuration["idle_interval_s"]
         self.brain.advance(now)
         self.update_owned(now)
         runs = self.ctx.active_runs()
@@ -164,7 +173,9 @@ class Autonomy(BehaviorHandler):
         doing = [r for r in runs if r["phase"] == "RUNNING" and
                  ("write" in r["resources"]["held"].values() or r["resources"]["optional_held"])]
         current = next((r for r in doing if not r["resources"]["optional_held"]), None)
-        active = current or (doing[0] if doing else next((r for r in runs if r["phase"] == "PREPARING"), {}))
+        preparing = next((r for r in runs if r["phase"] == "PREPARING"), None)
+        active = current or preparing or next(iter(doing), None) or next(iter(runs), {})
+        self.waiting = active.get("operation_active") is False
         self.current = active.get("name")
         self.step = next((self.brain.active[key] for key in active.get("child_run_ids", ())
                           if key in self.brain.active), None)
@@ -180,16 +191,18 @@ class Autonomy(BehaviorHandler):
             else:
                 candidates = [name for name in self.brain.activities if name not in self.routes]
             stimulus = ", ".join(sorted(stimuli)) or None
-            block = self.blocked(now)
+            block = self.blocked()
             if runs and (current or not doing):
                 block = "Another task is using the robot"
             if block:
                 self.reason = block
+                self.weights = {}
+                self.selection = None
                 if stimulus:
                     self.log(block, stimulus)
                 self.next_choice = now + 1
             elif candidates:
                 self.decide(now, stimulus, candidates)
             else:
-                self.next_choice = now + self.configuration["quiet_s"]
+                self.next_choice = now + self.configuration["idle_interval_s"]
         self.snapshot(now)

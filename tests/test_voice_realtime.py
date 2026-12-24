@@ -93,6 +93,7 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Speak gruffly.", session["instructions"])
         self.assertIn("Choose one gesture.", session["instructions"])
         self.assertEqual(session["tools"], default["tools"])
+        self.assertNotIn("SpawnThinking", default["instructions"])
         self.assertIn("Atlas", session["instructions"])
         for name in ("interaction.md", "delegation.md"):
             cue = (PROMPT_SETS["expressive"] / name).read_text(encoding="utf8").strip()

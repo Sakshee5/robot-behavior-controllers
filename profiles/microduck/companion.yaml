@@ -38,7 +38,7 @@ behaviors:
 
 settings:
   autonomy:
-    quiet_s: 12
+    idle_interval_s: 12
     human_cancel_cooldown_s: 300
     ready_state: {policy: walk}
     drives:
@@ -48,11 +48,11 @@ settings:
     groups:
       play_soccer: [find_ball, find_and_play_soccer]
     activities:
-      play_soccer: {weight: 3.0, min_energy: 0.35, duration_s: [30, 90], cooldown_s: 240, boredom_s: 300}
-      find_and_play_soccer: {weight: 0.4, min_energy: 0.55, drives: {playfulness: 1}, duration_s: [45, 90]}
-      wander: {weight: 0.75, min_energy: 0.35, drives: {curiosity: 1}, duration_s: [12, 35], cooldown_s: 25, boredom_s: 120}
-      curious_chirp: {weight: 0.22, min_energy: 0.25, duration_s: [8, 8], cooldown_s: 65, boredom_s: 12}
-      ponder: {weight: 0.16, min_energy: 0.25, duration_s: [8, 8], cooldown_s: 90, boredom_s: 12}
+      play_soccer: {weight: 3.0, drives: {playfulness: 1}, priority_at: {playfulness: 0.4}, min_energy: 0.35, duration_s: [30, 90], cooldown_s: 240, boredom_s: 300}
+      find_and_play_soccer: {weight: 0.4, min_energy: 0.55, priority_at: {playfulness: 0.9}, drives: {playfulness: 1}, duration_s: [45, 90]}
+      wander: {weight: 0.75, min_energy: 0.35, priority_at: {curiosity: 0.9}, drives: {curiosity: 1}, duration_s: [12, 35], cooldown_s: 25, boredom_s: 120}
+      curious_chirp: {weight: 0.22, min_energy: 0.25, quiet_s: 12, duration_s: [8, 8], cooldown_s: 65, boredom_s: 12}
+      ponder: {weight: 0.16, min_energy: 0.25, quiet_s: 12, duration_s: [8, 8], cooldown_s: 90, boredom_s: 12}
     effects:
       walk: {while_running: {energy: -0.008}}
       wander: {while_running: {energy: -0.00909090909090909, curiosity: -0.015}}

@@ -132,6 +132,9 @@ class BehaviorRun:
             phase=self.phase,
             **({"suspension_reason": self.suspension_reason} if self.phase == Phase.SUSPENDED else {}),
             resources=self.runtime.resources.for_run(self),
+            **({"operation_active": bool(self.optional_handles)}
+               if self.phase == Phase.RUNNING and self.entry.resources.optional
+               and not self.entry.resources.required_writes() else {}),
             **({"paused": True} if self.paused else {}),
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",
             started_at_unix=self.started_at_unix,

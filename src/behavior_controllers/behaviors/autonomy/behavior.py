@@ -16,6 +16,8 @@ ACTIVITY = {
     "required": ["weight", "min_energy", "duration_s"],
     "properties": {
         "weight": POSITIVE, "min_energy": FRACTION, "drives": RATES,
+        "priority_at": {"type": "object", "minProperties": 1, "additionalProperties": FRACTION},
+        "quiet_s": POSITIVE,
         "duration_s": {"type": "array", "minItems": 2, "maxItems": 2, "items": POSITIVE},
         "boredom_s": POSITIVE, "cooldown_s": POSITIVE,
     },
@@ -43,7 +45,7 @@ SPEC = launch_service(
                 "default": {"energy": {"initial": .8, "recovery": 1 / 120}}},
         ready_state={"type": "object", "default": {}},
         stop_energy={**FRACTION, "default": .2}, human_cancel_cooldown_s=seconds(300),
-        quiet_s=seconds(12), forget_s=seconds(1200),
+        idle_interval_s=seconds(12), forget_s=seconds(1200),
     ),
     timeouts=Timeouts(ready_s=1),
 )

@@ -255,7 +255,6 @@ class MicroduckTests(TestCase):
             rt.tick()
             wander = rt.by_name("wander")
             self.assertEqual(handles[0][0], "wander")
-            now += 13  # Allow the quiet period after the voice request.
             rt.by_name("autonomy").handler.brain.rng.seed(1)
             plan.providers["camera"].latest.side_effect = lambda _: (now, {"seen": True})
             for _ in range(8):

@@ -76,7 +76,7 @@ class Brain:
         group = self.group(name)
         self.cooldown[group] = now + self.activities[group]["cooldown_s"]
 
-    def assess(self, name, now):
+    def assess(self, name, now, last_activity=float("-inf")):
         activity = self.activities[name]
         group = self.group(name)
         if group in self.suppressed and self.suppressed[group]["until"] > now:
@@ -85,16 +85,28 @@ class Brain:
             return 0, "Cooling down"
         if self.drives["energy"] < activity["min_energy"]:
             return 0, "Low energy"
+        remaining = activity.get("quiet_s", 0) - (now - last_activity)
+        if remaining > 0:
+            return 0, "Waiting for quiet"
         weight = activity["weight"] * self.drives["energy"] * (1 - self.boredom[group])
         for drive, factor in activity.get("drives", {}).items():
             value = self.drives[drive]
             weight *= (value if factor > 0 else 1 - value) ** abs(factor)
         return weight, "Eligible" if weight else "Low interest"
 
-    def choose(self, candidates, now):
-        weights = {name: self.assess(name, now)[0] for name in candidates}
+    def choose(self, candidates, now, last_activity):
+        weights = {name: self.assess(name, now, last_activity)[0] for name in candidates}
+        # Thresholds only promote eligible candidates in the current decision.
+        # They never manufacture a detector event or bypass a human stop.
+        priority = []
+        for name, weight in weights.items():
+            limits = self.activities[name].get("priority_at")
+            if weight and limits and all(self.drives[k] >= minimum for k, minimum in limits.items()):
+                priority.append(name)
+        if priority:
+            return max(priority, key=weights.get), weights, True
         weights[None] = 0.25 + (1 - self.drives["energy"]) * 0.75
-        return self.rng.choices(list(weights), weights=list(weights.values()))[0], weights
+        return self.rng.choices(list(weights), weights=list(weights.values()))[0], weights, False
 
     def duration(self, name):
         low, high = self.activities[name]["duration_s"]

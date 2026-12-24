@@ -4,11 +4,17 @@ The [companion profile](../profiles/microduck/companion.yaml) runs Microduck in 
 
 ## Autonomy in Studio
 
-Companion starts the [autonomy service](../src/behavior_controllers/behaviors/autonomy/handler.py) alongside perception and voice. Open **Autonomy** above the behavior trace. The panel shows energy, curiosity, playfulness, the current activity and step, who initiated it, and any human stop countdowns. Expand **Decision details** for per-activity boredom, cooldowns, the latest selection weights and recent decisions. The same snapshot is available in `GET /api/v1/state?pose=0` under `autonomy`.
+Companion starts the [autonomy service](../src/behavior_controllers/behaviors/autonomy/handler.py) alongside perception and voice. Open **Autonomy** above the behavior trace. The panel shows energy, curiosity, playfulness, the current activity and step, who initiated it, and any human stop countdowns. Expand **Decision details** for per-activity boredom, cooldowns, energy requirements, priority thresholds, the last selection and recent decisions. The same snapshot is available in `GET /api/v1/state?pose=0` under `autonomy`.
 
 The [decision model](../src/behavior_controllers/behaviors/autonomy/brain.py) runs locally. It starts with 80% simulated energy. It spends energy while an activity runs and recovers during quiet time. Rest means remaining idle and balanced with voice and perception available. It leaves the device sleep schedule alone. Motivations reset on restart.
 
-After 12 seconds of quiet, Microduck can choose to wander, search for a ball to play with, chirp, ponder or rest. Curiosity favors wandering. Playfulness favors searching. A fresh ball encounter creates a separate opportunity to play. Companion makes one weighted choice per encounter. It won't keep trying on every frame. Voice and Studio requests bypass motivational limits and take precedence over conflicting autonomous motion. A committed action still needs time to settle. **Sit** keeps the duck parked until it stands again.
+Companion checks for an idle activity every 12 seconds while free. A fresh ball encounter gets a separate decision immediately. Conversation delays only **Curious chirp** and **Ponder**. The following priorities apply after energy, cooldown, posture, resource and human-stop checks.
+
+- When a ball is detected, playfulness of at least 40% favors **Play soccer** over resting. The initial value is 50%.
+- At an idle check, curiosity of at least 90% gives **Wander** priority. Playfulness of at least 90% gives **Find and play soccer** priority. If both qualify, the higher weighted score wins.
+- Below those thresholds, the eligible options still compete in a weighted draw that includes resting. A declined sighting stays latched until the ball leaves view. Studio shows the chances for a draw or the drive threshold for a priority choice.
+
+Voice and Studio requests bypass motivational limits and take precedence over conflicting autonomous motion. A committed action still needs time to settle. **Sit** keeps the duck parked until it stands again.
 
 | Activity | Energy needed | Typical time budget | Cooldown |
 | --- | ---: | ---: | ---: |
@@ -86,9 +92,16 @@ Enable `autonomy` in the profile and delegate only behaviors it may initiate. Gi
 
 - Add a `reactions` rule with `source`, `event`, `target` and `policy: autonomy` for an observation-driven choice. Other activities compete at idle decision points. Use `policy: direct` for an unconditional event route as in the soccer demo.
 - Define `drives` with an initial value and per-second recovery. `energy` is required. Configure `effects` on any enabled action, regardless of who initiated it. `while_running` applies signed rates per second of active time. `on_start`, `on_success`, `on_failure` and `on_cancel` apply once at the corresponding transition. Rates add across simultaneous actions. An unaffected drive recovers toward 1. Voice has no tool to set drives.
+- `idle_interval_s` schedules idle decisions. Per-activity `quiet_s` excludes that activity briefly after an interaction. `priority_at` promotes an eligible candidate when all listed drive thresholds are met. A detector-driven activity still needs a fresh event.
 - Each activity starts with `weight × energy × (1 − boredom)`. A positive drive coefficient multiplies this by the drive raised to that power. A negative coefficient uses the remaining fraction raised to the absolute power. Rest has weight `0.25 + 0.75 × (1 − energy)`.
 - Use `groups` to share boredom, cooldown and human stops across related goals and steps. Set `boredom_s` and `cooldown_s` on the primary activity. `forget_s` controls decay during inactivity. `human_cancel_cooldown_s` defaults to 300. These timers live in the autonomy service and reset on restart.
 - See [decision routes and scheduled routines](communication.md#how-decisions-reach-the-controller) and [resource arbitration](lifecycle.md#which-behavior-gets-control).
+
+## Checking a voice command
+
+Open **Voice session live** in the behavior trace. Speech detection, planner activity, tool calls and run results appear as separate events. A spoken acknowledgment alone cannot establish that a tool ran. A planner response with no new tool call may simply be the follow-up after a result. Check for an earlier run or stop in the same exchange.
+
+“Stop wandering” can cancel a single active **Wander** by name, including one started in Studio. A paused Wander and a soccer game are separate tasks. Stopping Wander leaves the game alone. A **Find and play soccer** search also walks, but its root is the soccer goal.
 
 ## Watching Wander
 

@@ -203,7 +203,7 @@ SPECS = (
     Behavior(
         name="wander",
         communication=Communication(activity_notice="Exploring locally, without a specific destination."),
-        description="Walk short stretches and turn using head depth. Stop if blocked for 20 seconds or cancelled. No search result. Use a bounded search for a specific object.",
+        description="Use for “wander”, “roam” or “explore”. Start standing. Ongoing, return immediately. Walk and turn using depth until cancelled or blocked for 20 seconds. No search result. Use a bounded search for a specific object.",
         execution=Execution(type="ongoing", handler=Wander),
         dependencies=Dependencies(streams=(STATE, DEPTH), operations=(playback("wander", acquisition="optional"),)),
         interface=Interface(failures={"wander_failed": "Wander stopped. Check depth and robot state."}),

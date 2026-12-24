@@ -94,6 +94,7 @@ class VoiceSession(BehaviorHandler):
 
         if self.tools.speech.is_set():
             self.tools.speech.clear()
+            self.ctx.record("voice:Speech detected")
             self.ctx.sleep.activity()
         if self.just_woke:
             self.tools.commentary({"event": "woke_up"})

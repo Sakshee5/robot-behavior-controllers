@@ -35,10 +35,12 @@ export function showAutonomy(brain) {
   }
   const latest = brain.history[0];
   const source = latest?.stimulus && latest.reason === brain.reason ? label(latest.stimulus) + ' · ' : '';
-  const step = brain.step ? 'Current step · ' + label(brain.step) : '';
+  const step = brain.waiting ? 'Waiting for resources or posture'
+    : brain.step ? 'Current step · ' + label(brain.step) : '';
   const reason = brain.activity && brain.authority !== 'background'
     ? 'Last decision · ' + source + brain.reason : source + brain.reason;
-  $('brain-reason').textContent = step || reason;
+  const next = brain.next_idle_s === null ? '' : 'Next idle check in ' + brain.next_idle_s + 's';
+  $('brain-reason').textContent = [step || reason, next].filter(Boolean).join(' · ');
   const options = $('motivations');
   options.replaceChildren();
   for (const item of brain.options) {
@@ -51,13 +53,22 @@ export function showAutonomy(brain) {
     bar.value = item.boredom;
     bar.setAttribute('aria-label', label(item.name) + ' boredom');
     add(row, 'small', percent(item.boredom) + ' bored');
+    const when = item.events.length ? item.events.map(label).join(' or ') : 'Idle check';
+    const rules = [when, 'energy ≥ ' + percent(item.min_energy)];
+    for (const [name, limit] of Object.entries(item.priority_at)) {
+      rules.push('priority at ' + percent(limit) + ' ' + name);
+    }
+    add(row, 'div', rules.join(' · '), 'brain-rule');
   }
   const choices = Object.entries(brain.weights);
-  $('weights').textContent = choices.length
-    ? choices.map(([name, weight]) => label(name) + ' ' + weight.toFixed(2)).join('  ·  ')
-    : 'Waiting for the first choice';
+  const total = choices.reduce((sum, [, weight]) => sum + weight, 0);
+  $('choice-title').hidden = $('weights').hidden = !brain.selection;
+  $('weights').textContent = brain.selection === 'priority'
+    ? 'A drive reached its threshold. No random draw.'
+    : choices.map(([name, weight]) => label(name) + ' ' + percent(weight / total)).join(' · ');
   const history = $('decisions');
   history.replaceChildren();
+  $('history-title').hidden = !brain.history.length;
   for (const decision of brain.history) {
     const row = add(history, 'li');
     add(row, 'time', new Date(decision.at * 1000).toTimeString().slice(0, 8));

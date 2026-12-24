@@ -81,7 +81,7 @@ class DelegationTests(unittest.TestCase):
             tools = rt.by_name("planner").handler.tools
             variant, = tools.definitions["run_behavior"]["parameters"]["anyOf"]
             self.assertEqual(set(variant["properties"]), {"name", "arguments", "wait_for_completion"})
-            self.assertEqual(set(tools.definitions["cancel_run"]["parameters"]["properties"]), {"run_id"})
+            self.assertEqual(set(tools.definitions["cancel_run"]["parameters"]["properties"]), {"run_id", "name"})
             session = session_start(tools, 24000)["session"]
             self.assertIn("count_bins", session["instructions"])
             self.assertIn(COUNT.description, json.dumps(session["delegation"]))

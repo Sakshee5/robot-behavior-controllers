@@ -37,7 +37,7 @@ class PolicyTests(TestCase):
 
     def test_different_robot_can_run_without_voice_camera_or_state(self):
         activity = dict(profile(COMPANION).settings["autonomy"]["activities"]["wander"])
-        del activity["drives"]
+        del activity["drives"], activity["priority_at"]
         device = Mock()
         device.describe.return_value = {
             "version": 1, "robot_id": "cart", "provider": "body", "resources": ["motor"],
@@ -148,6 +148,87 @@ class AutonomyTests(TestCase):
         self.seen = True
         self.tick(count=9)
 
+    def test_visible_ball_wins_during_continuous_voice_activity(self):
+        voice = self.rt.by_name("voice_session_live").handler
+        self.seen = True
+        self.brain.rng.seed(2)
+        for _ in range(15):
+            voice.tools.speech.set()
+            self.tick()
+        self.duck.start.assert_called_once_with("play_soccer", {})
+        self.assertEqual(self.service.output["selection"], "priority")
+        self.assertIn("playfulness", self.service.reason)
+        self.assertEqual(len(self.service.history), 1)
+
+    def test_curiosity_promotes_idle_wander_even_during_conversation(self):
+        self.brain.drives["curiosity"] = .95
+        self.brain.rng.seed(2)
+        self.rt.sleep.last_activity = 11
+        self.tick(12)
+        self.tick()
+        self.duck.start.assert_called_once_with("wander", {})
+        self.assertIn("curiosity", self.service.reason)
+
+    def test_playfulness_promotes_search_at_idle_but_respects_human_stop(self):
+        self.brain.drives["playfulness"] = 1
+        self.brain.rng.seed(2)
+        self.tick(12)
+        self.tick(count=3)
+        goal = self.rt.by_name("find_and_play_soccer")
+        self.assertEqual(goal.authority, "background")
+        self.rt.cancel(goal.id, by="studio")
+        self.tick(count=4)
+        self.tick(13)
+        self.assertIsNone(self.rt.by_name("find_and_play_soccer"))
+        self.assertEqual(self.service.weights["find_and_play_soccer"], 0)
+
+    def live_call(self, key, tool, **values):
+        tools = self.rt.by_name("voice_session_live").handler.tools
+        item = dict(type="function_call", name=tool, call_id=key, arguments=json.dumps(values))
+        for kind, fields in (("created", {}), ("output_item.done", {"item": item}), ("completed", {})):
+            tools.observe(dict(delegation_id=key, event=dict(type="response." + kind, **fields)))
+        self.tick(count=3)
+        while not tools.replies.empty():
+            reply = tools.replies.get_nowait()
+            if reply.get("item", {}).get("call_id") == key:
+                return json.loads(reply["item"]["output"])
+        self.fail("No tool response")
+
+    def test_live_delegation_starts_wander_and_stops_studio_root_by_name(self):
+        started = self.live_call("start", "run_behavior", name="wander")
+        self.assertTrue(started["operation_active"])
+        self.duck.start.assert_called_once_with("wander", {})
+        self.live_call("stop", "cancel_run", run_id=started["run_id"])
+        manual = self.rt.start("wander", source="studio")
+        self.tick()
+        result = self.live_call("stop-studio", "cancel_run", name="wander")
+        self.assertEqual(result["run_id"], manual["run_id"])
+        self.assertEqual(result["status"], "CANCELLED")
+        self.assertIsNone(self.rt.by_name("wander"))
+        self.handles[-1].cancel.assert_called_once()
+        self.assertEqual(self.brain.suppressed["wander"]["by"], "voice_session_live")
+        trace = self.rt.by_name("voice_session_live").receipt()["events"]
+        self.assertIn("voice:Stop wander · cancelled", trace)
+
+    def test_voice_and_studio_distinguish_queued_wander_from_active_motion(self):
+        self.duck.latest.return_value = (0, {"policy": "sit"})
+        result = self.live_call("seated", "run_behavior", name="wander")
+        self.assertFalse(result["operation_active"])
+        self.assertTrue(self.service.output["waiting"])
+        self.assertEqual(self.service.current, "wander")
+        self.duck.start.assert_not_called()
+        self.duck.latest.return_value = (0, {"policy": "walk"})
+        self.tick(count=3)
+        self.assertFalse(self.service.output["waiting"])
+        self.assertTrue(self.rt.get(result["run_id"])["operation_active"])
+
+    def test_live_never_guesses_a_stop_target(self):
+        manual = self.rt.start("wander", source="studio")
+        for key, values in [("none", {}), ("absent", {"name": "walk"}),
+                            ("conflict", {"name": "walk", "run_id": manual["run_id"]})]:
+            self.assertEqual(self.live_call(key, "cancel_run", **values)["status"], "FAILED")
+        self.assertIsNotNone(self.rt.by_name("wander"))
+
     def test_voice_stop_suppresses_the_whole_goal_until_expiry(self):
         self.sighting()
         voice = self.rt.by_name("voice_session_live").handler.ctx
@@ -213,9 +294,10 @@ class AutonomyTests(TestCase):
         self.assertLess(self.brain.drives["playfulness"], .5)
 
     def test_declined_sighting_cannot_be_retried_as_an_idle_search(self):
+        self.brain.drives["playfulness"] = .3
         self.brain.rng.seed(2)
         self.sighting()
-        self.brain.rng.seed(1)
+        self.brain.rng.seed(31)
         self.tick(12)
         self.tick(count=4)
         self.duck.start.assert_not_called()
@@ -240,6 +322,7 @@ class AutonomyTests(TestCase):
         self.assertAlmostEqual(before - self.brain.drives["energy"], .016)
 
     def test_rest_is_a_real_choice_and_one_sighting_only_gets_one_draw(self):
+        self.brain.drives["playfulness"] = .3
         self.brain.rng.seed(2)
         self.sighting()
         self.tick(count=50)
@@ -382,10 +465,13 @@ class AutonomyTests(TestCase):
         voice = self.rt.by_name("voice_session_live").handler
         voice.tools.speech.set()
         self.tick(11)
+        self.brain.rng.seed(2)
         self.tick(2)
         self.duck.start.assert_not_called()
+        self.assertEqual(self.service.weights["curious_chirp"], 0)
+        self.assertGreater(self.service.weights["wander"], 0)
         self.brain.rng.seed(5)
-        self.tick(11)
+        self.tick(12)
         self.tick()
         self.assertEqual(self.service.current, "curious_chirp")
         self.assertFalse(voice.audio.enabled)
