@@ -14,8 +14,11 @@ def definitions(commands, *, behavior_field=None):
         "list_active_runs": tool("list_active_runs", "List independent running or suspended tasks and their IDs.", form()),
         "get_run": tool("get_run", "Check a task by ID. Results are available for delegated behaviors.",
                         form(["run_id"], run_id=run_id)),
-        "cancel_run": tool("cancel_run", "Stop one independent task by run ID.",
-                           form(["run_id"], run_id=run_id)),
+        "cancel_run": tool(
+            "cancel_run", "Stop one active task from any source, including Studio. Supply either its run_id "
+            "or its exact behavior name when unambiguous. A human stop can suppress autonomous retries.",
+            form(run_id=run_id, **({"name": {"type": "string", "enum": sorted(commands)}} if commands else {})),
+        ),
     }
     if commands:
         variants = []

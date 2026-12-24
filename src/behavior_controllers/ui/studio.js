@@ -5,6 +5,7 @@ import {createMusicPicker} from './components/music.js';
 import {showLocation, showPlaces} from './components/places.js';
 import {showReminders} from './components/reminders.js';
 import {createViews} from './views.js';
+import {showAutonomy} from './components/autonomy.js';
 
 const paths = {
   panel: 'M3 4h18v16H3z M9 4v16',
@@ -45,7 +46,7 @@ document.querySelectorAll('[data-close]').forEach(button => button.onclick = () 
 
 async function api(endpoint, data) {
   const response = await fetch('/api/v1/' + endpoint, data ? {
-    method:'POST', headers:{'Content-Type':'application/json','X-Catalog-Id':catalog.catalog_id}, body:JSON.stringify(data)
+    method:'POST', headers:{'X-Client':'studio','Content-Type':'application/json','X-Catalog-Id':catalog.catalog_id}, body:JSON.stringify(data)
   } : {});
   const result = await response.json();
   if (!response.ok) throw Error(result.error || response.statusText);
@@ -225,6 +226,9 @@ function renderRun(parent, run, expanded) {
   const time = new Date(run.started_at_unix * 1000);
   add(meta,'time',time.toTimeString().slice(0,8)).title = time.toLocaleString();
   meta.append(' · ' + (service ? 'Service' : run.parent_run_id ? 'Child' : active ? label(state.toLowerCase()) : duration(run.event_ms.at(-1))));
+  const voice = run.events.findLast(event => event.startsWith('voice:'));
+  if (voice) add(name,'small',voice.slice(6));
+  if (run.operation_active === false) meta.append(' · Waiting for resources or posture');
   if (run.suspension_reason) meta.append(run.suspension_reason === 'voluntary' ? ' · Voluntary' : ' · Resource loan');
   add(summary,'span',state === 'SUCCESS' ? 'Completed' : label(state.toLowerCase()),'badge');
   summary.append(icon('down'));
@@ -235,6 +239,9 @@ function renderRun(parent, run, expanded) {
   if (run.source_run_id) identity.append(' · Source ' + run.source_run_id.slice(0,8));
   if (run.trigger_event) identity.append(' · ' + label(run.trigger_event));
   if (run.call_id) identity.append(' · Call ' + run.call_id);
+  identity.append(' · ' + label(run.origin) + ' · ' + label(run.authority));
+  if (run.initiated_by) identity.append(' · Parent ' + label(run.initiated_by));
+  if (run.cancelled_by) identity.append(' · Stopped by ' + label(run.cancelled_by));
   if (run.parent_run_id) identity.append(' · Parent ' + run.parent_run_id.slice(0,8));
   if (run.child_run_ids.length) add(info,'p','Children · ' + run.child_run_ids.map(x => x.slice(0,8)).join(', '));
   const declared = catalog.behaviors[run.name];
@@ -258,7 +265,7 @@ function renderRun(parent, run, expanded) {
   }
   const timeline = add(info,'ol','','timeline');
   run.events.forEach((event,index) => {
-    const step = add(timeline,'li',eventNames[event] || label(event));
+    const step = add(timeline,'li',event.startsWith('voice:') ? event.slice(6) : eventNames[event] || label(event));
     add(step,'time','+' + duration(run.event_ms[index]));
   });
   if (run.failure_phase) add(info,'p',label(run.category.toLowerCase()) + ' during ' + run.failure_phase.toLowerCase(),'error');
@@ -344,6 +351,9 @@ async function refresh() {
       buildLibrary();
       views.setup(catalog.visualizations, catalog.camera_preview ? catalog.catalog_id : null);
     }
+    showAutonomy(state.autonomy);
+    // Live counters should not rebuild the trace or disturb its keyboard focus.
+    delete state.autonomy;
     const next = JSON.stringify(state);
     if (signature !== next) {
       health(label(state.health.toLowerCase()),state.ready ? (state.health === 'READY' ? 'ready' : '') : 'error',state.fault || '');
@@ -375,6 +385,7 @@ async function refresh() {
     }
   } catch (error) {
     signature = null;
+    showAutonomy(null);
     health('Offline','error',error.message + ' · Retrying connection…');
     enableActions(false);
   }

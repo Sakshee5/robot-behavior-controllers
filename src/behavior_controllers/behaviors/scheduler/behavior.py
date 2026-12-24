@@ -1,7 +1,7 @@
 """One launch service coordinates independent policies on the controller thread."""
 
-from ...scheduling.reminders import DUE, REMINDER_SERVICE
-from ...schema.behavior import Communication, Timeouts, launch_service
+from ...scheduling.reminders import DUE, REMINDER_SERVICE, SCHEDULE, fields
+from ...schema.behavior import Communication, Timeouts, launch_service, settings
 from .handler import Scheduler
 from .idle import IDLE_EVENT
 
@@ -9,6 +9,11 @@ SPEC = launch_service(
     name="scheduler",
     description="Schedule idle shifts, sleep and reminders. Send due notices independently of optional pointing.",
     handler=Scheduler,
+    configuration=settings(routines={
+        "type": "array", "default": [], "maxItems": 32, "uniqueItems": True,
+        "items": fields({"behavior": {"type": "string"}, "arguments": {"type": "object"},
+                         "schedule": SCHEDULE}, ["behavior", "schedule"]),
+    }),
     continue_during_rest=True,
     communication=Communication(
         provides=REMINDER_SERVICE,

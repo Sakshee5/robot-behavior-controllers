@@ -21,7 +21,7 @@ Try a short wait on the affected behavior. The current [resource policy](../src/
 | `ResourcePolicy(wait=False)` (default) | Fail immediately with `resource_busy`. |
 | `ResourcePolicy(wait=True)` | Stay in `ACQUIRING` and retry until admitted, cancelled or timed out. |
 
-Set `timeouts.acquisition_s` on the behavior to bound the wait. For example, try two seconds for pointing and keep automatic greetings immediate. [Pointing](../src/behavior_controllers/behaviors/point_at_object/behavior.py) already checks for a fresh, unambiguous target again before moving. A policy on the behavior also affects direct user requests. To limit waiting to reminder cues, use the delegated run's `requested` flag and source.
+Set `timeouts.acquisition_s` on the behavior to bound the wait. For example, try two seconds for pointing and keep automatic greetings immediate. [Pointing](../src/behavior_controllers/behaviors/point_at_object/behavior.py) already checks for a fresh, unambiguous target again before moving. A policy on the behavior also affects direct user requests. To limit waiting to reminder cues, use the delegated run's `authority` and `origin`.
 
 The controller checks two things in order. Neither opt-in setting is used by a shipped behavior today.
 

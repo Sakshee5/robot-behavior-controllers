@@ -23,15 +23,23 @@ class BehaviorTools(BehaviorExecution):
             self.pending.pop(key, None)
             return
         kind = event["type"]
-        if kind == "response.output_item.done" and event["item"]["type"] == "function_call":
+        if kind == "response.created":
+            self.progress.append("Planner started")
+        elif kind == "response.output_item.done" and event["item"]["type"] == "function_call":
             item = event["item"]
             if (key not in self.pending and len(self.pending) >= 32) or len(self.pending.get(key, ())) >= 16:
                 raise RuntimeError("Too many outstanding GPT-Live calls")
             self.pending.setdefault(key, []).append(self.parse_call(item))
         elif kind == "response.completed":
-            self.stage(self.pending.pop(key, []))
+            calls = self.pending.pop(key, [])
+            if calls:
+                self.progress.append("Tool call received")
+                self.stage(calls)
+            elif not event.get("response", {}).get("previous_response_id"):
+                self.progress.append("Planner response · no new tool call")
         elif kind in ("response.failed", "response.incomplete", "response.cancelled"):
             self.pending.pop(key, None)
+            self.progress.append("Planner " + kind.split(".")[1])
 
     def commentary(self, data):
         try:

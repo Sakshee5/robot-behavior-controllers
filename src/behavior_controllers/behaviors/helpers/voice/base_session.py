@@ -2,7 +2,7 @@ from collections import deque
 
 from ....runtime.handler import BehaviorHandler
 from ....schema.lifecycle import BehaviorFailure
-from .audio import VoiceAudio
+from .audio import VoiceAudio, playback_room
 
 
 class VoiceSession(BehaviorHandler):
@@ -82,16 +82,19 @@ class VoiceSession(BehaviorHandler):
         if speaker_available:
             if self.operation is None:
                 self.operation = self.ctx.start("stream_audio", {})
-            if self.ctx.finished(self.operation):
-                raise BehaviorFailure("voice_playback_stopped")
+            speaker_state = self.operation.poll()
+            if speaker_state["status"] != "running":
+                raise BehaviorFailure("voice_playback_stopped", speaker_state["status"])
         if not self.ctx.can_trigger_actions:
             return
+        self.activity_notices(speaker_available)
         self.audio.receive(blocks)
         if speaker_available:
-            self.play_output()
+            self.play_output(speaker_state)
 
         if self.tools.speech.is_set():
             self.tools.speech.clear()
+            self.ctx.record("voice:Speech detected")
             self.ctx.sleep.activity()
         if self.just_woke:
             self.tools.commentary({"event": "woke_up"})
@@ -113,9 +116,29 @@ class VoiceSession(BehaviorHandler):
         self.pending_notices.clear()
         self.tools.service()
 
-    def play_output(self):
-        samples = self.audio.take_output()
+    def activity_notices(self, speaker_available):
+        for fact in self.ctx.activities():
+            if not fact.notice or self.ctx.clock() - fact.at > self.configuration["max_notice_age_s"]:
+                continue
+            # A goal can finish setup long after its tool response. Send step
+            # transitions, but let the invoking session's tool deliver the result.
+            own = fact.origin == self.ctx.name
+            if own and fact.run_id == fact.root_id and fact.event == "ended":
+                continue
+            started = fact.event == "started"
+            self.tools.commentary(dict(
+                event=f"activity_{fact.event}", behavior=fact.name, run_id=fact.run_id,
+                root_run_id=fact.root_id, origin=fact.origin, authority=fact.authority,
+                description=fact.notice if started else f"{fact.name.replace('_', ' ')} {fact.event}",
+                speaker_available=speaker_available, speech=fact.speech if started and not own else "silent",
+                status=fact.status, reason=fact.reason, cancelled_by=fact.cancelled_by,
+            ))
+
+    def play_output(self, speaker_state):
+        samples = self.audio.take_output(playback_room(speaker_state, self.audio.speaker_rate))
         if samples is not None:
+            # Keep spontaneous gestures out of the middle of a spoken reply.
+            self.ctx.sleep.last_activity = self.ctx.clock()
             self.operation.append(samples)
 
     def close(self):

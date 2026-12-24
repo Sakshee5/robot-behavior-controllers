@@ -40,6 +40,19 @@
       <section id="primary" class="visualization" hidden></section>
       <section id="secondary" class="visualization" hidden></section>
       <section id="trace">
+        <section id="brain" hidden aria-label="Autonomy">
+          <div class="brain-line"><h2><i data-icon="cpu"></i>Autonomy</h2><span id="brain-owner"></span></div>
+          <div id="drives"></div>
+          <div id="suppressions" hidden></div>
+          <strong id="brain-activity"></strong>
+          <p id="brain-reason"></p>
+          <details>
+            <summary>Decision details<i data-icon="down"></i></summary>
+            <div id="motivations"></div>
+            <h3 id="choice-title">Last selection</h3><p id="weights"></p>
+            <h3 id="history-title">Recent decisions</h3><ol id="decisions"></ol>
+          </details>
+        </section>
         <div class="bar">
           <h2><i data-icon="activity"></i>Behavior trace</h2>
           <select id="scope" aria-label="Filter trace">

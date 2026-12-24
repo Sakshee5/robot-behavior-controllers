@@ -111,16 +111,54 @@ Keep the robot's name and physical description in `identity`. The profile's `del
 
 The [session templates](../src/behavior_controllers/behaviors/helpers/voice/session_templates) supply the rules for calling tools, handling notices and reporting results. Live gives the conversation model the available action names and sends tool schemas to a separate planner. Realtime uses one model and wraps the action arguments in a `behavior` object. These rules apply to every style.
 
+### How decisions reach the controller
+
+```mermaid
+flowchart LR
+  Sensor[Detector event] -->|direct| Request[Behavior request]
+  Sensor -->|gated| Brain[Autonomy]
+  Drives[Drives and idle timer] --> Brain
+  Brain -->|background| Request
+  Studio -->|explicit| Request
+  Voice -->|explicit| Request
+  Scheduler -->|automatic| Request
+  Scheduler -->|due message| Voice
+  Request --> Runtime[Lifecycle and resource rules]
+  Runtime --> Run[Behavior and children]
+  Run -->|activity facts| Brain
+  Run -->|optional context| Voice
+```
+
+Profiles can use each service independently. `reactions` selects a route for a detector event. A `direct` rule triggers the target with the event payload. An `autonomy` rule delivers the event to the brain, which can request an eligible delegated action with default arguments. Existing event subscriptions stay direct. Avoid registering the same reaction twice.
+
+Use the behavior description to say when to choose an action and what its result establishes. Use `Communication(activity_notice=..., speech="optional")` to tell a connected voice session what a confirmed start means. Speech defaults to `silent`. A background action without a notice uses its description. Activity facts carry no tool arguments and grant no permission to invoke the behavior. A proposed choice can still fail before starting.
+
+The scheduler can run finite actions listed in the profile. The following example applies to a profile with `scheduler` and `walk` enabled. Companion leaves scheduling off by default.
+
+```yaml
+delegations:
+  - source: scheduler
+    targets: [walk]
+settings:
+  scheduler:
+    routines:
+      - behavior: walk
+        arguments: {direction: forward, duration_s: 3}
+        schedule: {type: daily, time: "09:00"}
+```
+
+Daily schedules use local time. A one-time delay (`once` with `after_s`) or interval (`interval` with `every_s`) starts at profile launch. Missed movements during sleep are skipped. A conflict can reject a due action. Routines use profile permissions and stay separate from persisted reminder messages.
+
 ### How a spoken request reaches the lamp
 
 1. Each controller profile lists the commands for the selected voice service under `delegations`. The resolver validates these targets and generates the tool schema from their descriptions, arguments and allowed triggers.
 2. [Live](../src/behavior_controllers/behaviors/voice_session_live/tools.py) waits for a completed delegation. [Realtime](../src/behavior_controllers/behaviors/voice_session_realtime/tools.py) accepts completed function calls from a successful response. Both use the [same controller code](../src/behavior_controllers/behaviors/helpers/voice/behavior_execution.py) to ignore duplicate call IDs, validate arguments and request actions.
-3. The controller thread evaluates each request under the [profile's resource rules](lifecycle.md#which-behavior-gets-control). Voice requests on behalf of the user have the same privileges as Studio. Automatic service calls, including scheduled cues, can only interrupt under an automatic rule and cannot borrow or replace. A delegated receipt records `source_run_id`, `call_id` and `requested`.
+3. The controller thread evaluates each request under the [profile's resource rules](lifecycle.md#which-behavior-gets-control). Voice requests on behalf of the user have the same privileges as Studio. Automatic calls take precedence over background work. Interrupting other owners requires an automatic rule. A delegated receipt records `origin`, `authority`, `source_run_id` and `call_id`.
 4. The controller starts the action as an independent root or reuses an eligible run. An independent action reserves only its own resources for its own lifetime. Its [request ticket](../src/behavior_controllers/runtime/requests.py) retains the receipt even after the controller evicts it from recent history. The receipt for a new run records the source run ID and tool call ID.
 
 **Sequencing actions.** Set `wait_for_completion: true` on `run_behavior` when the next step needs the result. For example, wait for a trip to succeed before saving the current location. Otherwise the tool returns once the action starts. Use `get_run` to check progress. The planner chooses the sequence.
 
-**Stopping tasks.** `list_active_runs` includes suspended roots. Use `cancel_run` with the selected run ID. Voice can stop independent runs, including tasks started by Studio, an event or a previous conversation. Launch services and child runs stay outside these tools. Voice sees status only for tasks outside its delegation list.
+**Stopping tasks.** `list_active_runs` includes suspended roots. Use `cancel_run` with the selected run ID or an exact delegated behavior name that identifies one active root. If no single task matches the name, inspect the active runs before choosing an ID. Voice can stop independent runs, including tasks started by Studio, an event or a previous conversation. Launch services and child runs stay outside these tools. Voice sees status only for tasks outside its delegation list.
 
 **Finding a song.** Voice uses the [same music actions as Studio](api.md#music-requests). For a named selection it waits for `search_music` to finish and passes the search run ID and selected item ID to `play_music`. Personal collections can play directly. Use `control_music` for changes to the current session and `cancel_run` to stop playback.
 

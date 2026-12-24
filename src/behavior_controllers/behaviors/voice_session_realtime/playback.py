@@ -6,6 +6,8 @@ from threading import Event, Lock
 
 import numpy as np
 
+from ..helpers.voice.audio import playback_room
+
 
 class Playback:
     def __init__(self, audio):
@@ -53,14 +55,13 @@ class Playback:
             })
         self.interrupted.clear()
 
-    def write(self, operation):
+    def write(self, operation, state):
         # Only the controller thread may poll, flush or write the adapter.
         if self.interrupted.is_set():
             self.discard(operation)
             return
         if not self.chunks:
             return
-        state = operation.poll()
         queued = state.get("queued_frames", 0)
         with self.lock:
             # Keep different items out of the device queue at the same time
@@ -71,8 +72,7 @@ class Playback:
                     return
                 self.current = item
                 self.sent = 0
-            target = max(1, self.audio.speaker_rate // 2)
-            room = min(state.get("available_frames", target), target - queued)
+            room = playback_room(state, self.audio.speaker_rate)
             if room <= 0:
                 return
             batch = []

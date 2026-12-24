@@ -2,7 +2,43 @@
 
 The [companion profile](../profiles/microduck/companion.yaml) runs Microduck in Pollen's local MuJoCo simulation with its pretrained policies and six community policies. Request actions by voice, in Studio or through the HTTP API.
 
-## Run
+## Autonomy in Studio
+
+Companion starts the [autonomy service](../src/behavior_controllers/behaviors/autonomy/handler.py) alongside perception and voice. Open **Autonomy** above the behavior trace. The panel shows energy, curiosity, playfulness, the current activity and step, who initiated it, and any human stop countdowns. Expand **Decision details** for per-activity boredom, cooldowns, energy requirements, priority thresholds, the last selection and recent decisions. The same snapshot is available in `GET /api/v1/state?pose=0` under `autonomy`.
+
+The [decision model](../src/behavior_controllers/behaviors/autonomy/brain.py) runs locally. It starts with 80% simulated energy. It spends energy while an activity runs and recovers during quiet time. Rest means remaining idle and balanced with voice and perception available. It leaves the device sleep schedule alone. Motivations reset on restart.
+
+Companion checks for an idle activity every 12 seconds while free. A fresh ball encounter gets a separate decision immediately. Conversation delays only **Curious chirp** and **Ponder**. The following priorities apply after energy, cooldown, posture, resource and human-stop checks.
+
+- When a ball is detected, playfulness of at least 40% favors **Play soccer** over resting. The initial value is 50%.
+- At an idle check, curiosity of at least 90% gives **Wander** priority. Playfulness of at least 90% gives **Find and play soccer** priority. If both qualify, the higher weighted score wins.
+- Below those thresholds, the eligible options still compete in a weighted draw that includes resting. A declined sighting stays latched until the ball leaves view. Studio shows the chances for a draw or the drive threshold for a priority choice.
+
+Voice and Studio requests bypass motivational limits and take precedence over conflicting autonomous motion. A committed action still needs time to settle. **Sit** keeps the duck parked until it stands again.
+
+| Activity | Energy needed | Typical time budget | Cooldown |
+| --- | ---: | ---: | ---: |
+| Soccer | 35% | 30–90 s | 240 s |
+| Find and play soccer | 55% | 45–90 s including search | Shared with soccer |
+| Wander | 35% | 12–35 s | 25 s |
+| Curious chirp | 25% | One expression | 65 s |
+| Ponder | 25% | One expression | 90 s |
+
+These are profile settings. Boredom reduces both the weight and the time budget. At 20% energy the brain ends its own activity. Human-requested games and walks have no motivational time limit. The brain can also finish early when a behavior reports a sensor or motion failure.
+
+## Play soccer in the apartment
+
+Start **Companion** using the [commands below](#windows-controller-with-wsl-simulation). Install the [GStreamer dependencies](https://github.com/Sakshee5/microduck-adapter#camera-and-automatic-soccer) first. The apartment, head camera, voice, expressions and automatic soccer all run together. The ball starts in the living room, so play can start as soon as the controller connects.
+
+- **Detect ball** watches Pollen's local `media.ball` observations. A 0.35 second sighting while standing and free to move gives autonomy a chance to select **Play soccer**.
+- Choose **Find ball** for a local search or **Find and play soccer** for the whole task. The duck walks and turns using depth-guided exploration, stops on a sighting and waits for sustained visibility. The search times out after 25 seconds. It has no map and cannot guarantee coverage. A timeout means the search did not confirm a sighting.
+- Pollen's controller tracks, lines up, kicks and turns to search again. A kick attempt does not confirm contact.
+- Say “Stop playing soccer” or cancel the active root in Studio, including while **Find and play soccer** is searching. **Neutral**, **Sit** and **Devastated** also end play. Allow an in-progress kick to finish.
+- A human cancellation suppresses automatic play and goal-directed search together for five minutes. An explicit start in the same group clears the stop. Normal interruption, loans and low energy do not count as human stops. The detector also requires three observed seconds without the ball to rearm. A ball left in view cannot retrigger play when a timer expires. A fresh encounter must still pass the cooldown and motivation checks.
+- Ask for a standing expression such as **Nod** during play. The game pauses for the expression and resumes after it. Voice stays connected.
+- Supervise the simulation. Soccer has no obstacle avoidance. Each approach is limited to 20 seconds and 1.25 m of displacement. Restart the simulator to reset the ball.
+
+## Run the voice companion
 
 Follow the [Microduck adapter setup](https://github.com/Sakshee5/microduck-adapter#setup) in Linux or WSL 2. Keep the [runtime](https://github.com/pollen-robotics/microduck) and [simulation assets](https://github.com/pollen-robotics/microduck_rl) beside the adapter. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file. The adapter supplies microphone and speaker audio through PulseAudio. WSLg routes these devices through Windows.
 
@@ -40,21 +76,36 @@ Wait for `READY microduck`, then open [Studio](http://127.0.0.1:8765/) or [Explo
 
 ## Explore the apartment
 
-Keep the same controller profile and select the scene at launch. For the Windows controller, use this command in WSL.
+Say “Go wander” or start **Wander** in Studio for ongoing exploration. Autonomy can initiate shorter walks. The adapter uses the simulated 8×8 time-of-flight depth sensor and odometry to choose short forward legs and turns. It looks for floor ahead and turns toward the more open side when blocked. It has no room map, route planner or guarantee of avoiding stairs and furniture.
 
-```bash
-DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh companion --adapter-only
-```
+Requested Wander yields the head and legs to soccer, expressions and other motions. It resumes when the duck is standing and free again. Say “Stop wandering” or cancel **Wander** to end the current run.
 
-For a Linux controller in the same environment, run
-
-```bash
-DUCK_SIM_SCENE=apartment bash ~/microduck_adapter/studio.sh
-```
-
-The first apartment launch downloads [Pollen's original six-room layout](https://github.com/pollen-robotics/microduck_rl/blob/96a6d9b4b4947d7d96ab5957dfef2029bbb77a73/src/mjlab_microduck/robot/microduck/apartment.xml). The adapter combines its static walls, floors and furniture with the current robot model. The scene omits loose objects to preserve the robot's keyframes. The duck can hit furniture, drift or fall near stairs. Use short walks here and the flat floor for gait tests.
+The first launch downloads [Pollen's six-room layout](https://github.com/pollen-robotics/microduck_rl/blob/96a6d9b4b4947d7d96ab5957dfef2029bbb77a73/src/mjlab_microduck/robot/microduck/apartment.xml). The adapter combines static floors, walls and furniture with the current robot and one movable purple ball. For gait tests on the flat training floor, prefix the launcher with `DUCK_SIM_SCENE=backlash`.
 
 Use the mouse in the MuJoCo window to orbit and zoom. The duck state stream supplies motion feedback to Studio.
+
+## Reuse autonomy on another robot
+
+Enable `autonomy` in the profile and delegate only behaviors it may initiate. Give each delegate a matching entry in `settings.autonomy.activities`. See the [Companion profile](../profiles/microduck/companion.yaml). A robot without voice can use the same service. Omit `ready_state` if no posture check is needed. A behavior must accept an empty argument object with its defaults.
+
+- Add a `reactions` rule with `source`, `event`, `target` and `policy: autonomy` for an observation-driven choice. Other activities compete at idle decision points. Use `policy: direct` to route an event directly to a behavior.
+- Define `drives` with an initial value and per-second recovery. `energy` is required. Configure `effects` on any enabled action, regardless of who initiated it. `while_running` applies signed rates per second of active time. `on_start`, `on_success`, `on_failure` and `on_cancel` apply once at the corresponding transition. Rates add across simultaneous actions. An unaffected drive recovers toward 1. Voice has no tool to set drives.
+- `idle_interval_s` schedules idle decisions. Per-activity `quiet_s` excludes that activity briefly after an interaction. `priority_at` promotes an eligible candidate when all listed drive thresholds are met. A detector-driven activity still needs a fresh event.
+- Each activity starts with `weight × energy × (1 − boredom)`. A positive drive coefficient multiplies this by the drive raised to that power. A negative coefficient uses the remaining fraction raised to the absolute power. Rest has weight `0.25 + 0.75 × (1 − energy)`.
+- Use `groups` to share boredom, cooldown and human stops across related goals and steps. Set `boredom_s` and `cooldown_s` on the primary activity. `forget_s` controls decay during inactivity. `human_cancel_cooldown_s` defaults to 300. These timers live in the autonomy service and reset on restart.
+- See [decision routes and scheduled routines](communication.md#how-decisions-reach-the-controller) and [resource arbitration](lifecycle.md#which-behavior-gets-control).
+
+## Checking a voice command
+
+Open **Voice session live** in the behavior trace. Speech detection, planner activity, tool calls and run results appear as separate events. A spoken acknowledgment alone cannot establish that a tool ran. A planner response with no new tool call may simply be the follow-up after a result. Check for an earlier run or stop in the same exchange.
+
+“Stop wandering” can cancel a single active **Wander** by name, including one started in Studio. A paused Wander and a soccer game are separate tasks. Stopping Wander leaves the game alone. A **Find and play soccer** search also walks, but its root is the soccer goal.
+
+## Watching Wander
+
+MuJoCo opens above the living room. Studio shows the world through the duck's head camera. Head motion alone can change the preview. Check the **Wander** run for the `wander` operation under optional resources. It pauses when another task owns the head or legs.
+
+**Wander** and **Find ball** read `duck.depth`, the 8×8 time-of-flight grid. The controller turns toward open space and checks for clear depth and visible floor before walking. It keeps sweeping in one direction when blocked and stops after 20 seconds without forward progress. A depth failure also stops movement.
 
 ## When the duck moves without a run
 
@@ -83,7 +134,7 @@ The 13 native expressions play with a synchronized beak and voice. **Devastated*
 
 Once the controller reports ready, speak directly to the laptop. Each voiced expression borrows `audio.output` from `voice_session_live` while the simulator plays the call. The session keeps listening, discards queued speech and ignores speech audio generated during the loan. New speech can play once the expression finishes. Silent movements such as walking and hopping leave speech uninterrupted.
 
-Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [expressive prompt set](../src/behavior_controllers/behaviors/helpers/voice/prompts/expressive) encourages a fitting reaction and reserves tricks and travel for explicit requests. The 26 available actions use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
+Try “I just won my first race!”, “Do a cheer” or “Show me a little hop.” Watch the behavior trace for delegated actions. The [expressive prompt set](../src/behavior_controllers/behaviors/helpers/voice/prompts/expressive) encourages a fitting reaction and reserves tricks and travel for explicit requests. Voice tools use the same descriptions as Studio. The model receives audio and tool results without camera or depth input.
 
 If the duck cannot hear you, check `pactl info` on the adapter host. A default source of `auto_null.monitor` indicates a dummy device. Select a working microphone and output before launching.
 
@@ -95,7 +146,7 @@ Keep the robot, scene, sensor sources and conversational endpoint independently 
 | --- | --- | --- |
 | Conversation | `voice_session_live` reads ordered `audio.input` and writes `stream_audio` | The adapter supplies laptop audio. A hardware deployment can bind another provider to these interfaces. |
 | Expression sounds | Native expressions borrow `audio.output` for the full timeline. | Keep the shared speaker claim when routing native calls to a hardware speaker that also plays conversation. |
-| Vision and range | Shared `camera.rgb` frames and a separate timestamped range stream | Publish the rendered or physical camera through the same image contract. Preserve zone validity, units, capture times and sensor pose on depth frames. Keep overhead simulator coordinates outside the planner. |
+| Vision and range | `camera.rgb` and `camera.ball` supply frames and local sightings. Wander reads ToF inside the adapter. | For other depth behaviors, expose timestamped ranges with zone validity, units and sensor pose. |
 | Named destinations | `base.pose` with `localized-pose2d.v1` and `navigate_to` with `map-pose2d.v1` | Supply localization, map identity, path following, obstacle checks, loss handling and cancellation. Claim the same legs as walking and tricks. |
 | Decisions | [Voice delegations and named places](turtlebot3.md) | Enable only behaviors whose dependencies the current profile satisfies. The planner requests a destination or reaction. The adapter owns continuous motion and stopping. |
 
@@ -122,7 +173,7 @@ Inspect `GET /api/v1/state` for the current policy, velocity request, applied ve
 
 ## Offline Explorer
 
-The [saved inventory](../profiles/microduck/companion.manifest.json) includes the duck's operations and state stream as well as laptop audio. Offline export opens no devices and needs no API key.
+The [saved inventory](../profiles/microduck/companion.manifest.json) includes the duck's operations, state stream, camera, ball sightings and laptop audio. Offline export opens no devices and needs no API key.
 
 ```bash
 uv run --locked python scripts/render_behavior_diagram.py microduck/companion

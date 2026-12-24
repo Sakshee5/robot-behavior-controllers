@@ -21,6 +21,24 @@ class Observation:
         return selector.event == self.event and selector.source in ("", self.source)
 
 
+@dataclass(frozen=True)
+class Activity:
+    """Read-only lifecycle facts. They cannot trigger a second execution."""
+    event: str
+    name: str
+    run_id: str
+    root_id: str
+    origin: str
+    authority: str
+    at: float
+    status: str = ""
+    reason: str = ""
+    notice: str = ""
+    speech: str = "silent"
+    cancelled_by: str = ""
+    cancel_authority: str = ""
+
+
 class EventDispatcher:
     def __init__(self, runtime):
         self.runtime = runtime
@@ -31,6 +49,23 @@ class EventDispatcher:
             for trigger in entry.spec.activation.triggers:
                 if trigger.kind == "event":
                     self.subscriptions.append((name, trigger))
+
+    def activity(self, run, event):
+        if run.spec.launch:
+            return
+        comm = run.spec.communication
+        notice = comm.activity_notice
+        if not notice and run.authority == "background" and not run.parent:
+            notice = run.spec.description
+        fact = Activity(
+            event, run.name, run.id, run.root_id, run.origin["origin"], run.authority, self.runtime.clock(),
+            status=run.outcome or "", reason=run.fields.get("reason", ""), notice=notice, speech=comm.speech,
+            cancelled_by=run.cancellation.get("cancelled_by", ""),
+            cancel_authority=run.cancellation.get("cancel_authority", ""),
+        )
+        for observer in self.runtime.active.values():
+            if observer.spec.communication.controls_runs and observer.live and not observer.paused:
+                observer.activities.append(fact)
 
     def publish(self, run, event, payload, observed_at=None):
         if len(self.events) >= 1024:
@@ -98,5 +133,5 @@ class EventDispatcher:
 
     def start(self, name, observation):
         self.runtime.spawn(name, observation.payload, "event", event_path=observation.path,
-                           origin={"source_run_id": observation.source_run_id,
+                           origin={"origin": observation.source, "source_run_id": observation.source_run_id,
                                    "trigger_event": observation.event})

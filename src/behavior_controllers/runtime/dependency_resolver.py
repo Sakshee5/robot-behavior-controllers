@@ -15,7 +15,7 @@ from ..adapters.discovery import visualizations
 from ..scheduling.sleep import SleepWindow
 from ..schema.behavior import Behavior, Configuration
 from ..schema.resources import ResolvedInterrupt, ResolvedResources
-from ..schema.triggers import CHILD, EXPLICIT
+from ..schema.triggers import CHILD, EXPLICIT, on_event
 from .handler import Lender
 from .validation import (
     child_names,
@@ -176,6 +176,10 @@ def resolve_loans(entries, loans, catalog):
             raise ValueError(f"{prefix}: no shared write claim")
         validate_exit_claims(lender, entries, catalog, shared, f"{prefix}: lender")
         lender.resources.lends_to[loan.borrower] = sorted(shared)
+        if type(loan.background) is not bool:
+            raise ValueError(f"{prefix}: expected a boolean background permission")
+        if loan.background:
+            lender.resources.background_borrowers.append(loan.borrower)
         borrower.resources.borrows_from[loan.lender] = sorted(shared)
 
 
@@ -257,8 +261,36 @@ def resolve_arguments(entry, entries):
         entry.spec = replace(spec, interface=replace(spec.interface, arguments=arguments))
 
 
-def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loans=(), interrupts=(), settings=None):
+def route_reactions(catalog, reactions, names, delegations):
+    """Compile profile choices before graph validation. Leave shared declarations untouched."""
+    catalog = dict(catalog)
+    seen = set()
+    for rule in reactions:
+        key = (rule.source, rule.event, rule.target)
+        if key in seen or not {rule.source, rule.target} <= names & catalog.keys():
+            raise ValueError(f"Invalid or duplicate reaction {key}")
+        seen.add(key)
+        target = catalog[rule.target]
+        trigger = on_event(rule.event, source=rule.source)
+        triggers = target.activation.triggers
+        if any(t.kind == "event" and t.event == rule.event and t.source in ("", rule.source) for t in triggers):
+            raise ValueError(f"Duplicate event routing for {key}")
+        if rule.policy == "direct":
+            catalog[rule.target] = replace(target, activation=replace(target.activation, triggers=(*triggers, trigger)))
+        elif rule.policy == "autonomy" and ("autonomy", rule.target) in delegations and "autonomy" in names & catalog.keys():
+            service = catalog["autonomy"]
+            comm = service.communication
+            routes = {**comm.routes, rule.target: (*comm.routes.get(rule.target, ()), trigger)}
+            listeners = tuple(dict.fromkeys((*comm.listens, trigger)))
+            catalog["autonomy"] = replace(service, communication=replace(comm, listens=listeners, routes=routes))
+        else:
+            raise ValueError(f"Missing policy service or autonomy delegation for {key}")
+    return catalog
+
+
+def resolve(robot, names, catalog, adapters, checks=None, *, reactions=(), delegations=(), loans=(), interrupts=(), settings=None):
     names = set(names)
+    catalog = route_reactions(catalog, reactions, names, delegations)
     if settings is None:
         settings = {}
     if not isinstance(settings, dict) or settings.keys() - names:
@@ -414,6 +446,8 @@ def resolve(robot, names, catalog, adapters, checks=None, *, delegations=(), loa
         raise ValueError("Only one behavior can control device rest")
     for entry in entries.values():
         execution = entry.spec.execution
+        if execution.handler:
+            execution.handler.validate_plan(entry, plan)
         # Device rest closes and restarts a service handler. A composition can
         # leave a child operating the device while its parent is paused.
         if (rest_controllers and entry.spec.launch and not execution.continue_during_rest

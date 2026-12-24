@@ -20,7 +20,7 @@ def plan_from_profile(deployment: Profile, providers, model=None, *, catalog=Non
     """Use the same profile settings for live and offline providers."""
     plan, factory = plan_for(
         deployment.robot, deployment.names, providers, model,
-        delegations=deployment.delegations, loans=deployment.loans, interrupts=deployment.interrupts,
+        reactions=deployment.reactions, delegations=deployment.delegations, loans=deployment.loans, interrupts=deployment.interrupts,
         settings=deployment.settings, catalog=catalog, checks=checks,
     )
     plan.config = deployment.config
@@ -30,7 +30,7 @@ def plan_from_profile(deployment: Profile, providers, model=None, *, catalog=Non
     return plan, factory
 
 
-def plan_for(robot, names, providers, model=None, *, delegations=(), loans=(), interrupts=(), settings=None,
+def plan_for(robot, names, providers, model=None, *, reactions=(), delegations=(), loans=(), interrupts=(), settings=None,
              catalog=None, checks=None):
     """An explicit catalog is self-contained. Only the default path imports shipped behaviors."""
     factory = None
@@ -45,6 +45,6 @@ def plan_for(robot, names, providers, model=None, *, delegations=(), loans=(), i
             return True
 
         checks = {"model": check_model, **(checks or {})}
-    plan = resolve(robot, names, catalog, providers, checks, delegations=delegations, loans=loans,
+    plan = resolve(robot, names, catalog, providers, checks, reactions=reactions, delegations=delegations, loans=loans,
                    interrupts=interrupts, settings=settings)
     return plan, factory

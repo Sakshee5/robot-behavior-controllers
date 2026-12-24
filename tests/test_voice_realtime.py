@@ -93,6 +93,7 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Speak gruffly.", session["instructions"])
         self.assertIn("Choose one gesture.", session["instructions"])
         self.assertEqual(session["tools"], default["tools"])
+        self.assertNotIn("SpawnThinking", default["instructions"])
         self.assertIn("Atlas", session["instructions"])
         for name in ("interaction.md", "delegation.md"):
             cue = (PROMPT_SETS["expressive"] / name).read_text(encoding="utf8").strip()
@@ -142,7 +143,7 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.tools.speech.is_set())
         speaker = Mock()
         speaker.poll.return_value = {"queued_frames": 0, "available_frames": 2400}
-        self.playback.write(speaker)
+        self.playback.write(speaker, speaker.poll())
         self.socket.send_event("input_audio_buffer.speech_stopped")
         self.socket.send_event("input_audio_buffer.committed")
         await self.until(lambda: len(sent) == 3)
@@ -162,12 +163,12 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         self.socket.send_event("response.output_audio.delta", item_id="speech", content_index=0,
                                delta=base64.b64encode(pcm).decode())
         await self.until(lambda: self.playback.frames)
-        self.playback.write(speaker)
+        self.playback.write(speaker, speaker.poll())
         self.assertEqual(len(speaker.append.call_args.args[0]), 480)
         speaker.poll.return_value["queued_frames"] = 240
         self.socket.send_event("input_audio_buffer.speech_started")
         await self.until(self.playback.interrupted.is_set)
-        self.playback.write(speaker)
+        self.playback.write(speaker, speaker.poll())
         await self.until(lambda: len(sent) == 6)
         self.assertEqual(sent[5], {"type": "conversation.item.truncate", "item_id": "speech",
                                    "content_index": 0, "audio_end_ms": 10})
@@ -188,20 +189,20 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         speaker.poll.return_value = state
         for item, size in (("first", 241), ("first", 240), ("second", 240)):
             self.playback.append({"item_id": item, "content_index": 0}, bytes(2 * size))
-        self.playback.write(speaker)
+        self.playback.write(speaker, speaker.poll())
         self.assertEqual(len(speaker.append.call_args.args[0]), 360)
         self.assertEqual(self.playback.frames, 360)
         state.update(available_frames=0, queued_frames=360)
-        self.playback.write(speaker)
+        self.playback.write(speaker, speaker.poll())
         speaker.append.assert_called_once()
         state.update(available_frames=360, queued_frames=0)
-        self.playback.write(speaker)
+        self.playback.write(speaker, speaker.poll())
         self.assertEqual(len(speaker.append.call_args.args[0]), 120)
         state.update(queued_frames=120)
-        self.playback.write(speaker)
+        self.playback.write(speaker, speaker.poll())
         self.assertEqual(speaker.append.call_count, 2)
         self.playback.interrupt()
-        self.playback.write(speaker)
+        self.playback.write(speaker, speaker.poll())
         self.assertEqual(self.playback.frames, 0)
         truncations = [self.playback.truncations.get_nowait() for _ in range(2)]
         self.assertEqual({t["item_id"]: t["audio_end_ms"] for t in truncations}, {"first": 15, "second": 0})

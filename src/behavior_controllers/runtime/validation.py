@@ -25,7 +25,7 @@ def describe(value, *, field_name=None):
         return value.__name__ if value is not None else None
     if isinstance(value, Presentation):
         return {key: item for key, item in vars(value).items() if item is not None}
-    if field_name == "inputs":
+    if field_name in ("inputs", "routes"):
         return {k: describe(v) for k, v in value.items()}
     if is_dataclass(value):
         return {f.name: describe(getattr(value, f.name), field_name=f.name) for f in fields(value)}
@@ -292,6 +292,8 @@ def validate_spec(spec, catalog):
         validate_payload(spec.interface.arguments, {}, defaults=True)
     elif timeouts.ready_s is not None or communication.provides:
         raise ValueError("Live producers and readiness require launch")
+    if not isinstance(communication.activity_notice, str) or communication.speech not in ("silent", "optional"):
+        raise ValueError("Expected an activity notice and a valid speech policy")
     if type(communication.controls_runs) is not bool or (communication.controls_runs and not spec.launch):
         raise ValueError("Only launch services can declare controls_runs=True")
     if communication.listens and (not execution.handler or execution.type != "ongoing"):

@@ -110,6 +110,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(rt.resources.snapshot())
         if path == "/api/v1/state":
             rt.tick()
+            brain = rt.by_name("autonomy")
             try:
                 status = rt.action_status(parse_qs(url.query).get("pose") != ["0"])
             except BehaviorFailure as exc:
@@ -124,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
                     "sleep_enabled": rt.sleep.window.enabled,
                     "temporary_wake": rt.sleep.override_until is not None,
                     "reminder_notices": rt.notices,
+                    **({"autonomy": brain.handler.output} if brain and brain.live and not brain.paused
+                       and brain.spec.communication.provides == "autonomy.v1" else {}),
                     "resources": rt.resources.snapshot(),
                     "active": [r.receipt() for r in rt.active.values()],
                     "history": [
@@ -136,12 +139,16 @@ class Handler(BaseHTTPRequestHandler):
                                 "category",
                                 "run_id",
                                 "status",
+                                "origin",
+                                "authority",
+                                "cancelled_by",
+                                "cancel_authority",
                                 "parent_run_id",
                                 "trigger",
                                 "source_run_id",
                                 "trigger_event",
                                 "call_id",
-                                "requested",
+                                "initiated_by",
                                 "events",
                                 "event_ms",
                                 "started_at_unix",
@@ -177,8 +184,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise TypeError("Expected JSON object")
             rt = self.server.runtime
+            source = "studio" if self.headers.get("X-Client") == "studio" else "api"
             if self.path == "/api/v1/actions/run_behavior":
-                receipt = rt.start(body["name"], body.get("arguments"))
+                receipt = rt.start(body["name"], body.get("arguments"), source=source)
             elif self.path == "/api/v1/actions/activity":
                 if rt.can_trigger_actions:
                     rt.sleep.activity()
@@ -186,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/v1/actions/wake_up":
                 receipt = rt.rest.wake()
             elif self.path == "/api/v1/actions/cancel_run":
-                receipt = rt.cancel(body["run_id"])
+                receipt = rt.cancel(body["run_id"], by=source)
             else:
                 return self.send_data({"error": "Unknown action"}, status=404)
             self.send_data(receipt)

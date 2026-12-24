@@ -81,7 +81,7 @@ class DelegationTests(unittest.TestCase):
             tools = rt.by_name("planner").handler.tools
             variant, = tools.definitions["run_behavior"]["parameters"]["anyOf"]
             self.assertEqual(set(variant["properties"]), {"name", "arguments", "wait_for_completion"})
-            self.assertEqual(set(tools.definitions["cancel_run"]["parameters"]["properties"]), {"run_id"})
+            self.assertEqual(set(tools.definitions["cancel_run"]["parameters"]["properties"]), {"run_id", "name"})
             session = session_start(tools, 24000)["session"]
             self.assertIn("count_bins", session["instructions"])
             self.assertIn(COUNT.description, json.dumps(session["delegation"]))
@@ -109,7 +109,7 @@ class DelegationTests(unittest.TestCase):
             early = call("early", name="count_bins")["early"]
             self.assertEqual(early["status"], "RUNNING")
             self.assertEqual(early["trigger"], "delegated")
-            self.assertTrue(rt.get(early["run_id"])["requested"])
+            self.assertTrue(rt.get(early["run_id"])["authority"] == "explicit")
             bad_stop = call("bad-stop", "cancel_run", run_id=early["run_id"], unexpected=True)
             self.assertEqual(bad_stop["bad-stop"]["status"], "FAILED")
             self.assertEqual(rt.get(early["run_id"])["status"], "RUNNING")

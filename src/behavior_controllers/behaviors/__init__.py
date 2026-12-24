@@ -3,6 +3,7 @@ from pathlib import Path
 
 from . import (
     acknowledge,
+    autonomy,
     blink,
     cancel_reminder,
     capture_frame,
@@ -32,6 +33,7 @@ from . import (
     set_reminder,
     shy,
     sit,
+    soccer,
     spin,
     stand,
     voice_session_live,
@@ -43,6 +45,7 @@ CATALOG = {
     spec.name: spec
     for spec in (
         acknowledge.SPEC,
+        autonomy.SPEC,
         capture_frame.SPEC,
         *dance.SPECS,
         detect_objects.SPEC,
@@ -63,6 +66,7 @@ CATALOG = {
         excited.SPEC,
         shy.SPEC,
         sit.SPEC,
+        *soccer.SPECS,
         spin.SPEC,
         droop.SPEC,
         *duck_moves.SPECS,

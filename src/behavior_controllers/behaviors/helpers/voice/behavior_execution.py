@@ -1,6 +1,7 @@
 """The network thread stages calls. Only the controller thread requests robot work."""
 
 import json
+from collections import deque
 from dataclasses import dataclass
 from queue import Empty, Queue
 from threading import Event
@@ -33,6 +34,9 @@ class BehaviorExecution:
         self.replies = Queue(maxsize=256)
         self.watching = {}
         self.speech = Event()
+        # Network callbacks never mutate a run. Drain bounded diagnostics on
+        # the controller thread without storing speech, arguments or results.
+        self.progress = deque(maxlen=32)
 
     @staticmethod
     def parse_call(item):
@@ -75,24 +79,46 @@ class BehaviorExecution:
         if name == "run_behavior":
             if self.behavior_field:
                 values = values[self.behavior_field]
-            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=True)
+            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], authority="explicit")
             self.watching[call["call_id"]] = Invocation(ticket, values.get("wait_for_completion", False))
             return None
         if name == "list_active_runs":
             runs = [self.summary(receipt) for receipt in self.ctx.active_runs()]
             return {"status": "SUCCESS", "result": {"runs": runs}}
-        action = self.ctx.cancel_run if name == "cancel_run" else self.ctx.get_run
-        receipt = action(values["run_id"])
+        if name == "cancel_run":
+            if len(values) != 1:
+                raise ValueError("Specify exactly one run_id or behavior name")
+            if "name" in values:
+                matches = [r for r in self.ctx.active_runs() if r["name"] == values["name"]]
+                if len(matches) != 1:
+                    raise ValueError("No unique active match. Use list_active_runs and choose a run_id.")
+                run_id = matches[0]["run_id"]
+            else:
+                run_id = values["run_id"]
+            receipt = self.ctx.cancel_run(run_id, authority="explicit")
+        else:
+            receipt = self.ctx.get_run(values["run_id"])
         return self.summary(receipt)
 
     def summary(self, receipt):
-        keys = ("run_id", "name", "phase", "suspension_reason", "status", "reason", "trigger", "reused")
+        keys = ("run_id", "name", "phase", "suspension_reason", "status", "reason", "trigger", "origin",
+                "authority", "reused", "operation_active")
         # Operator visibility does not expose non-delegated payloads such as camera frames.
         if receipt.get("name") in self.command_names or "name" not in receipt:
             keys += ("detail", "result", "cause")
         return {key: receipt[key] for key in keys if key in receipt}
 
+    def record_result(self, tool, result):
+        action = "Stop" if tool == "cancel_run" else "Run" if tool == "run_behavior" else "Check"
+        target = result.get("name", "request").replace("_", " ")
+        status = result["status"].lower()
+        if result.get("operation_active") is False:
+            status = "waiting for resources or posture"
+        self.ctx.record(f"voice:{action} {target} · {status}")
+
     def service(self):
+        while self.progress:
+            self.ctx.record("voice:" + self.progress.popleft())
         outputs = []
         for call_id, invocation in tuple(self.watching.items()):
             receipt = invocation.ticket.receipt()
@@ -103,6 +129,7 @@ class BehaviorExecution:
                 continue
             if not running or (receipt.get("reused") and not invocation.wait):
                 del self.watching[call_id]
+            self.record_result("run_behavior", receipt)
             # Send exactly one tool result. The other update is a notice so
             # a waiting caller can still inspect or stop work by its run ID.
             if (running and invocation.wait) or (invocation.started and not invocation.wait):
@@ -121,6 +148,7 @@ class BehaviorExecution:
             except (TypeError, ValueError) as exc:
                 result = {"status": "FAILED", "detail": str(exc)}
             if result is not None:
+                self.record_result(call["name"], result)
                 outputs.append((call["call_id"], result))
         if outputs:
             self.send_results(outputs)

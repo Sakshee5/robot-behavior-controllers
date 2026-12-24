@@ -5,6 +5,7 @@ from time import time
 from uuid import uuid4
 
 from ..schema.lifecycle import FailureCategory, Outcome, Phase
+from .requests import Authority
 
 
 class BehaviorRun:
@@ -23,6 +24,9 @@ class BehaviorRun:
         self.child_ids = deque(maxlen=128)
         self.events = deque(maxlen=64)
         self.inbox = deque(maxlen=64)
+        self.activities = deque(maxlen=128)
+        self.announced = False
+        self.cancellation = {}
         self.origin = {}
         self.fields = {}
         self.outcome = self.phase = self.cancel_reason = None
@@ -42,8 +46,8 @@ class BehaviorRun:
         self.transition(Phase.VALIDATING)
 
     @property
-    def requested(self):
-        return self.trigger == "explicit" or (self.trigger == "delegated" and self.origin.get("requested", False))
+    def authority(self):
+        return self.origin["authority"]
 
     @property
     def suspension_reason(self):
@@ -67,6 +71,7 @@ class BehaviorRun:
 
     def close_handler(self):
         self.inbox.clear()
+        self.activities.clear()
         if not self.closed:
             self.closed = True
             return self.handler.close()
@@ -75,14 +80,25 @@ class BehaviorRun:
         elapsed_ms = round((self.runtime.clock() - self.started_at) * 1000)
         self.events.append((event, elapsed_ms))
 
+    def announce(self):
+        if not self.spec.launch:
+            self.announced = True
+            self.runtime.events.activity(self, "started")
+
     def transition(self, phase):
         if self.phase != phase:
             self.phase = phase
             self.record(phase.value.lower())
+            if self.announced and phase in (Phase.RUNNING, Phase.SUSPENDED):
+                self.runtime.events.activity(self, "resumed" if phase == Phase.RUNNING else "paused")
+            if phase == Phase.TERMINATED and (self.announced or self.child_ids or self.cancel_reason):
+                self.runtime.events.activity(self, "ended")
 
-    def cancel(self, reason="cancelled"):
+    def cancel(self, reason="cancelled", *, by="controller", authority=Authority.AUTOMATIC):
         if self.phase not in (Phase.FINALIZING, Phase.RECOVERING, Phase.TERMINATED):
-            self.cancel_reason = self.cancel_reason or reason
+            if not self.cancel_reason:
+                self.cancel_reason = reason
+                self.cancellation = {"cancelled_by": by, "cancel_authority": Authority(authority)}
 
     def fail(self, exc, category):
         cause = getattr(exc, "cause", None)
@@ -112,9 +128,13 @@ class BehaviorRun:
             child_run_ids=list(self.child_ids),
             trigger=self.trigger,
             **self.origin,
+            **self.cancellation,
             phase=self.phase,
             **({"suspension_reason": self.suspension_reason} if self.phase == Phase.SUSPENDED else {}),
             resources=self.runtime.resources.for_run(self),
+            **({"operation_active": bool(self.optional_handles)}
+               if self.phase == Phase.RUNNING and self.entry.resources.optional
+               and not self.entry.resources.required_writes() else {}),
             **({"paused": True} if self.paused else {}),
             status=self.outcome if self.phase == Phase.TERMINATED else "RUNNING",
             started_at_unix=self.started_at_unix,

@@ -8,7 +8,7 @@ class Rest(BehaviorHandler):
             self.manual = self.ctx.booting_asleep and not self.ctx.sleep.in_window()
             if self.ctx.trigger != "event" or not (self.manual or self.ctx.sleep.due()) or "duration_s" in arguments:
                 raise ValueError("Sleep is controlled by the bedtime schedule")
-        elif not self.ctx.requested or "duration_s" not in arguments:
+        elif self.ctx.authority != "explicit" or "duration_s" not in arguments:
             raise ValueError("A nap requires an explicit or delegated request and a duration")
         self.duration = arguments.get("duration_s")
         self.ctx.set_rest_reason(self.mode)

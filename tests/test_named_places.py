@@ -235,7 +235,7 @@ class PlacesTests(unittest.TestCase):
         ticket = ctx.request("return_home", {}, "notice")
         self.rt.tick()
         self.assertEqual(ticket.receipt()["reason"], "resource_busy")
-        self.assertFalse(ticket.receipt()["requested"])
+        self.assertFalse(ticket.receipt()["authority"] == "explicit")
         self.assertEqual(self.rt.get(patrol["run_id"])["phase"], "RUNNING")
         self.handle.cancel.assert_not_called()
 

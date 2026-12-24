@@ -32,6 +32,11 @@ class BehaviorHandler:
 
     output: object
 
+    @staticmethod
+    def validate_plan(entry, plan):
+        """Check cross-behavior settings once all dependencies and permissions are resolved."""
+
+
     def __init__(self, context, spec):
         self.ctx = context
         self.configuration = deepcopy(spec.configuration.values)

@@ -19,7 +19,7 @@ class BehaviorContext:
         self.profile_name = runtime.plan.config
         self.name = run.spec.name
         self.trigger = run.trigger
-        self.requested = run.requested
+        self.authority = run.authority
         self.trigger_event = run.origin.get("trigger_event")
         self.model_factory = runtime.model_factory
         self.results = {}
@@ -93,6 +93,11 @@ class BehaviorContext:
         self._require_operator()
         return [run.receipt() for run in self.runtime.active.values() if not run.spec.launch and not run.parent]
 
+    def action_state(self):
+        """Read the same telemetry used to admit foreground actions."""
+        self._require_operator()
+        return self.runtime._read_state()
+
     def get_run(self, run_id):
         self._require_operator()
         try:
@@ -103,11 +108,17 @@ class BehaviorContext:
             raise ValueError("Choose an independent task")
         return deepcopy(receipt)
 
-    def cancel_run(self, run_id):
+    def cancel_run(self, run_id, *, authority="automatic", reason="cancelled"):
         receipt = self.get_run(run_id)
         if receipt["phase"] == Phase.TERMINATED:
             return receipt
-        return deepcopy(self.runtime.cancel(run_id))
+        return deepcopy(self.runtime.cancel(run_id, by=self.name, authority=authority, reason=reason))
+
+    def activities(self):
+        """Read all new run transitions, including actions that finished between polls."""
+        self._require_operator()
+        while self.run.activities:
+            yield self.run.activities.popleft()
 
     def observations(self):
         while self.run.inbox:
@@ -145,9 +156,9 @@ class BehaviorContext:
     def commands(self):
         return self.runtime.requests.commands(self.run)
 
-    def request(self, name, arguments, call_id, *, requested=False):
-        """Automatic requests cannot exercise user-only interruption and loan privileges."""
-        return self.runtime.requests.submit(self.run, name, arguments, call_id, requested=requested)
+    def request(self, name, arguments, call_id, *, authority="automatic"):
+        """Background tasks yield to explicit requests and cannot claim user privileges."""
+        return self.runtime.requests.submit(self.run, name, arguments, call_id, authority=authority)
 
     def available(self, name):
         """Whether a declared operation or stream has a compatible provider."""
@@ -201,6 +212,10 @@ class BehaviorContext:
     def resume(self):
         """Attempt to acquire this root's current requirements before restarting work."""
         lifecycle.resume(self.run)
+
+    def optional_error(self, name):
+        """Return the last optional operation failure until stop_optional resets it."""
+        return self.run.optional_errors.get(name)
 
     def has_optional(self, name):
         """Whether this run currently holds the entire optional operation."""

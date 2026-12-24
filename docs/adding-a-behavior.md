@@ -331,7 +331,7 @@ delegations:
     targets: [point_at_object]
 ```
 
-Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. This defaults to an automatic action. Pass `requested=True` only for a user request, such as a voice command. The controller checks the profile permission in either case. A lifecycle block at submission returns a failed ticket immediately. Queued tickets return `None` from `ticket.receipt()` until dispatch, when the controller rechecks permission. Blocked requests never replay after wake. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/helpers/voice/behavior_execution.py).
+Include all referenced behaviors in the profile. Submit a named request on the controller thread with `ticket = self.ctx.request(name, arguments, call_id)`. This defaults to an automatic action. Pass `authority="explicit"` for a human command and `authority="background"` for discretionary work that yields to foreground tasks. The controller checks profile permissions in every case. A lifecycle block at submission returns a failed ticket immediately. Queued tickets return `None` from `ticket.receipt()` until dispatch, when the controller rechecks permission. Blocked requests never replay after wake. The new root has independent claims, a source run ID and a call ID. Reusing a run preserves its original source and call ID. See [voice tools](../src/behavior_controllers/behaviors/helpers/voice/behavior_execution.py).
 
 ### Start a behavior after an idle period
 

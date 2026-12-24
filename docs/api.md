@@ -51,7 +51,9 @@ The [resolved resource section](behavior-contract.md#reading-a-resolved-behavior
 
 When `phase` is `SUSPENDED`, check `suspension_reason`. A `loan` resumes automatically after the last borrowed resource returns. A `voluntary` suspension holds no reservations and needs an explicit resume. Both keep `status: RUNNING` and the same run ID.
 
-For `trigger: delegated`, `requested` distinguishes a user command from an automatic service request. Both carry `source_run_id` and `call_id`. For `play_music` with `source: selection`, send a retained successful `search_music` run ID as `search_id` and a matching `item_id`. Repeat the search if the reference has expired.
+Each run reports `origin` (such as `studio`, `api`, a detector or a service) and `authority` (`explicit`, `automatic` or `background`). Children inherit these values and report their immediate caller as `initiated_by`. Delegated requests also carry `source_run_id` and `call_id`. Cancellation records `cancelled_by` and `cancel_authority`. The Studio client marks requests with `X-Client: studio` for attribution. Both HTTP clients have the same permissions.
+
+For `play_music` with `source: selection`, send a retained successful `search_music` run ID as `search_id` and a matching `item_id`. Repeat the search if the reference has expired.
 
 ### Migrating catalog clients
 

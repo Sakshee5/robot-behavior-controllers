@@ -7,6 +7,7 @@ class Loan:
 
     lender: str
     borrower: str
+    background: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -47,6 +48,7 @@ class ResolvedResources:
     required: dict[str, str] = field(default_factory=dict)
     optional: dict[str, dict[str, str]] = field(default_factory=dict)
     lends_to: dict[str, list[str]] = field(default_factory=dict)
+    background_borrowers: list[str] = field(default_factory=list)
     borrows_from: dict[str, list[str]] = field(default_factory=dict)
     interrupts: dict[str, ResolvedInterrupt] = field(default_factory=dict)
     interruptible_by: dict[str, ResolvedInterrupt] = field(default_factory=dict)

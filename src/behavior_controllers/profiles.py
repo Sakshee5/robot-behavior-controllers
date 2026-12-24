@@ -11,9 +11,18 @@ from .schema.resources import Interrupt, Loan
 
 
 @dataclass(frozen=True)
+class Reaction:
+    source: str
+    event: str
+    target: str
+    policy: str
+
+
+@dataclass(frozen=True)
 class Profile:
     robot: str
     names: tuple[str, ...]
+    reactions: tuple[Reaction, ...] = ()
     delegations: tuple[tuple[str, str], ...] = ()
     loans: tuple[Loan, ...] = ()
     interrupts: tuple[Interrupt, ...] = ()
@@ -37,19 +46,24 @@ def profile(path):
     data = yaml.safe_load(path.read_text(encoding="utf8"))
     if not isinstance(data, dict):
         raise ValueError("Expected a profile mapping with a behaviors list")
-    unknown = data.keys() - {"behaviors", "delegations", "loans", "interrupts", "sleep", "settings"}
+    unknown = data.keys() - {"behaviors", "reactions", "delegations", "loans", "interrupts", "sleep", "settings"}
     if unknown:
         raise ValueError(f"Unknown profile fields: {', '.join(sorted(map(str, unknown)))}")
     sleep = SleepWindow.parse(data.get("sleep", {}))
     names = _names(data.get("behaviors"))
+    reactions = []
+    for rule in _rules(data, "reactions", {"source", "event", "target", "policy"}):
+        if not all(isinstance(x, str) and x for x in rule.values()) or rule["policy"] not in ("direct", "autonomy"):
+            raise ValueError("Expected named reaction with direct or autonomy policy")
+        reactions.append(Reaction(**rule))
     delegations = [
         (rule["source"], target)
         for rule in _rules(data, "delegations", {"source", "targets"})
         for target in _names(rule["targets"])
     ]
     loans = [
-        Loan(rule["lender"], borrower)
-        for rule in _rules(data, "loans", {"lender", "borrower"})
+        Loan(rule["lender"], borrower, rule.get("background", False))
+        for rule in _rules(data, "loans", {"lender", "borrower"}, {"background"})
         for borrower in _names(rule["borrower"], single=True)
     ]
     interrupts = [
@@ -65,7 +79,7 @@ def profile(path):
         name not in names or not isinstance(values, dict) for name, values in settings.items()
     ):
         raise ValueError("Expected settings mapping enabled behaviors to configuration values")
-    return Profile(robot, tuple(sorted(names)), delegations=tuple(delegations), loans=tuple(loans),
+    return Profile(robot, tuple(sorted(names)), reactions=tuple(reactions), delegations=tuple(delegations), loans=tuple(loans),
                    interrupts=tuple(interrupts), sleep=sleep, config=path.stem, settings=settings)
 
 

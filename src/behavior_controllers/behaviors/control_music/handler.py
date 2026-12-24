@@ -14,7 +14,7 @@ class ControlMusic(BehaviorHandler):
         return self.command is not None and self.session.current is self.command
 
     def start(self):
-        if self.options["action"] == "resume" and not self.ctx.requested:
+        if self.options["action"] == "resume" and self.ctx.authority != "explicit":
             raise BehaviorFailure("resume_requires_request")
         self.pending = self.command(self.options)
 
