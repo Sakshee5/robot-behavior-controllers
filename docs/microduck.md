@@ -90,6 +90,12 @@ Enable `autonomy` in the profile and delegate only behaviors it may initiate. Gi
 - Use `groups` to share boredom, cooldown and human stops across related goals and steps. Set `boredom_s` and `cooldown_s` on the primary activity. `forget_s` controls decay during inactivity. `human_cancel_cooldown_s` defaults to 300. These timers live in the autonomy service and reset on restart.
 - See [decision routes and scheduled routines](communication.md#how-decisions-reach-the-controller) and [resource arbitration](lifecycle.md#which-behavior-gets-control).
 
+## Watching Wander
+
+MuJoCo opens above the living room. Studio shows the world through the duck's head camera. Head motion alone can change the preview. Check the **Wander** run for the `wander` operation under optional resources. It pauses when another task owns the head or legs.
+
+**Wander** and **Find ball** read `duck.depth`, the 8×8 time-of-flight grid. The controller turns toward open space and checks for clear depth and visible floor before walking. It keeps sweeping in one direction when blocked and stops after 20 seconds without forward progress. A depth failure also stops movement. The smaller soccer demo uses the color camera without the depth requirement.
+
 ## When the duck moves without a run
 
 Pollen's `robotd` balances at zero commanded velocity, looks around and yawns between requests. The policy label `walk` also means standing balance. Check the velocity and active runs before interpreting it as travel.

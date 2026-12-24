@@ -54,6 +54,7 @@ class MicroduckTests(TestCase):
                  "polite_bow", "kick_left", "kick_right", "ground_pick", "play_soccer", "find_ball", "find_and_play_soccer"}
         self.assertEqual(set(entries), moves | expressions |
                          {"walk", "voice_session_live", "detect_ball", "wander", "autonomy"})
+        self.assertEqual(entries["wander"].resources.required, {"duck.state": "read", "duck.depth": "read"})
         self.assertEqual(entries["wander"].resources.optional["wander"],
                          {"duck.head": "write", "duck.legs": "write"})
         self.assertEqual(entries["voice_session_live"].resources.lends_to,
@@ -64,7 +65,7 @@ class MicroduckTests(TestCase):
         for name in moves:
             claims = {"duck.head": "write", "duck.legs": "write"}
             if name in {"find_ball", "find_and_play_soccer"}:
-                claims["duck.state"] = "read"
+                claims.update({"duck.state": "read", "duck.depth": "read"})
             self.assertEqual(entries[name].resources.required, claims)
         self.assertEqual(set(entries["neutral"].resources.interrupts),
                          {"walk", "happy_hop", "play_soccer", "find_ball", "find_and_play_soccer"})
@@ -145,7 +146,12 @@ class MicroduckTests(TestCase):
     def test_telemetry_blocks_motion_before_acquisition_and_recovers(self, worker):
         plan, laptop = companion_fixture()
         duck = plan.providers["duck"]
-        duck.latest.side_effect = RuntimeError("state link lost")
+        def without_state(stream):
+            if stream == "duck.state":
+                raise RuntimeError("state link lost")
+            return 0, {}
+
+        duck.latest.side_effect = without_state
         with Runtime(plan, None) as rt:
             voice = rt.by_name("voice_session_live")
             motion = rt.start("walk")
@@ -310,7 +316,7 @@ class DuckContractTests(ProviderContract, TestCase):
     def test_interruption_waits_for_committed_hop_but_cancels_preparation(self, worker):
         plan, _ = companion_fixture()
         plan.providers["duck"] = self.make_provider()
-        with Runtime(plan, None) as rt:
+        with patch("microduck_adapter.depth.Depth.latest", return_value=(0, {})), Runtime(plan, None) as rt:
             robot = rt.sessions["duck"].current()
             first = rt.start("happy_hop")["run_id"]
             rt.cancel(first)

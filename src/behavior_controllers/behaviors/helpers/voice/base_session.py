@@ -2,7 +2,7 @@ from collections import deque
 
 from ....runtime.handler import BehaviorHandler
 from ....schema.lifecycle import BehaviorFailure
-from .audio import VoiceAudio
+from .audio import VoiceAudio, playback_room
 
 
 class VoiceSession(BehaviorHandler):
@@ -82,14 +82,15 @@ class VoiceSession(BehaviorHandler):
         if speaker_available:
             if self.operation is None:
                 self.operation = self.ctx.start("stream_audio", {})
-            if self.ctx.finished(self.operation):
-                raise BehaviorFailure("voice_playback_stopped")
+            speaker_state = self.operation.poll()
+            if speaker_state["status"] != "running":
+                raise BehaviorFailure("voice_playback_stopped", speaker_state["status"])
         if not self.ctx.can_trigger_actions:
             return
         self.activity_notices(speaker_available)
         self.audio.receive(blocks)
         if speaker_available:
-            self.play_output()
+            self.play_output(speaker_state)
 
         if self.tools.speech.is_set():
             self.tools.speech.clear()
@@ -132,8 +133,8 @@ class VoiceSession(BehaviorHandler):
                 status=fact.status, reason=fact.reason, cancelled_by=fact.cancelled_by,
             ))
 
-    def play_output(self):
-        samples = self.audio.take_output()
+    def play_output(self, speaker_state):
+        samples = self.audio.take_output(playback_room(speaker_state, self.audio.speaker_rate))
         if samples is not None:
             # Keep spontaneous gestures out of the middle of a spoken reply.
             self.ctx.sleep.last_activity = self.ctx.clock()

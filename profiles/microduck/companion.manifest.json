@@ -11,7 +11,8 @@
         "duck.head",
         "duck.legs",
         "audio.output",
-        "duck.state"
+        "duck.state",
+        "duck.depth"
       ],
       "streams": {
         "duck.state": {
@@ -20,6 +21,12 @@
           "required_for_actions": true,
           "claims": {
             "duck.state": "read"
+          }
+        },
+        "duck.depth": {
+          "output": "tof-grid.v1",
+          "claims": {
+            "duck.depth": "read"
           }
         }
       },

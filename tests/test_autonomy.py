@@ -72,6 +72,7 @@ class PolicyTests(TestCase):
         for deadline in (12, 14):
             with self.subTest(deadline=deadline):
                 plan = self.scheduled_companion("walk", deadline)
+                plan.robot = "routine_fixture"
                 now = 0
                 duck = plan.providers["duck"]
                 duck.start.return_value.poll.return_value = {"status": "running"}
@@ -306,6 +307,25 @@ class AutonomyTests(TestCase):
         self.tick(count=4)
         self.assertEqual(self.brain.active.get(game.id), "play_soccer")
         self.assertFalse(self.brain.suppressed)
+
+    def test_live_speech_respects_available_frames_and_preserves_the_tail(self):
+        voice = self.rt.by_name("voice_session_live").handler
+        self.tick()
+        speaker = voice.operation
+        # A six-second burst exceeds the real adapter's five-second capacity.
+        voice.audio.play(bytes((24000 * 6 + 1) * 2))
+        speaker.poll.return_value = dict(status="running", available_frames=0, queued_frames=120000)
+        self.tick()
+        speaker.append.assert_not_called()
+        speaker.poll.return_value = dict(status="running", available_frames=321, queued_frames=0)
+        self.tick()
+        self.assertEqual(len(speaker.append.call_args.args[0]), 321)
+        speaker.poll.return_value.update(available_frames=120000)
+        self.tick(count=13)
+        chunks = [c.args[0] for c in speaker.append.call_args_list]
+        self.assertEqual(sum(map(len, chunks)), 24000 * 6)
+        self.assertLessEqual(max(map(len, chunks)), 12000)
+        self.assertTrue(self.rt.ready)
 
     def test_voice_command_wins_on_the_same_tick_as_an_idle_choice(self):
         self.brain.rng.seed(5)  # Would otherwise start a committed chirp.

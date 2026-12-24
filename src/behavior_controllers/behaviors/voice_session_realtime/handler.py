@@ -10,8 +10,8 @@ class RealtimeSession(VoiceSession):
         self.playback = Playback(self.audio)
         return RealtimeWorker(self.audio, self.tools, self.configuration["model"], self.playback)
 
-    def play_output(self):
-        self.playback.write(self.operation)
+    def play_output(self, speaker_state):
+        self.playback.write(self.operation, speaker_state)
 
     def suspend(self, resources):
         self.audio.set_playback(False)

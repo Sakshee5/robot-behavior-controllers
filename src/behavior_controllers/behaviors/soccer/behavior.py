@@ -19,6 +19,7 @@ from ..helpers.playback import playback
 
 FRESH_S = 0.5
 STATE = stream("duck.state", "microduck-state.v1")
+DEPTH = stream("duck.depth", "tof-grid.v1")
 
 
 def can_move(ctx):
@@ -176,7 +177,7 @@ SPECS = (
         execution=Execution(handler=FindBall),
         activation=Activation(triggers=(EXPLICIT, CHILD)),
         dependencies=Dependencies(services=(ready("detect_ball", "ball-visibility.v1"),),
-                                  operations=(playback("wander"),), streams=(STATE,)),
+                                  operations=(playback("wander"),), streams=(STATE, DEPTH)),
         configuration=settings(dwell_s=seconds(0.35)),
         interface=Interface(result={"type": "object", "required": ["found"],
                                     "properties": {"found": {"const": True}}}),
@@ -202,9 +203,9 @@ SPECS = (
     Behavior(
         name="wander",
         communication=Communication(activity_notice="Exploring locally, without a specific destination."),
-        description="Explore locally until cancelled. No search result. Use a bounded search for a specific object.",
+        description="Walk short stretches and turn using head depth. Stop if blocked for 20 seconds or cancelled. No search result. Use a bounded search for a specific object.",
         execution=Execution(type="ongoing", handler=Wander),
-        dependencies=Dependencies(streams=(STATE,), operations=(playback("wander", acquisition="optional"),)),
+        dependencies=Dependencies(streams=(STATE, DEPTH), operations=(playback("wander", acquisition="optional"),)),
         interface=Interface(failures={"wander_failed": "Wander stopped. Check depth and robot state."}),
         presentation=Presentation(group="Motion", icon="search"),
     ),
