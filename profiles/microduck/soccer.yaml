@@ -1,0 +1,13 @@
+behaviors:
+  - detect_ball
+  - play_soccer
+  - walk
+  - sit
+  - stand
+  - neutral
+  - kick_left
+  - kick_right
+
+interrupts:
+  - requester: neutral
+    owner: [walk, play_soccer]

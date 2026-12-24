@@ -1,0 +1,130 @@
+{
+  "protocol": 1,
+  "robot_id": "microduck",
+  "config": "soccer",
+  "providers": [
+    {
+      "version": 1,
+      "robot_id": "microduck",
+      "provider": "duck",
+      "resources": [
+        "duck.head",
+        "duck.legs",
+        "audio.output",
+        "duck.state"
+      ],
+      "streams": {
+        "duck.state": {
+          "output": "microduck-state.v1",
+          "role": "state",
+          "required_for_actions": true,
+          "claims": {
+            "duck.state": "read"
+          }
+        }
+      },
+      "operations": {
+        "walk": {
+          "input": "walk.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.legs": "write"
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "forward",
+                  "turn_left",
+                  "turn_right"
+                ],
+                "default": "forward"
+              },
+              "duration_s": {
+                "title": "Duration (seconds)",
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 8,
+                "default": 3
+              }
+            }
+          }
+        },
+        "sit": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "stand": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "neutral": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "kick_left": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "kick_right": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        },
+        "play_soccer": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "duck.head": "write",
+            "duck.legs": "write"
+          }
+        }
+      }
+    },
+    {
+      "version": 1,
+      "robot_id": "microduck",
+      "provider": "camera",
+      "resources": [
+        "camera.rgb"
+      ],
+      "streams": {
+        "camera.rgb": {
+          "output": "bgr8.v1",
+          "claims": {
+            "camera.rgb": "read"
+          }
+        },
+        "camera.ball": {
+          "output": "ball-sighting.v1",
+          "claims": {
+            "camera.rgb": "read"
+          }
+        }
+      },
+      "operations": {}
+    }
+  ]
+}

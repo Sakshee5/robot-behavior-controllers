@@ -2,7 +2,43 @@
 
 The [companion profile](../profiles/microduck/companion.yaml) runs Microduck in Pollen's local MuJoCo simulation with its pretrained policies and six community policies. Request actions by voice, in Studio or through the HTTP API.
 
-## Run
+## Play soccer in the apartment
+
+The `soccer` profile uses a simulated head camera and a movable purple ball. It runs without
+voice, a microphone, or an API key. Install the adapter's GStreamer dependencies first.
+In WSL, start the apartment and leave this terminal open.
+
+```bash
+bash ~/microduck_adapter/studio.sh soccer --adapter-only
+```
+
+After `READY microduck/soccer`, start the controller from this checkout in PowerShell.
+
+```powershell
+uv run --locked behaviors serve microduck/soccer
+```
+
+Open [Studio](http://127.0.0.1:8765/) to see the head camera and behavior trace. The duck
+starts playing as soon as the controller is running and the ball stays in view for 0.35 seconds.
+With both checkouts in Linux, run `bash ~/microduck_adapter/studio.sh soccer` from the
+controller directory.
+
+- `detect_ball` reads Pollen's `media.ball` observations. One sighting emits one
+  `ball_detected` event. Three seconds of observed absence rearm automatic play.
+- `play_soccer` reserves the head and legs. Pollen's controller tracks the ball, aligns
+  a foot and attempts one kick. A successful run confirms a kick and recovery to standing.
+  Check the viewer for ball movement. The sensor stream cannot confirm contact.
+- **Neutral** interrupts the approach. A kick already underway finishes first.
+  Use **Play soccer** to retry with the ball in view, or restart the simulator to reset it.
+- The game runs in the open living-room area. The adapter limits approach time and
+  displacement. Pollen's soccer mode has no obstacle avoidance. Supervise the simulation.
+  If the viewer slows physics down, prefix the WSL launch with `DUCK_SIM_VIEWER=0`.
+  The camera remains available in Studio.
+
+Stop the controller first, then the adapter with Ctrl+C. The original `companion`
+profile keeps its voice and expression controls and its original choice of scenes.
+
+## Run the voice companion
 
 Follow the [Microduck adapter setup](https://github.com/Sakshee5/microduck-adapter#setup) in Linux or WSL 2. Keep the [runtime](https://github.com/pollen-robotics/microduck) and [simulation assets](https://github.com/pollen-robotics/microduck_rl) beside the adapter. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file. The adapter supplies microphone and speaker audio through PulseAudio. WSLg routes these devices through Windows.
 
