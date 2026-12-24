@@ -46,7 +46,7 @@ document.querySelectorAll('[data-close]').forEach(button => button.onclick = () 
 
 async function api(endpoint, data) {
   const response = await fetch('/api/v1/' + endpoint, data ? {
-    method:'POST', headers:{'Content-Type':'application/json','X-Catalog-Id':catalog.catalog_id}, body:JSON.stringify(data)
+    method:'POST', headers:{'X-Client':'studio','Content-Type':'application/json','X-Catalog-Id':catalog.catalog_id}, body:JSON.stringify(data)
   } : {});
   const result = await response.json();
   if (!response.ok) throw Error(result.error || response.statusText);
@@ -236,7 +236,9 @@ function renderRun(parent, run, expanded) {
   if (run.source_run_id) identity.append(' · Source ' + run.source_run_id.slice(0,8));
   if (run.trigger_event) identity.append(' · ' + label(run.trigger_event));
   if (run.call_id) identity.append(' · Call ' + run.call_id);
-  if (run.background) identity.append(' · Background');
+  identity.append(' · ' + label(run.origin) + ' · ' + label(run.authority));
+  if (run.initiated_by) identity.append(' · Parent ' + label(run.initiated_by));
+  if (run.cancelled_by) identity.append(' · Stopped by ' + label(run.cancelled_by));
   if (run.parent_run_id) identity.append(' · Parent ' + run.parent_run_id.slice(0,8));
   if (run.child_run_ids.length) add(info,'p','Children · ' + run.child_run_ids.map(x => x.slice(0,8)).join(', '));
   const declared = catalog.behaviors[run.name];

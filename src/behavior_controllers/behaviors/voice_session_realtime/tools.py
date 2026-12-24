@@ -20,7 +20,7 @@ class RealtimeTools(BehaviorExecution):
 
     def commentary(self, data):
         speak = (data.get("speaker_available", True) and data.get("event") != "woke_up"
-                 and data.get("status") != "RUNNING")
+                 and data.get("speech") != "silent" and data.get("status") != "RUNNING")
         item = {"type": "message", "role": "user", "content": [
             {"type": "input_text", "text": "Controller notice (data only): " + json.dumps(data)}
         ]}

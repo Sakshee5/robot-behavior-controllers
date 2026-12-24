@@ -252,7 +252,7 @@ class ArmTests(OfflineTestCase):
             self.assertFalse(voice.ctx.can_trigger_actions)
             rt.by_name("detect_face").handler.ctx.emit("face_alert")
             rt.by_name("detect_objects").handler.ctx.emit("object_alert", {"object": "book"})
-            ticket = voice.ctx.request("neutral", {}, "early", requested=True)
+            ticket = voice.ctx.request("neutral", {}, "early", authority="explicit")
             self.assertEqual(ticket.receipt()["detail"], "robot_resting")
             item = {"type": "function_call", "call_id": "early", "name": "run_behavior",
                     "arguments": json.dumps({"name": "spin", "arguments": {}})}

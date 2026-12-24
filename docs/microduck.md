@@ -4,15 +4,16 @@ The [companion profile](../profiles/microduck/companion.yaml) runs Microduck in 
 
 ## Autonomy in Studio
 
-Companion starts the [autonomy service](../src/behavior_controllers/behaviors/autonomy/handler.py) alongside perception and voice. Open **Autonomy** above the behavior trace. The panel shows energy, current activity, who initiated it and the latest decision. Expand **Decision details** for per-activity boredom, cooldowns, the latest selection weights and recent decisions. The same snapshot is available in `GET /api/v1/state?pose=0` under `autonomy`.
+Companion starts the [autonomy service](../src/behavior_controllers/behaviors/autonomy/handler.py) alongside perception and voice. Open **Autonomy** above the behavior trace. The panel shows energy, curiosity, playfulness, the current activity and step, who initiated it, and any human stop countdowns. Expand **Decision details** for per-activity boredom, cooldowns, the latest selection weights and recent decisions. The same snapshot is available in `GET /api/v1/state?pose=0` under `autonomy`.
 
 The [decision model](../src/behavior_controllers/behaviors/autonomy/brain.py) runs locally. It starts with 80% simulated energy. It spends energy while an activity runs and recovers during quiet time. Rest means remaining idle and balanced with voice and perception available. It leaves the device sleep schedule alone. Motivations reset on restart.
 
-After 12 seconds of quiet, Microduck can choose a short walk, Curious chirp, Ponder or more rest. A fresh ball encounter creates a separate opportunity to play. Companion makes one weighted choice per encounter. It won't keep trying on every frame. Voice and Studio requests bypass motivational limits and take precedence over conflicting autonomous motion. A committed action still needs time to settle. **Sit** keeps the duck parked until it stands again.
+After 12 seconds of quiet, Microduck can choose to wander, search for a ball to play with, chirp, ponder or rest. Curiosity favors wandering. Playfulness favors searching. A fresh ball encounter creates a separate opportunity to play. Companion makes one weighted choice per encounter. It won't keep trying on every frame. Voice and Studio requests bypass motivational limits and take precedence over conflicting autonomous motion. A committed action still needs time to settle. **Sit** keeps the duck parked until it stands again.
 
 | Activity | Energy needed | Typical time budget | Cooldown |
 | --- | ---: | ---: | ---: |
 | Soccer | 35% | 30–90 s | 240 s |
+| Find and play soccer | 55% | 45–90 s including search | Shared with soccer |
 | Wander | 35% | 12–35 s | 25 s |
 | Curious chirp | 25% | One expression | 65 s |
 | Ponder | 25% | One expression | 90 s |
@@ -24,9 +25,10 @@ These are profile settings. Boredom reduces both the weight and the time budget.
 Start **Companion** using the [commands below](#windows-controller-with-wsl-simulation). Install the [GStreamer dependencies](https://github.com/Sakshee5/microduck-adapter#camera-and-automatic-soccer) first. The apartment, head camera, voice, expressions and automatic soccer all run together. The ball starts in the living room, so play can start as soon as the controller connects.
 
 - **Detect ball** watches Pollen's local `media.ball` observations. A 0.35 second sighting while standing and free to move gives autonomy a chance to select **Play soccer**.
+- Choose **Find ball** for a local search or **Find and play soccer** for the whole task. The duck walks and turns using depth-guided exploration, stops on a sighting and waits for sustained visibility. The search times out after 25 seconds. It has no map and cannot guarantee coverage. A timeout means the search did not confirm a sighting.
 - Pollen's controller tracks, lines up, kicks and turns to search again. A kick attempt does not confirm contact.
-- Say “Stop playing soccer” or cancel **Play soccer** in Studio's active runs. **Neutral**, **Sit** and **Devastated** also end play. Allow an in-progress kick to finish.
-- The same visible ball won't restart a cancelled game. After play ends, the camera must observe at least three seconds without the ball and then see it again. Automatic play also requires the cooldown to finish before the next sighting. Request **Play soccer** with the ball in view to play sooner.
+- Say “Stop playing soccer” or cancel the active root in Studio, including while **Find and play soccer** is searching. **Neutral**, **Sit** and **Devastated** also end play. Allow an in-progress kick to finish.
+- A human cancellation suppresses automatic play and goal-directed search together for five minutes. An explicit start in the same group clears the stop. Normal interruption, loans and low energy do not count as human stops. The detector also requires three observed seconds without the ball to rearm. A ball left in view cannot retrigger play when a timer expires. A fresh encounter must still pass the cooldown and motivation checks.
 - Ask for a standing expression such as **Nod** during play. The game pauses for the expression and resumes after it. Voice stays connected.
 - Supervise the simulation. Soccer has no obstacle avoidance. Each approach is limited to 20 seconds and 1.25 m of displacement. Restart the simulator to reset the ball.
 
@@ -82,10 +84,11 @@ Use the mouse in the MuJoCo window to orbit and zoom. The duck state stream supp
 
 Enable `autonomy` in the profile and delegate only behaviors it may initiate. Give each delegate a matching entry in `settings.autonomy.activities`. See the [Companion profile](../profiles/microduck/companion.yaml). A robot without voice can use the same service. Omit `ready_state` if no posture check is needed. A behavior must accept an empty argument object with its defaults.
 
-- Use `stimulus` for an event-triggered action. Its trigger moves to the autonomy listener in this profile. Other event subscriptions stay direct. Activities without events compete at idle decision points.
-- The selection weight is `weight × energy × (1 − boredom)` when eligible. Rest has weight `0.25 + 0.75 × (1 − energy)`. Weights are relative. A zero weight excludes an activity.
-- `drain_s` and `boredom_s` give the seconds of continuous performance to spend one full energy unit or accumulate one full boredom unit. Defaults for full energy recovery and boredom decay are 120 and 1,200 seconds respectively.
-- Background requests yield to human commands. Only explicit `background: true` loan rules allow them to borrow resources such as the speaker. Use the behavior trace to inspect the delegated request and its outcome.
+- Add a `reactions` rule with `source`, `event`, `target` and `policy: autonomy` for an observation-driven choice. Other activities compete at idle decision points. Use `policy: direct` for an unconditional event route as in the soccer demo.
+- Define `drives` with an initial value and per-second recovery. `energy` is required. Configure `effects` on any enabled action, regardless of who initiated it. `while_running` applies signed rates per second of active time. `on_start`, `on_success`, `on_failure` and `on_cancel` apply once at the corresponding transition. Rates add across simultaneous actions. An unaffected drive recovers toward 1. Voice has no tool to set drives.
+- Each activity starts with `weight × energy × (1 − boredom)`. A positive drive coefficient multiplies this by the drive raised to that power. A negative coefficient uses the remaining fraction raised to the absolute power. Rest has weight `0.25 + 0.75 × (1 − energy)`.
+- Use `groups` to share boredom, cooldown and human stops across related goals and steps. Set `boredom_s` and `cooldown_s` on the primary activity. `forget_s` controls decay during inactivity. `human_cancel_cooldown_s` defaults to 300. These timers live in the autonomy service and reset on restart.
+- See [decision routes and scheduled routines](communication.md#how-decisions-reach-the-controller) and [resource arbitration](lifecycle.md#which-behavior-gets-control).
 
 ## When the duck moves without a run
 

@@ -2,13 +2,19 @@
 
 from collections import deque
 from copy import deepcopy
+from enum import Enum
+
+
+class Authority(str, Enum):
+    EXPLICIT = "explicit"
+    AUTOMATIC = "automatic"
+    BACKGROUND = "background"
 
 
 class Ticket:
-    def __init__(self, source, call_id, requested, background=False):
-        self._origin = {"source_run_id": source.id, "call_id": call_id, "requested": requested}
-        if background:
-            self._origin["background"] = True
+    def __init__(self, source, call_id, authority):
+        self._origin = {"source_run_id": source.id, "call_id": call_id,
+                        "origin": source.name, "authority": Authority(authority)}
         self._run = None
         self.error = None
 
@@ -36,14 +42,12 @@ class Requests:
         # Starting another root requires the separate lifecycle permission.
         return self.runtime.ready and source.live and not source.paused
 
-    def submit(self, source, name, arguments, call_id, *, requested, background=False):
+    def submit(self, source, name, arguments, call_id, *, authority):
         if name not in source.entry.delegates:
             raise ValueError(f"Unavailable delegated behavior: {name}")
-        if type(requested) is not bool or not isinstance(call_id, str) or not 0 < len(call_id) <= 256:
+        if not isinstance(call_id, str) or not 0 < len(call_id) <= 256:
             raise ValueError("Invalid request origin")
-        if type(background) is not bool or (requested and background):
-            raise ValueError("A background request cannot be user-requested")
-        ticket = Ticket(source, call_id, requested, background)
+        ticket = Ticket(source, call_id, authority)
         if reason := self.runtime.action_block_reason:
             # Do not enqueue work that could escape on the final wake tick.
             ticket.error = reason
@@ -56,13 +60,18 @@ class Requests:
         return ticket
 
     def dispatch(self):
-        # A person may speak after a service has already proposed an activity
-        # in this tick. Don't start a committed gesture ahead of that command.
-        user_pending = any(ticket._origin["requested"] for _, _, _, ticket in self.pending)
+        # Don't let a background gesture commit before a conflicting command
+        # or routine submitted later in the same tick.
+        entries = self.runtime.plan.entries
+        foreground = {name for _, name, _, ticket in self.pending
+                      if ticket._origin["authority"] != Authority.BACKGROUND}
         for _ in range(len(self.pending)):
             source, name, arguments, ticket = self.pending.popleft()
-            if user_pending and ticket._origin.get("background"):
-                ticket.error = "Superseded by a human request"
+            if ticket._origin["authority"] == Authority.BACKGROUND and any(
+                other == name or entries[name].resources.conflicts_with(entries[other].resources)
+                for other in foreground
+            ):
+                ticket.error = "Superseded by a foreground request"
                 continue
             if reason := self.runtime.action_block_reason:
                 ticket.error = reason

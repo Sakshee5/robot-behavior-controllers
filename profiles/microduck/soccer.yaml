@@ -1,3 +1,6 @@
+reactions:
+  - {source: detect_ball, event: ball_detected, target: play_soccer, policy: direct}
+
 behaviors:
   - detect_ball
   - play_soccer

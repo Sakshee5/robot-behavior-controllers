@@ -51,7 +51,7 @@ class MicroduckTests(TestCase):
         expressions = {"angry", "cheer", "curious_chirp", "defiant", "devastated", "impatient", "laugh",
                        "mock", "nod", "nod_fast", "ponder", "sad", "shake_head"}
         moves = {"sit", "stand", "neutral", "happy_hop", "flamingo", "running", "mad_spin", "moonwalk",
-                 "polite_bow", "kick_left", "kick_right", "ground_pick", "play_soccer"}
+                 "polite_bow", "kick_left", "kick_right", "ground_pick", "play_soccer", "find_ball", "find_and_play_soccer"}
         self.assertEqual(set(entries), moves | expressions |
                          {"walk", "voice_session_live", "detect_ball", "wander", "autonomy"})
         self.assertEqual(entries["wander"].resources.optional["wander"],
@@ -62,10 +62,12 @@ class MicroduckTests(TestCase):
             self.assertEqual(entries[name].resources.required,
                              {"duck.head": "write", "duck.legs": "write", "audio.output": "write"})
         for name in moves:
-            self.assertEqual(entries[name].resources.required,
-                             {"duck.head": "write", "duck.legs": "write"})
+            claims = {"duck.head": "write", "duck.legs": "write"}
+            if name in {"find_ball", "find_and_play_soccer"}:
+                claims["duck.state"] = "read"
+            self.assertEqual(entries[name].resources.required, claims)
         self.assertEqual(set(entries["neutral"].resources.interrupts),
-                         {"walk", "happy_hop", "play_soccer"})
+                         {"walk", "happy_hop", "play_soccer", "find_ball", "find_and_play_soccer"})
 
     def test_studio_and_planner_use_catalog_descriptions(self):
         plan, _ = build(COMPANION, robot_port=None)
@@ -115,7 +117,7 @@ class MicroduckTests(TestCase):
         handle.poll.return_value = {"status": "running", "committed": True}
         with Runtime(plan, None) as rt:
             voice = rt.by_name("voice_session_live")
-            ticket = voice.handler.ctx.request("cheer", {}, "call-1", requested=True)
+            ticket = voice.handler.ctx.request("cheer", {}, "call-1", authority="explicit")
             rt.tick()
             loan = ticket.receipt()["resources"]["borrowed_from"]
             self.assertEqual(loan["audio.output"]["run_id"], voice.id)
@@ -147,7 +149,7 @@ class MicroduckTests(TestCase):
         with Runtime(plan, None) as rt:
             voice = rt.by_name("voice_session_live")
             motion = rt.start("walk")
-            request = voice.handler.ctx.request("cheer", {}, "call-1", requested=True)
+            request = voice.handler.ctx.request("cheer", {}, "call-1", authority="explicit")
             rt.tick()
             for receipt in (motion, request.receipt()):
                 self.assertEqual(receipt["reason"], "state_unavailable")
@@ -243,7 +245,7 @@ class MicroduckTests(TestCase):
         with Runtime(plan, clock=lambda: now) as rt:
             voice = rt.by_name("voice_session_live").handler.ctx
             self.assertIsNone(rt.by_name("wander"))
-            voice.request("wander", {}, "explore", requested=True)
+            voice.request("wander", {}, "explore", authority="explicit")
             rt.tick()
             wander = rt.by_name("wander")
             self.assertEqual(handles[0][0], "wander")
@@ -256,7 +258,7 @@ class MicroduckTests(TestCase):
             game = rt.by_name("play_soccer")
             self.assertEqual(handles[-1][0], "play_soccer")
             handles[0][1].cancel.assert_called_once()
-            voice.request("nod", {}, "gesture", requested=True)
+            voice.request("nod", {}, "gesture", authority="explicit")
             rt.tick()
             self.assertEqual(handles[-1][0], "nod")
             handles[1][1].cancel.assert_called_once()

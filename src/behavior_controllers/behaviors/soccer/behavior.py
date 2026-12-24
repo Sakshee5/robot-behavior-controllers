@@ -1,5 +1,7 @@
 """Coordinate ball play and local exploration."""
 
+from dataclasses import dataclass
+
 from behavior_adapter import schemas
 
 from ...runtime.handler import BehaviorHandler
@@ -8,10 +10,10 @@ from ...schema.behavior import (
     Activation, Behavior, Communication, Execution, Interface, Lifecycle, Presentation, Timeouts,
     launch_service, seconds, settings,
 )
-from ...schema.composition import Condition
+from ...schema.composition import Call, Condition
 from ...schema.dependencies import Dependencies, ready, stream
 from ...schema.lifecycle import BehaviorFailure
-from ...schema.triggers import EXPLICIT, on_event
+from ...schema.triggers import CHILD, EXPLICIT
 from ..helpers.encounter import Encounter
 from ..helpers.playback import playback
 
@@ -28,14 +30,25 @@ def can_move(ctx):
             and not any(state.get("safety", {}).get(flag) for flag in ("fallen", "limp", "picked_up")))
 
 
+@dataclass(frozen=True)
+class Visibility:
+    stamp: float = float("-inf")
+    seen: bool = False
+    latched: bool = False
+
+    def fresh(self, now):
+        return 0 <= now - self.stamp <= FRESH_S
+
+
 class DetectBall(BehaviorHandler):
     def start(self):
         self.encounter = Encounter(self.configuration["dwell_s"], self.configuration["absence_s"])
-        self.output = (float("-inf"), False)
+        self.output = Visibility()
 
     def poll(self):
         ctx = self.ctx
-        playing = ctx.active_arguments("play_soccer") is not None
+        playing = any(ctx.active_arguments(name) is not None for name in
+                      ("play_soccer", "find_and_play_soccer", "find_ball"))
         if playing:
             # This includes manual games and the time spent lending to a gesture.
             self.encounter.latched = True
@@ -43,27 +56,61 @@ class DetectBall(BehaviorHandler):
         try:
             stamp, ball = ctx.latest("camera.ball")
         except (OSError, RuntimeError, ValueError):
-            self.output = (float("-inf"), False)
+            self.output = Visibility()
             return
         seen = ball["seen"] is True
-        self.output = (stamp, seen)
-        if playing or not 0 <= ctx.clock() - stamp <= FRESH_S:
-            return
-        available = (seen and ctx.can_trigger_actions and can_move(ctx)
-                     and not ctx.foreground_busy_for("play_soccer"))
-        if self.encounter.observe(stamp, seen, seen, allow_alert=available):
-            ctx.emit("ball_detected", observed_at=stamp)
+        if not playing and 0 <= ctx.clock() - stamp <= FRESH_S:
+            available = (seen and ctx.can_trigger_actions and can_move(ctx)
+                         and not ctx.foreground_busy_for("play_soccer"))
+            if self.encounter.observe(stamp, seen, seen, allow_alert=available):
+                ctx.emit("ball_detected", observed_at=stamp)
+        self.output = Visibility(stamp, seen, self.encounter.latched)
 
     def ready(self):
-        return 0 <= self.ctx.clock() - self.output[0] <= FRESH_S
+        return self.output.fresh(self.ctx.clock())
 
 
 def visible(handler):
-    stamp, seen = handler.ctx.output("detect_ball")
-    return seen and 0 <= handler.ctx.clock() - stamp <= FRESH_S
+    ball = handler.ctx.output("detect_ball")
+    return ball.seen and ball.fresh(handler.ctx.clock())
+
+
+def search_allowed(handler):
+    # A spontaneous search must not give a declined encounter a second draw.
+    if handler.ctx.authority != "background":
+        return True
+    ball = handler.ctx.output("detect_ball")
+    return ball.fresh(handler.ctx.clock()) and not (ball.seen or ball.latched)
+
+
+class FindBall(BehaviorHandler):
+    """Use the existing depth-guided Wander operation only while searching."""
+
+    def start(self):
+        self.since = None
+
+    def poll(self):
+        ball = self.ctx.output("detect_ball")
+        if ball.seen and ball.fresh(self.ctx.clock()):
+            self.stop_operation()
+            if self.since is None:
+                self.since = ball.stamp
+            if ball.stamp - self.since >= self.configuration["dwell_s"]:
+                return {"found": True}
+            return
+        self.since = None
+        if self.operation is None:
+            if not can_move(self.ctx):
+                raise BehaviorFailure("unavailable", "Stand before searching for a ball.")
+            self.operation = self.ctx.start("wander", {})
+        if self.ctx.finished(self.operation):
+            raise BehaviorFailure("search_ended", "Exploration ended without a sighting.")
 
 
 class PlaySoccer(SDKCapabilityHandler):
+    def start(self):
+        self.operation = self.ctx.start("play_soccer", {})
+
     def suspend(self, resources):
         if not self.ready_to_close():
             return False
@@ -100,14 +147,17 @@ SPECS = (
         configuration=settings(dwell_s=seconds(0.35), absence_s=seconds(3.0)),
         communication=Communication(provides="ball-visibility.v1", emits={"ball_detected": {
             "type": "object", "additionalProperties": False,
+            "description": "The head camera has a sustained sighting of the purple ball.",
         }}),
         timeouts=Timeouts(ready_s=5),
     ),
     Behavior(
         name="play_soccer",
-        description="Chase, kick and search for the purple ball until cancelled. Contact is unconfirmed.",
+        description="Play only with a currently visible purple ball. Track, kick and reacquire until stopped. "
+                    "If no ball is visible, use a search behavior if available. Contact is unconfirmed.",
+        communication=Communication(activity_notice="Playing soccer with a visible purple ball. "
+                                    "Kick attempts cannot confirm contact.", speech="optional"),
         execution=Execution(type="ongoing", handler=PlaySoccer),
-        activation=Activation(triggers=(EXPLICIT, on_event("ball_detected", source="detect_ball"))),
         dependencies=Dependencies(services=(ready("detect_ball", "ball-visibility.v1"),),
                                   operations=(playback("play_soccer"),)),
         lifecycle=Lifecycle(preconditions=(Condition("ball_unavailable", visible,
@@ -118,8 +168,41 @@ SPECS = (
         timeouts=Timeouts(cleanup_s=4),
     ),
     Behavior(
+        name="find_ball",
+        description="Look for the purple ball for up to 25 seconds. This may walk and turn. "
+                    "Success confirms a fresh sighting. Use only for a search without playing.",
+        communication=Communication(activity_notice="Searching nearby for a purple ball. A timeout only means "
+                                    "no confirmed sighting during this search."),
+        execution=Execution(handler=FindBall),
+        activation=Activation(triggers=(EXPLICIT, CHILD)),
+        dependencies=Dependencies(services=(ready("detect_ball", "ball-visibility.v1"),),
+                                  operations=(playback("wander"),), streams=(STATE,)),
+        configuration=settings(dwell_s=seconds(0.35)),
+        interface=Interface(result={"type": "object", "required": ["found"],
+                                    "properties": {"found": {"const": True}}}),
+        timeouts=Timeouts(execution_s=25, cleanup_s=4),
+        presentation=Presentation(group="Motion", icon="search"),
+    ),
+    Behavior(
+        name="find_and_play_soccer",
+        description="Use for requests to find a ball and play, or to play when visibility is unknown. "
+                    "May explore for up to 25 seconds. Start soccer only after a sighting. "
+                    "Ongoing until stopped. Cancel the root to stop searching or playing.",
+        communication=Communication(activity_notice="Found the purple ball and started playing soccer. "
+                                    "Kick contact is unconfirmed.", speech="optional"),
+        execution=Execution(type="ongoing", handler=PlaySoccer),
+        dependencies=Dependencies(services=(ready("detect_ball", "ball-visibility.v1"),),
+                                  operations=(playback("play_soccer"),)),
+        lifecycle=Lifecycle(setup=Call("find_ball"), preconditions=(
+            Condition("search_unavailable", search_allowed, check_at=("validation",)),
+            Condition("ball_unavailable", visible, check_at=("before_execution",)),)),
+        timeouts=Timeouts(cleanup_s=6),
+        presentation=Presentation(group="Motion", icon="target"),
+    ),
+    Behavior(
         name="wander",
-        description="Explore locally until cancelled. Pause for soccer and gestures, then resume when standing.",
+        communication=Communication(activity_notice="Exploring locally, without a specific destination."),
+        description="Explore locally until cancelled. No search result. Use a bounded search for a specific object.",
         execution=Execution(type="ongoing", handler=Wander),
         dependencies=Dependencies(streams=(STATE,), operations=(playback("wander", acquisition="optional"),)),
         interface=Interface(failures={"wander_failed": "Wander stopped. Check depth and robot state."}),

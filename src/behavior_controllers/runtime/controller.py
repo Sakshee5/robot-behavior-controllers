@@ -19,7 +19,7 @@ from .behavior_run import BehaviorRun
 from .events import EventDispatcher
 from .handler import BehaviorHandler
 from .lifecycle import abort_exit, advance, check_preconditions, work
-from .requests import Requests
+from .requests import Authority, Requests
 from .resource_manager import ResourceManager
 from .rest import RestControl
 
@@ -203,7 +203,7 @@ class Runtime:
             return self.active[run_id].receipt()
         return self.history[run_id]
 
-    def cancel(self, run_id):
+    def cancel(self, run_id, *, by="api", authority=Authority.EXPLICIT, reason="cancelled"):
         if run_id not in self.active:
             return self.get(run_id)
         run = self.active[run_id]
@@ -211,11 +211,11 @@ class Runtime:
             raise ValueError("Cancel the root run or stop the profile for launch services")
         if run is self.rest.run:
             return self.rest.wake()
-        run.cancel()
+        run.cancel(reason, by=by, authority=authority)
         self.advance(run)
         return run.receipt()
 
-    def start(self, name, arguments=None):
+    def start(self, name, arguments=None, *, source="api"):
         if name not in self.plan.entries or EXPLICIT not in self.plan.entries[name].spec.activation.triggers:
             raise ValueError(f"Unavailable explicit behavior: {name}")
         # A request made during wake must not become valid just because
@@ -225,13 +225,19 @@ class Runtime:
         yielding = self._advance_foreground() if self.can_trigger_actions else []
         if not self.ready:
             raise RuntimeError(self.fault or "Profile not running")
-        run = self.spawn(name, {} if arguments is None else arguments, "explicit")
+        run = self.spawn(name, {} if arguments is None else arguments, "explicit",
+                         origin={"origin": source, "authority": Authority.EXPLICIT})
         self._dispatch_background(yielding)
         return run.receipt()
 
     def spawn(self, name, arguments, trigger, parent=None, event_path=(), origin=None):
         run = BehaviorRun(self, self.plan.entries[name], arguments, trigger, parent)
-        run.origin = origin or {}
+        run.origin = origin if origin is not None else {}
+        if parent:
+            run.origin.update(origin=parent.origin["origin"], authority=parent.authority, initiated_by=parent.name)
+        else:
+            run.origin.setdefault("origin", trigger)
+            run.origin.setdefault("authority", Authority.EXPLICIT if trigger == "explicit" else Authority.AUTOMATIC)
         run.event_path = (*(parent.event_path if parent else event_path), name)
         if parent:
             parent.child_ids.append(run.id)
@@ -252,14 +258,14 @@ class Runtime:
             run.fail(exc, Category.VALIDATION if invalid else Category.PRECONDITION)
             self.complete(run)
             return run
-        if run.requested:
+        if run.authority == Authority.EXPLICIT:
             self.sleep.activity()
         if not parent and run.spec.concurrency.policy == "reuse":
             for previous in self.active.values():
                 if (
                     not previous.parent
                     and previous.name == name
-                    and previous.background == run.background
+                    and previous.authority == run.authority
                     and previous.key == run.key
                     and previous.live
                 ):
@@ -281,12 +287,12 @@ class Runtime:
                 peers.append(other)
         if len(peers) < run.spec.concurrency.max_instances:
             return self.rest.admit(run)
-        if run.requested and not run.parent and peers[0].background:
-            peers[0].cancel("interrupted")
+        if run.authority != Authority.BACKGROUND and not run.parent and peers[0].authority == Authority.BACKGROUND:
+            peers[0].cancel("interrupted", by=run.name, authority=run.authority)
             return False
         policy = run.spec.concurrency.policy
-        if policy == "replace" and run.requested and not run.parent and not peers[0].parent:
-            peers[0].cancel("replaced")
+        if policy == "replace" and run.authority == Authority.EXPLICIT and not run.parent and not peers[0].parent:
+            peers[0].cancel("replaced", by=run.name, authority=run.authority)
             return False
         if policy == "queue":
             return False
@@ -297,7 +303,7 @@ class Runtime:
         self._dispatch_background(yielding)
 
     def _advance_foreground(self):
-        if self.sleep.window.enabled and any(r.requested and r is not self.rest.run for r in self.active.values()):
+        if self.sleep.window.enabled and any(r.authority == Authority.EXPLICIT and r is not self.rest.run for r in self.active.values()):
             self.sleep.activity()
         for run in list(self.active.values()):
             if run.parent is None and not run.paused:

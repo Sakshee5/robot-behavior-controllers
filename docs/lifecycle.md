@@ -222,6 +222,19 @@ See [scheduling competing behaviors](future-improvements.md#scheduling-competing
 
 ### Which behavior gets control
 
+The origin identifies the requester. Authority travels with the run and its children. It controls which resource rules apply. A request still passes lifecycle checks, device readiness, acquisition and cleanup.
+
+| Authority | Typical sources | When claims overlap |
+|---|---|---|
+| `explicit` | Studio, API, voice acting for a person | Can use declared loans, replacements and interruptions. |
+| `automatic` | A detector, scheduler or routine | Can use automatic interrupt rules. |
+| `background` | Autonomy | Can borrow only under a loan with `background: true`. |
+
+Explicit and automatic requests take precedence over conflicting background work. Optional writes can pause and return. An allowed loan suspends a lender until the borrower returns control. Otherwise a conflicting background owner must finish cancellation before acquisition. Yielding idle events still defer to optional work. A human command confers no bypass for unsafe outputs, rest or failed cleanup. Independent resources can run concurrently.
+
+A human cancellation is an additional input to [autonomy](microduck.md#autonomy-in-studio) when enabled. Interruptions and resource transfers carry their own reasons. The runtime does not depend on a particular decision service.
+
+
 These examples use the [laptop profile's rules](../profiles/lamp_noodle/laptop.yaml). A request can come from Studio, the API or a service such as [voice](communication.md#voice-sessions-and-permissions) or the scheduler.
 
 | Incoming request | Current owner | Result |

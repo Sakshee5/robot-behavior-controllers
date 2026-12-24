@@ -14,7 +14,7 @@ def definitions(commands, *, behavior_field=None):
         "list_active_runs": tool("list_active_runs", "List independent running or suspended tasks and their IDs.", form()),
         "get_run": tool("get_run", "Check a task by ID. Results are available for delegated behaviors.",
                         form(["run_id"], run_id=run_id)),
-        "cancel_run": tool("cancel_run", "Stop one independent task by run ID.",
+        "cancel_run": tool("cancel_run", "Stop one independent task by run ID. A human cancellation can temporarily suppress autonomous retries.",
                            form(["run_id"], run_id=run_id)),
     }
     if commands:

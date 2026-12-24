@@ -103,10 +103,10 @@ class ResourceManager:
                 }
                 if conflicts:
                     if all(owner.spec.resources.policy.yield_to_optional or
-                           (run.requested and owner.background and owner.started_at <= run.started_at)
+                           (run.authority != "background" and owner.authority == "background" and owner.started_at <= run.started_at)
                            for owner in conflicts):
                         for owner in conflicts:
-                            owner.cancel("interrupted")
+                            owner.cancel("interrupted", by=run.name, authority=run.authority)
                     continue
                 # The controller is serialized. Publish only successful starts.
                 session = run.runtime.sessions[run.entry.bindings[name].provider]
@@ -119,6 +119,11 @@ class ResourceManager:
                     self.owners[key][run] = mode
                 run.optional_handles[name] = handle
                 run.record(f"acquired:{name}")
+                if not run.entry.resources.required_writes() and len(run.optional_handles) == 1:
+                    if run.announced:
+                        run.runtime.events.activity(run, "resumed")
+                    else:
+                        run.announce()
 
     @staticmethod
     def _optional_failure(run, name, exc):
@@ -150,6 +155,9 @@ class ResourceManager:
             del self.owners[key][run]
             self._mark_free(key, run)
         run.record(f"relinquished:{name}")
+        if (not run.optional_handles and not run.entry.resources.required_writes()
+                and run.live and not run.spec.launch):
+            run.runtime.events.activity(run, "paused")
 
     def stop_optional(self, run, name):
         """Retain the grant if the adapter cannot confirm a synchronous stop."""
@@ -218,15 +226,17 @@ class ResourceManager:
                 elif owner in self._preparing and self._preparing[owner][0] is not run:
                     blocked.add(owner.id)
                 elif (
-                    (run.requested or (run.background and run.name in owner.entry.resources.background_borrowers))
+                    (run.authority == "explicit" or (run.authority == "background" and run.name in owner.entry.resources.background_borrowers))
                     and held == mode == "write"
                     and key in owner.entry.resources.lends_to.get(run.name, ())
                     and self._live_lender(owner)
                 ):
                     loans[owner].add(key)
-                elif run.requested and owner.background:
+                elif (run.authority != "background" and owner.authority == "background"
+                      and not run.spec.resources.policy.yield_to_optional):
                     interrupts.add(owner)
-                elif not run.background and owner.name in rules and (run.requested or rules[owner.name].automatic):
+                elif (run.authority != "background" and owner.name in rules
+                      and (run.authority == "explicit" or rules[owner.name].automatic)):
                     interrupts.add(owner)
                 else:
                     blocked.add(owner.id)
@@ -234,7 +244,7 @@ class ResourceManager:
             raise BehaviorFailure("resource_busy", ", ".join(sorted(blocked)))
         if interrupts:
             for owner in interrupts:
-                owner.cancel("interrupted")
+                owner.cancel("interrupted", by=run.name, authority=run.authority)
             raise BehaviorFailure("interrupt_pending")
 
         # Preflight all required claims and prepare loans before stopping any

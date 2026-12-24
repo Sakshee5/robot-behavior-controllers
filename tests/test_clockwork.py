@@ -169,7 +169,7 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
             automatic = ctx.request(action, {}, action)
             rt.tick()
             self.assertEqual(automatic.receipt()["reason"], "resource_busy")
-        ticket = ctx.request("detour", {}, "manual", requested=True)
+        ticket = ctx.request("detour", {}, "manual", authority="explicit")
         rt.tick()
         self.assertEqual(rt.get(wind)["phase"], "SUSPENDED")
         ctx.cancel_run(ticket.receipt()["run_id"])
@@ -194,7 +194,7 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
         rt = self.runtime()
         wind = rt.start("wind")["run_id"]
         ctx = rt.ready_producer("timekeeper").ctx
-        halt = ctx.request("halt", {}, "stop", requested=True)
+        halt = ctx.request("halt", {}, "stop", authority="explicit")
         retry = rt.start("wind")  # Dispatches halt before admitting the new request.
         self.assertEqual(halt.receipt()["phase"], "ACQUIRING")
         self.assertNotEqual(retry["run_id"], wind)
@@ -336,7 +336,7 @@ assert 'behavior_controllers.scheduling.reminders' not in sys.modules
         rt.tick()
         self.assertEqual(queued.receipt(), {"status": "FAILED", "detail": "robot_resting"})
         for requested in (False, True):
-            rejected = ctx.request("signal", {}, "early", requested=requested)
+            rejected = ctx.request("signal", {}, "early", authority="explicit" if requested else "automatic")
             self.assertEqual(rejected.receipt(), {"status": "FAILED", "detail": "robot_resting"})
         self.assertFalse(rt.requests.pending)
         self.assertFalse(any(row["name"] == "signal" for row in rt.history.values()))

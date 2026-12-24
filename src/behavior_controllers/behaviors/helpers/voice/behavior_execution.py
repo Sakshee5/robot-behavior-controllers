@@ -75,18 +75,20 @@ class BehaviorExecution:
         if name == "run_behavior":
             if self.behavior_field:
                 values = values[self.behavior_field]
-            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], requested=True)
+            ticket = self.ctx.request(values["name"], values.get("arguments", {}), call["call_id"], authority="explicit")
             self.watching[call["call_id"]] = Invocation(ticket, values.get("wait_for_completion", False))
             return None
         if name == "list_active_runs":
             runs = [self.summary(receipt) for receipt in self.ctx.active_runs()]
             return {"status": "SUCCESS", "result": {"runs": runs}}
-        action = self.ctx.cancel_run if name == "cancel_run" else self.ctx.get_run
-        receipt = action(values["run_id"])
+        if name == "cancel_run":
+            receipt = self.ctx.cancel_run(values["run_id"], authority="explicit")
+        else:
+            receipt = self.ctx.get_run(values["run_id"])
         return self.summary(receipt)
 
     def summary(self, receipt):
-        keys = ("run_id", "name", "phase", "suspension_reason", "status", "reason", "trigger", "reused")
+        keys = ("run_id", "name", "phase", "suspension_reason", "status", "reason", "trigger", "origin", "authority", "reused")
         # Operator visibility does not expose non-delegated payloads such as camera frames.
         if receipt.get("name") in self.command_names or "name" not in receipt:
             keys += ("detail", "result", "cause")

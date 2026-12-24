@@ -42,6 +42,22 @@ def next_daily(at, now):
     return due.timestamp()
 
 
+def first_due(schedule, now):
+    if schedule["type"] == "daily":
+        return next_daily(schedule["time"], now)
+    return now + schedule.get("every_s", schedule.get("after_s"))
+
+
+def following_due(schedule, deadline, now):
+    """Skip missed occurrences while preserving the original interval anchor."""
+    if schedule["type"] == "once":
+        return None
+    if schedule["type"] == "daily":
+        return next_daily(schedule["time"], now)
+    step = schedule["every_s"]
+    return deadline + (1 + (now - deadline) // step) * step
+
+
 class Reminders:
     def __init__(self, wall_clock, path=None):
         self.clock = wall_clock
@@ -63,13 +79,7 @@ class Reminders:
     def create(self, args):
         if len(self.items) >= 32:
             raise ValueError("Reminder limit reached")
-        now = self.clock()
-        schedule = args["schedule"]
-        if schedule["type"] == "daily":
-            due = next_daily(schedule["time"], now)
-        else:
-            due = now + schedule.get("every_s", schedule.get("after_s"))
-        item = dict(deepcopy(args), id=uuid4().hex, next_due=due)
+        item = dict(deepcopy(args), id=uuid4().hex, next_due=first_due(args["schedule"], self.clock()))
         result = self.describe(item)
         self._commit({**self.items, item["id"]: item})
         return result
@@ -104,11 +114,8 @@ class Reminders:
                 due.append({k: row[k] for k in ("id", "message", "cue") if k in row})
             if once:
                 del updated[key]
-            elif schedule["type"] == "daily":
-                updated[key] = dict(row, next_due=next_daily(schedule["time"], now))
             else:
-                step = schedule["every_s"]
-                updated[key] = dict(row, next_due=deadline + (1 + (now - deadline) // step) * step)
+                updated[key] = dict(row, next_due=following_due(schedule, deadline, now))
         if updated is not None:
             self._commit(updated)
         return due

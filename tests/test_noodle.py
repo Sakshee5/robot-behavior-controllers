@@ -585,8 +585,8 @@ class LaptopTests(LaptopTestCase):
         args = {"object": "bottle"}
         first = self.rt.start("follow_object", args)
         ctx = self.voice.handler.ctx
-        neutral = ctx.request("neutral", {}, "one", requested=True)
-        follow = ctx.request("follow_object", args, "two", requested=True)
+        neutral = ctx.request("neutral", {}, "one", authority="explicit")
+        follow = ctx.request("follow_object", args, "two", authority="explicit")
         self.rt.tick()
         self.assertEqual(neutral.receipt()["phase"], "ACQUIRING")
         self.assertNotEqual(follow.receipt()["run_id"], first["run_id"])

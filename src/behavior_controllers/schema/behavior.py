@@ -68,8 +68,11 @@ def seconds(default):
 class Communication:
     provides: str = ""
     controls_runs: bool = False
+    activity_notice: str = ""
+    speech: str = "silent"
     emits: dict[str, dict] = field(default_factory=dict)
     listens: tuple[Trigger, ...] = ()
+    routes: dict[str, tuple[Trigger, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -104,12 +104,15 @@ def work(run):
     check(spec.lifecycle.invariants, run.handler)
     run.category = Category.EXECUTION
     if spec.execution.composition is not None:
+        run.announce()
         result = yield from execute(run, spec.execution.composition)
     else:
         while run.paused:
             yield
         run.handler.start()
         run.handler_started = True
+        if not run.entry.resources.optional or run.entry.resources.required_writes():
+            run.announce()
         while True:
             if run.optional_handles:
                 run.runtime.resources.poll_optional(run)

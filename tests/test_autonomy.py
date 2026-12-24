@@ -21,20 +21,23 @@ from test_microduck import COMPANION, companion_fixture
 class PolicyTests(TestCase):
     def test_real_elapsed_time_and_boredom_change_relative_weight(self):
         config = profile(COMPANION).settings["autonomy"]
-        brain = Brain(dict(config, recovery_s=120, forget_s=1200), 0)
+        brain = Brain(dict(config, forget_s=1200, groups=config["groups"]), 0)
         first = brain.assess("wander", 0)[0]
-        brain.advance(11, "wander")
-        self.assertAlmostEqual(brain.energy, 0.7)
+        brain.active["test"] = "wander"
+        brain.advance(11)
+        brain.active.clear()
+        self.assertAlmostEqual(brain.drives["energy"], 0.7)
         self.assertLess(brain.assess("wander", 11)[0], first)
         brain.advance(23)
-        self.assertAlmostEqual(brain.energy, 0.8)
+        self.assertAlmostEqual(brain.drives["energy"], 0.8)
         self.assertLess(brain.assess("wander", 23)[0], first)
         brain.advance(2000)
         self.assertEqual(brain.boredom["wander"], 0)
-        self.assertEqual(brain.energy, 1)
+        self.assertEqual(brain.drives["energy"], 1)
 
     def test_different_robot_can_run_without_voice_camera_or_state(self):
-        activity = profile(COMPANION).settings["autonomy"]["activities"]["wander"]
+        activity = dict(profile(COMPANION).settings["autonomy"]["activities"]["wander"])
+        del activity["drives"]
         device = Mock()
         device.describe.return_value = {
             "version": 1, "robot_id": "cart", "provider": "body", "resources": ["motor"],
@@ -52,10 +55,52 @@ class PolicyTests(TestCase):
             rt.tick()
             device.start.assert_called_once_with("neutral", {})
 
+    def scheduled_companion(self, target, after):
+        fixture, _ = companion_fixture()
+        deployment = profile(COMPANION)
+        routine = {"behavior": target, "schedule": {"type": "once", "after_s": after}}
+        deployment = replace(deployment, names=(*deployment.names, "scheduler"),
+                             delegations=(*deployment.delegations, ("scheduler", "walk")),
+                             settings={**deployment.settings, "scheduler": {"routines": [routine]}})
+        return plan_from_profile(deployment, list(fixture.providers.values()))[0]
+
+    def test_routines_require_profile_permission(self):
+        with self.assertRaisesRegex(ValueError, "requires delegation"):
+            self.scheduled_companion("sit", 5)
+
+    def test_scheduled_action_wins_against_pending_or_running_autonomy(self):
+        for deadline in (12, 14):
+            with self.subTest(deadline=deadline):
+                plan = self.scheduled_companion("walk", deadline)
+                now = 0
+                duck = plan.providers["duck"]
+                duck.start.return_value.poll.return_value = {"status": "running"}
+                plan.providers["camera"].latest.side_effect = lambda _: (now, {"seen": False})
+                with patch("behavior_controllers.behaviors.voice_session_live.handler.LiveWorker"), \
+                        Runtime(plan, clock=lambda: now, wall_clock=lambda: now) as rt:
+                    brain = rt.by_name("autonomy").handler.brain
+                    brain.rng.seed(5 if deadline == 12 else 1)
+                    now = 12
+                    rt.tick()
+                    if deadline == 14:
+                        self.assertIsNotNone(rt.by_name("find_and_play_soccer"))
+                    for i in range(6):
+                        now = deadline + i / 10
+                        rt.tick()
+                    walk = rt.by_name("walk")
+                    self.assertEqual(walk.authority, "automatic")
+                    self.assertEqual(walk.origin["origin"], "scheduler")
+                    self.assertFalse(brain.suppressed)
+                    self.assertIsNone(rt.by_name("find_and_play_soccer"))
+                    self.assertEqual([c.args[0] for c in duck.start.call_args_list],
+                                     ["walk"] if deadline == 12 else ["wander", "walk"])
+
     def test_profile_errors_fail_before_launch(self):
         plan, _ = companion_fixture()
         deployment = profile(COMPANION)
-        for change in ({"stop_energy": .8}, {"activities": {}}):
+        for change in ({"stop_energy": .8}, {"activities": {}},
+                       {"effects": {"walk": {"on_success": {"missing_drive": 1}}}},
+                       {"groups": {"play_soccer": ["find_ball"], "wander": ["find_ball"]}}):
             settings = {**deployment.settings, "autonomy": {**deployment.settings["autonomy"], **change}}
             with self.assertRaisesRegex(ValueError, "[Aa]utonomy"):
                 plan_from_profile(replace(deployment, settings=settings), list(plan.providers.values()))
@@ -102,6 +147,97 @@ class AutonomyTests(TestCase):
         self.seen = True
         self.tick(count=9)
 
+    def test_voice_stop_suppresses_the_whole_goal_until_expiry(self):
+        self.sighting()
+        voice = self.rt.by_name("voice_session_live").handler.ctx
+        game = self.rt.by_name("play_soccer")
+        voice.cancel_run(game.id, authority="explicit")
+        self.tick(count=3)
+        self.assertEqual(self.rt.get(game.id)["cancelled_by"], "voice_session_live")
+        self.assertEqual(self.service.output["suppressions"], [
+            dict(activity="play_soccer", by="voice_session_live", remaining_s=300)])
+        self.seen = False
+        self.tick(count=35)
+        self.sighting()
+        self.assertEqual(self.service.reason, "Stopped by a person")
+        self.assertEqual(self.brain.assess("find_and_play_soccer", 299)[0], 0)
+        self.brain.advance(301)
+        self.assertFalse(self.brain.suppressed)
+        self.assertGreater(self.brain.assess("find_and_play_soccer", 301)[0], 0)
+        self.duck.start.assert_called_once()
+
+    def test_studio_cancel_during_search_then_voice_override(self):
+        goal = self.rt.start("find_and_play_soccer", source="studio")
+        self.tick(count=3)
+        child = self.rt.by_name("find_ball")
+        self.assertEqual(child.authority, "explicit")
+        self.assertEqual(child.origin["origin"], "studio")
+        self.assertEqual(child.root_id, goal["run_id"])
+        self.assertEqual(self.service.output["step"], "find_ball")
+        self.rt.cancel(child.root_id, by="studio")
+        self.tick(count=3)
+        self.handles[0].cancel.assert_called_once()
+        self.assertEqual(self.brain.suppressed["play_soccer"]["by"], "studio")
+        self.sighting()
+        self.duck.start.assert_called_once()
+        voice = self.rt.by_name("voice_session_live").handler.ctx
+        voice.request("find_and_play_soccer", {}, "play-again", authority="explicit")
+        self.tick(count=12)
+        self.assertFalse(self.brain.suppressed)
+        self.assertEqual(self.service.output["origin"], "voice_session_live")
+        self.assertEqual([c.args[0] for c in self.duck.start.call_args_list], ["wander", "play_soccer"])
+
+    def test_spontaneous_search_hands_off_to_soccer_once(self):
+        self.tick(12)
+        self.tick(count=3)
+        self.assertEqual(self.rt.by_name("find_ball").authority, "background")
+        self.duck.start.assert_called_once_with("wander", {})
+        self.sighting()
+        self.tick(count=6)
+        self.handles[0].cancel.assert_called_once()
+        self.assertEqual([c.args[0] for c in self.duck.start.call_args_list], ["wander", "play_soccer"])
+        self.assertEqual(self.service.current, "find_and_play_soccer")
+        self.assertEqual(list(self.brain.active.values()), ["find_and_play_soccer"])
+        self.assertIsNone(self.rt.by_name("play_soccer"))
+
+    def test_search_timeout_stops_motion_without_starting_soccer(self):
+        goal = self.rt.start("find_and_play_soccer")
+        self.tick(count=4)
+        self.tick(26)
+        self.tick(count=4)
+        self.assertEqual(self.rt.get(goal["run_id"])["status"], "FAILED")
+        self.handles[0].cancel.assert_called_once()
+        self.duck.start.assert_called_once()
+        self.assertFalse(self.brain.active)
+        self.assertLess(self.brain.drives["playfulness"], .5)
+
+    def test_declined_sighting_cannot_be_retried_as_an_idle_search(self):
+        self.brain.rng.seed(2)
+        self.sighting()
+        self.brain.rng.seed(1)
+        self.tick(12)
+        self.tick(count=4)
+        self.duck.start.assert_not_called()
+        self.assertIn("search unavailable", self.service.reason)
+
+    def test_voice_receives_facts_and_manual_motion_changes_drives(self):
+        voice = self.rt.by_name("voice_session_live").handler
+        with patch.object(voice.tools, "commentary") as notice:
+            self.sighting()
+            self.tick(count=3)
+            started = [c.args[0] for c in notice.call_args_list if c.args[0].get("event") == "activity_started"]
+            self.assertEqual(len(started), 1)
+            self.assertEqual(started[0]["origin"], "autonomy")
+            self.assertEqual(started[0]["speech"], "optional")
+            self.assertIn("purple ball", started[0]["description"])
+        self.rt.start("walk")
+        self.tick(count=4)
+        self.assertFalse(self.brain.suppressed)
+        self.assertEqual(list(self.brain.active.values()), ["walk"])
+        before = self.brain.drives["energy"]
+        self.tick(2)
+        self.assertAlmostEqual(before - self.brain.drives["energy"], .016)
+
     def test_rest_is_a_real_choice_and_one_sighting_only_gets_one_draw(self):
         self.brain.rng.seed(2)
         self.sighting()
@@ -111,27 +247,27 @@ class AutonomyTests(TestCase):
         self.duck.start.assert_not_called()
 
     def test_fatigue_blocks_automatic_but_not_human_play(self):
-        self.brain.energy = .1
+        self.brain.drives["energy"] = .1
         self.sighting()
         self.duck.start.assert_not_called()
         self.assertEqual(self.service.reason, "Low energy")
         user = self.rt.start("play_soccer")
         self.tick(count=10)
         self.assertEqual(self.rt.get(user["run_id"])["status"], "RUNNING")
-        self.assertFalse(self.service.output["autonomous"])
+        self.assertEqual(self.service.output["authority"], "explicit")
         self.handles[-1].cancel.assert_not_called()
 
     def test_autonomous_game_ends_when_tired_then_respects_cooldown(self):
         self.sighting()
-        self.assertTrue(self.rt.by_name("play_soccer").background)
-        self.brain.energy = .201
+        self.assertTrue(self.rt.by_name("play_soccer").authority == "background")
+        self.brain.drives["energy"] = .201
         self.tick(0.2, 2)
         self.assertIsNone(self.rt.by_name("play_soccer"))
         self.handles[0].cancel.assert_called_once()
         self.assertIn("low energy", self.service.reason)
         self.seen = False
         self.tick(count=34)
-        self.brain.energy = .9
+        self.brain.drives["energy"] = .9
         self.sighting()
         self.assertEqual(self.service.reason, "Cooling down")
         self.duck.start.assert_called_once()
@@ -144,14 +280,41 @@ class AutonomyTests(TestCase):
         self.assertEqual(self.rt.get(game.id)["reason"], "interrupted")
         self.assertEqual(self.rt.get(walk["run_id"])["phase"], "RUNNING")
 
+    def test_optional_wander_pauses_drive_effects_then_resumes(self):
+        self.rt.start("wander", source="studio")
+        self.tick(count=3)
+        self.assertEqual(list(self.brain.active.values()), ["wander"])
+        self.rt.start("walk")
+        self.tick(count=3)
+        self.assertEqual(list(self.brain.active.values()), ["walk"])
+        before = self.brain.drives["curiosity"]
+        self.tick(1)
+        self.assertGreater(self.brain.drives["curiosity"], before)
+        self.rt.cancel(self.rt.by_name("walk").id)
+        self.tick(count=3)
+        self.assertEqual(list(self.brain.active.values()), ["wander"])
+        self.assertFalse(self.brain.suppressed)
+
+    def test_loan_pauses_soccer_and_does_not_apply_a_human_stop(self):
+        self.sighting()
+        game = self.rt.by_name("play_soccer")
+        gesture = self.rt.start("nod", source="studio")
+        self.tick(count=2)
+        self.assertEqual(self.rt.get(game.id)["phase"], "SUSPENDED")
+        self.assertNotIn(game.id, self.brain.active)
+        self.rt.cancel(gesture["run_id"], by="studio")
+        self.tick(count=4)
+        self.assertEqual(self.brain.active.get(game.id), "play_soccer")
+        self.assertFalse(self.brain.suppressed)
+
     def test_voice_command_wins_on_the_same_tick_as_an_idle_choice(self):
         self.brain.rng.seed(5)  # Would otherwise start a committed chirp.
         voice = self.rt.by_name("voice_session_live").handler.ctx
-        voice.request("walk", {}, "walk-now", requested=True)
+        voice.request("walk", {}, "walk-now", authority="explicit")
         self.tick(12)
         self.duck.start.assert_called_once_with("walk", {"direction": "forward", "duration_s": 3})
         self.tick()
-        self.assertTrue(self.rt.by_name("walk").requested)
+        self.assertTrue(self.rt.by_name("walk").authority == "explicit")
 
     def test_studio_command_prevents_a_same_tick_gesture(self):
         self.brain.rng.seed(5)
@@ -180,14 +343,15 @@ class AutonomyTests(TestCase):
         manual = self.rt.start("play_soccer")
         self.tick(count=4)
         self.tick(100)
-        self.assertTrue(self.rt.by_name("play_soccer").requested)
+        self.assertTrue(self.rt.by_name("play_soccer").authority == "explicit")
         self.assertEqual(self.rt.get(manual["run_id"])["status"], "RUNNING")
         self.handles[-1].cancel.assert_not_called()
 
     def test_wander_has_a_time_budget_and_cancellation_is_remembered(self):
+        self.brain.rng.seed(3)
         self.tick(12)
         self.tick()
-        self.assertTrue(self.rt.by_name("wander").background)
+        self.assertTrue(self.rt.by_name("wander").authority == "background")
         self.tick(36)
         self.tick()
         self.handles[0].cancel.assert_called_once()
@@ -227,4 +391,4 @@ class AutonomyTests(TestCase):
         self.assertEqual(state["activity"], "play_soccer")
         self.assertEqual(state["history"][0]["stimulus"], "ball_detected")
         self.assertGreater(state["weights"]["play_soccer"], 0)
-        self.assertTrue(state["autonomous"])
+        self.assertEqual(state["origin"], "autonomy")

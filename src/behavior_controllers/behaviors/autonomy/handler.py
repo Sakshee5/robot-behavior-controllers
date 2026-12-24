@@ -3,19 +3,56 @@
 from collections import deque
 from math import ceil
 
+from behavior_adapter.schemas.validation import validate_payload
+
 from ...runtime.handler import BehaviorHandler
 from ...schema.lifecycle import BehaviorFailure
 from .brain import Brain
 
 
 class Autonomy(BehaviorHandler):
+    @staticmethod
+    def validate_plan(service, plan):
+        cfg = service.spec.configuration.values
+        activities = cfg["activities"]
+        if set(activities) != set(service.delegates) or not service.delegates:
+            raise ValueError("Autonomy activities must match its nonempty list of delegated behaviors")
+        if cfg["ready_state"] and not plan.state_stream:
+            raise ValueError("Autonomy ready_state requires a state stream")
+        grouped = set()
+        for group, names in cfg["groups"].items():
+            if (group not in activities or not set(names) <= plan.entries.keys()
+                    or grouped.intersection(names) or set(names).intersection(cfg["groups"])):
+                raise ValueError(f"Invalid or overlapping autonomy group {group}")
+            grouped.update(names)
+        for name, effects in cfg["effects"].items():
+            if name not in plan.entries or any(rates.keys() - cfg["drives"].keys() for rates in effects.values()):
+                raise ValueError(f"Unknown behavior or drive in autonomy effects for {name}")
+        for name, activity in activities.items():
+            spec = plan.entries[name].spec
+            low, high = activity["duration_s"]
+            if low > high or activity["min_energy"] <= cfg["stop_energy"]:
+                raise ValueError(f"Invalid autonomy duration or energy thresholds for {name}")
+            for key in ("boredom_s", "cooldown_s"):
+                if (name in grouped) == (key in activity):
+                    raise ValueError(f"Define {key} only on the primary autonomy activity for {name}")
+            if activity.get("drives", {}).keys() - cfg["drives"].keys():
+                raise ValueError(f"Unknown autonomy drive for {name}")
+            if spec.execution.controls_rest or any(t.kind == "event" for t in spec.activation.triggers):
+                raise ValueError(f"Autonomy cannot delegate device rest or directly triggered behavior {name}")
+            validate_payload(spec.interface.arguments, {}, defaults=True)
+
+    def __init__(self, context, spec):
+        super().__init__(context, spec)
+        self.routes = spec.communication.routes
+
     def start(self):
         now = self.ctx.clock()
         self.brain = Brain(self.configuration, now)
         self.history = deque(maxlen=6)
         self.sequence = 0
         self.ticket = self.owned = self.stop_reason = None
-        self.previous = None
+        self.origin = self.authority = self.step = None
         self.next_choice = now + self.configuration["quiet_s"]
         self.reason = "Observing before choosing an activity"
         self.weights = {}
@@ -29,19 +66,24 @@ class Autonomy(BehaviorHandler):
 
     def snapshot(self, now):
         options = []
-        for name, config in self.brain.activities.items():
+        for name in self.brain.activities:
+            group = self.brain.group(name)
             weight, state = self.brain.assess(name, now)
             if name == self.current:
                 state = "Active"
-            elif weight and "stimulus" in config:
-                state = "Waiting for " + config["stimulus"].replace("_", " ")
-            options.append(dict(name=name, state=state, boredom=round(self.brain.boredom[name], 2),
-                                cooldown_s=max(0, ceil(self.brain.cooldown[name] - now))))
-        self.output = dict(energy=round(self.brain.energy, 2), activity=self.current,
-                           autonomous=bool(self.owned and self.current == self.owned),
-                           reason=self.reason, history=list(self.history), options=options,
-                           weights=self.weights, remaining_s=(
-                               max(0, ceil(self.until - now)) if self.owned else None))
+            elif weight and name in self.routes:
+                state = "Waiting for " + self.routes[name][0].event.replace("_", " ")
+            options.append(dict(name=name, state=state, boredom=round(self.brain.boredom[group], 2),
+                                cooldown_s=max(0, ceil(self.brain.cooldown[group] - now))))
+        self.output = dict(
+            drives={k: round(v, 2) for k, v in self.brain.drives.items()}, activity=self.current,
+            origin=self.origin, authority=self.authority, step=self.step,
+            reason=self.reason, history=list(self.history),
+            options=options, weights=self.weights,
+            remaining_s=max(0, ceil(self.until - now)) if self.owned and self.current == self.owned else None,
+            suppressions=[dict(activity=group, by=info["by"], remaining_s=ceil(info["until"] - now))
+                          for group, info in self.brain.suppressed.items()],
+        )
 
     def update_owned(self, now):
         if self.ticket is None:
@@ -50,21 +92,20 @@ class Autonomy(BehaviorHandler):
         if not receipt:
             return
         if receipt["status"] != "RUNNING" or receipt.get("reused"):
-            reason = (self.stop_reason or receipt.get("detail") or
-                      receipt.get("reason", "unavailable").replace("_", " "))
-            self.log(f"{self.owned.replace('_', ' ').capitalize()} ended · {reason}")
-            self.brain.finish(self.owned, now)
+            reason = self.stop_reason or receipt.get("detail") or receipt.get("reason", "unavailable")
+            outcome = "ended" if receipt.get("status") != "FAILED" else "failed"
+            self.log(f"{self.owned.replace('_', ' ').capitalize()} {outcome} · {reason.replace('_', ' ')}")
             self.ticket = self.owned = self.stop_reason = None
             self.next_choice = now + self.configuration["quiet_s"]
         elif not self.stop_reason:
-            if self.brain.energy <= self.configuration["stop_energy"]:
+            if self.brain.drives["energy"] <= self.configuration["stop_energy"]:
                 self.stop_reason = "low energy"
             elif now >= self.until:
                 self.stop_reason = "activity time elapsed"
             if self.stop_reason:
                 # Only this service's own ticket can end a task. A manual run
                 # with the same behavior name has a different identity.
-                self.ctx.cancel_run(receipt["run_id"])
+                self.ctx.cancel_run(receipt["run_id"], authority="background", reason=self.stop_reason)
 
     def blocked(self, now):
         if now - self.ctx.sleep.last_activity < self.configuration["quiet_s"]:
@@ -97,40 +138,47 @@ class Autonomy(BehaviorHandler):
             if not receipt or not receipt["resources"]["optional_held"]:
                 return
             self.stop_reason = "new opportunity"
-            self.ctx.cancel_run(receipt["run_id"])
+            self.ctx.cancel_run(receipt["run_id"], authority="background", reason=self.stop_reason)
             self.update_owned(now)
             if self.ticket:
                 return
         self.owned = choice
         self.until = now + self.brain.duration(choice)
         self.log("Selected " + choice.replace("_", " "), stimulus)
-        self.ticket = self.ctx.request(choice, {}, f"activity-{self.sequence}", background=True)
+        self.ticket = self.ctx.request(choice, {}, f"activity-{self.sequence}", authority="background")
+        self.ctx.emit("activity_selected", {"activity": choice})
 
     def poll(self):
         if not self.ctx.can_trigger_actions:
             return
         now = self.ctx.clock()
         observations = list(self.ctx.observations())
-        self.brain.advance(now, self.previous)
+        for fact in self.ctx.activities():
+            self.brain.observe(fact)
+            if fact.event == "ended" and fact.run_id == fact.root_id:
+                self.next_choice = now + self.configuration["quiet_s"]
+        self.brain.advance(now)
         self.update_owned(now)
         runs = self.ctx.active_runs()
-        # Optional motion may stay registered while a foreground task borrows
-        # the body. Count only the activity performing work toward fatigue.
+        # An optional owner can remain registered while someone else moves.
         doing = [r for r in runs if r["phase"] == "RUNNING" and
                  ("write" in r["resources"]["held"].values() or r["resources"]["optional_held"])]
         current = next((r for r in doing if not r["resources"]["optional_held"]), None)
-        self.current = current["name"] if current else (doing[0]["name"] if doing else None)
-        if (self.previous in self.brain.activities and self.previous != self.current
-                and not any(r["name"] == self.previous for r in runs)):
-            self.brain.finish(self.previous, now)
-            self.next_choice = now + self.configuration["quiet_s"]
-        self.previous = self.current
+        active = current or (doing[0] if doing else next((r for r in runs if r["phase"] == "PREPARING"), {}))
+        self.current = active.get("name")
+        self.step = next((self.brain.active[key] for key in active.get("child_run_ids", ())
+                          if key in self.brain.active), None)
+        self.origin = active.get("origin")
+        self.authority = active.get("authority")
         stimuli = {o.event for o in observations}
         if stimuli or (not runs and not self.ticket and now >= self.next_choice):
             # Simultaneous sightings share one draw rather than competing to
             # start several independent tasks. Never replay a stale stimulus.
-            candidates = [name for name, cfg in self.brain.activities.items()
-                          if cfg.get("stimulus") in (stimuli or {None})]
+            if observations:
+                candidates = [name for name, selectors in self.routes.items()
+                              if any(obs.matches(t) for obs in observations for t in selectors)]
+            else:
+                candidates = [name for name in self.brain.activities if name not in self.routes]
             stimulus = ", ".join(sorted(stimuli)) or None
             block = self.blocked(now)
             if runs and (current or not doing):

@@ -138,13 +138,16 @@ class Handler(BaseHTTPRequestHandler):
                                 "category",
                                 "run_id",
                                 "status",
-                                "background",
+                                "origin",
+                                "authority",
+                                "cancelled_by",
+                                "cancel_authority",
                                 "parent_run_id",
                                 "trigger",
                                 "source_run_id",
                                 "trigger_event",
                                 "call_id",
-                                "requested",
+                                "initiated_by",
                                 "events",
                                 "event_ms",
                                 "started_at_unix",
@@ -180,8 +183,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise TypeError("Expected JSON object")
             rt = self.server.runtime
+            source = "studio" if self.headers.get("X-Client") == "studio" else "api"
             if self.path == "/api/v1/actions/run_behavior":
-                receipt = rt.start(body["name"], body.get("arguments"))
+                receipt = rt.start(body["name"], body.get("arguments"), source=source)
             elif self.path == "/api/v1/actions/activity":
                 if rt.can_trigger_actions:
                     rt.sleep.activity()
@@ -189,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/v1/actions/wake_up":
                 receipt = rt.rest.wake()
             elif self.path == "/api/v1/actions/cancel_run":
-                receipt = rt.cancel(body["run_id"])
+                receipt = rt.cancel(body["run_id"], by=source)
             else:
                 return self.send_data({"error": "Unknown action"}, status=404)
             self.send_data(receipt)

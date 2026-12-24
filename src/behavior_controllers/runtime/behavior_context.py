@@ -19,7 +19,7 @@ class BehaviorContext:
         self.profile_name = runtime.plan.config
         self.name = run.spec.name
         self.trigger = run.trigger
-        self.requested = run.requested
+        self.authority = run.authority
         self.trigger_event = run.origin.get("trigger_event")
         self.model_factory = runtime.model_factory
         self.results = {}
@@ -108,11 +108,17 @@ class BehaviorContext:
             raise ValueError("Choose an independent task")
         return deepcopy(receipt)
 
-    def cancel_run(self, run_id):
+    def cancel_run(self, run_id, *, authority="automatic", reason="cancelled"):
         receipt = self.get_run(run_id)
         if receipt["phase"] == Phase.TERMINATED:
             return receipt
-        return deepcopy(self.runtime.cancel(run_id))
+        return deepcopy(self.runtime.cancel(run_id, by=self.name, authority=authority, reason=reason))
+
+    def activities(self):
+        """Read all new run transitions, including actions that finished between polls."""
+        self._require_operator()
+        while self.run.activities:
+            yield self.run.activities.popleft()
 
     def observations(self):
         while self.run.inbox:
@@ -145,10 +151,9 @@ class BehaviorContext:
     def commands(self):
         return self.runtime.requests.commands(self.run)
 
-    def request(self, name, arguments, call_id, *, requested=False, background=False):
+    def request(self, name, arguments, call_id, *, authority="automatic"):
         """Background tasks yield to explicit requests and cannot claim user privileges."""
-        return self.runtime.requests.submit(self.run, name, arguments, call_id,
-                                            requested=requested, background=background)
+        return self.runtime.requests.submit(self.run, name, arguments, call_id, authority=authority)
 
     def available(self, name):
         """Whether a declared operation or stream has a compatible provider."""

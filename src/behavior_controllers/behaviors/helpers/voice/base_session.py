@@ -86,6 +86,7 @@ class VoiceSession(BehaviorHandler):
                 raise BehaviorFailure("voice_playback_stopped")
         if not self.ctx.can_trigger_actions:
             return
+        self.activity_notices(speaker_available)
         self.audio.receive(blocks)
         if speaker_available:
             self.play_output()
@@ -112,6 +113,24 @@ class VoiceSession(BehaviorHandler):
             self.tools.commentary(data)
         self.pending_notices.clear()
         self.tools.service()
+
+    def activity_notices(self, speaker_available):
+        for fact in self.ctx.activities():
+            if not fact.notice or self.ctx.clock() - fact.at > self.configuration["max_notice_age_s"]:
+                continue
+            # A goal can finish setup long after its tool response. Send step
+            # transitions, but let the invoking session's tool deliver the result.
+            own = fact.origin == self.ctx.name
+            if own and fact.run_id == fact.root_id and fact.event == "ended":
+                continue
+            started = fact.event == "started"
+            self.tools.commentary(dict(
+                event=f"activity_{fact.event}", behavior=fact.name, run_id=fact.run_id,
+                root_run_id=fact.root_id, origin=fact.origin, authority=fact.authority,
+                description=fact.notice if started else f"{fact.name.replace('_', ' ')} {fact.event}",
+                speaker_available=speaker_available, speech=fact.speech if started and not own else "silent",
+                status=fact.status, reason=fact.reason, cancelled_by=fact.cancelled_by,
+            ))
 
     def play_output(self):
         samples = self.audio.take_output()
