@@ -47,4 +47,8 @@ def plan_for(robot, names, providers, model=None, *, delegations=(), loans=(), i
         checks = {"model": check_model, **(checks or {})}
     plan = resolve(robot, names, catalog, providers, checks, delegations=delegations, loans=loans,
                    interrupts=interrupts, settings=settings)
+    if "autonomy" in plan.entries and plan.entries["autonomy"].spec.communication.provides == "autonomy.v1":
+        from .behaviors.autonomy import wire
+
+        wire(plan)
     return plan, factory

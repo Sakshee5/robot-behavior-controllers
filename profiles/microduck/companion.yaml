@@ -1,4 +1,5 @@
 behaviors:
+  - autonomy
   - detect_ball
   - play_soccer
   - wander
@@ -31,11 +32,22 @@ behaviors:
   - voice_session_live
 
 settings:
+  autonomy:
+    initial_energy: 0.8
+    quiet_s: 12
+    ready_state: {policy: walk}
+    activities:
+      play_soccer: {stimulus: ball_detected, weight: 3.0, min_energy: 0.35, drain_s: 70, duration_s: [30, 90], cooldown_s: 240, boredom_s: 300}
+      wander: {weight: 0.75, min_energy: 0.35, drain_s: 110, duration_s: [12, 35], cooldown_s: 25, boredom_s: 120}
+      curious_chirp: {weight: 0.22, min_energy: 0.25, drain_s: 200, duration_s: [8, 8], cooldown_s: 65, boredom_s: 12}
+      ponder: {weight: 0.16, min_energy: 0.25, drain_s: 200, duration_s: [8, 8], cooldown_s: 90, boredom_s: 12}
   voice_session_live:
     identity: Microduck, a tiny simulated biped with an expressive beak, a simulated head camera for ball play and a laptop microphone and speaker
     prompt_set: expressive
 
 delegations:
+  - source: autonomy
+    targets: [play_soccer, wander, curious_chirp, ponder]
   - source: voice_session_live
     targets:
       - play_soccer
@@ -71,14 +83,15 @@ loans:
   - lender: play_soccer
     borrower: [cheer, curious_chirp, laugh, nod, nod_fast, shake_head, ponder, sad, impatient, angry, defiant, mock]
   - lender: voice_session_live
+    borrower: [curious_chirp, ponder]
+    background: true
+  - lender: voice_session_live
     borrower:
       - cheer
-      - curious_chirp
       - laugh
       - nod
       - nod_fast
       - shake_head
-      - ponder
       - sad
       - devastated
       - impatient

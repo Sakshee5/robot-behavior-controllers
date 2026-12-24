@@ -116,6 +116,8 @@ class VoiceSession(BehaviorHandler):
     def play_output(self):
         samples = self.audio.take_output()
         if samples is not None:
+            # Keep spontaneous gestures out of the middle of a spoken reply.
+            self.ctx.sleep.last_activity = self.ctx.clock()
             self.operation.append(samples)
 
     def close(self):

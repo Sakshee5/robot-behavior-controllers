@@ -35,12 +35,14 @@ class SleepPolicy:
         self.window = window
         self.clock = clock
         self.wall_clock = wall_clock
+        self.last_activity = float("-inf")
         self._idle_deadline = None
 
     def in_window(self):
         return self.window.contains(self.wall_clock())
 
     def activity(self):
+        self.last_activity = self.clock()
         # Activity before bedtime counts toward the same timeout as a manual wake.
         if self.window.enabled:
             self._idle_deadline = self.clock() + self.window.inactivity_timeout_s

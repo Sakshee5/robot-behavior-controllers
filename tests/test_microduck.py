@@ -52,7 +52,8 @@ class MicroduckTests(TestCase):
                        "mock", "nod", "nod_fast", "ponder", "sad", "shake_head"}
         moves = {"sit", "stand", "neutral", "happy_hop", "flamingo", "running", "mad_spin", "moonwalk",
                  "polite_bow", "kick_left", "kick_right", "ground_pick", "play_soccer"}
-        self.assertEqual(set(entries), moves | expressions | {"walk", "voice_session_live", "detect_ball", "wander"})
+        self.assertEqual(set(entries), moves | expressions |
+                         {"walk", "voice_session_live", "detect_ball", "wander", "autonomy"})
         self.assertEqual(entries["wander"].resources.optional["wander"],
                          {"duck.head": "write", "duck.legs": "write"})
         self.assertEqual(entries["voice_session_live"].resources.lends_to,
@@ -70,7 +71,7 @@ class MicroduckTests(TestCase):
         plan, _ = build(COMPANION, robot_port=None)
         behaviors = plan.describe()["behaviors"]
         actions = behaviors["voice_session_live"]["communication"]["delegates"]
-        self.assertEqual(set(actions), set(plan.entries) - {"voice_session_live", "detect_ball"})
+        self.assertEqual(set(actions), set(plan.entries) - {"voice_session_live", "detect_ball", "autonomy"})
         tools = definitions({name: plan.entries[name].spec for name in actions})
         variants = tools["run_behavior"]["parameters"]["anyOf"]
         cues = {v["properties"]["name"]["enum"][0]: v["properties"]["name"]["description"]
@@ -168,7 +169,7 @@ class MicroduckTests(TestCase):
                     self.assertEqual(status["health"], "DEGRADED")
                     self.assertEqual(status["fault"], "state link lost")
                     self.assertEqual(set(status["blocked_actions"]),
-                                     set(plan.entries) - {"voice_session_live", "detect_ball", "wander"})
+                                     set(plan.entries) - {"voice_session_live", "detect_ball", "wander", "autonomy"})
                     duck.latest.side_effect = None
                     duck.latest.return_value = (0, {})
                     with urlopen(url, timeout=2) as response:
@@ -246,6 +247,8 @@ class MicroduckTests(TestCase):
             rt.tick()
             wander = rt.by_name("wander")
             self.assertEqual(handles[0][0], "wander")
+            now += 13  # Allow the quiet period after the voice request.
+            rt.by_name("autonomy").handler.brain.rng.seed(1)
             plan.providers["camera"].latest.side_effect = lambda _: (now, {"seen": True})
             for _ in range(8):
                 now += .1

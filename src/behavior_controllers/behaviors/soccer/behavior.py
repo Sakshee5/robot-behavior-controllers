@@ -1,4 +1,4 @@
-"""Coordinate automatic ball play and request-only local exploration."""
+"""Coordinate ball play and local exploration."""
 
 from behavior_adapter import schemas
 

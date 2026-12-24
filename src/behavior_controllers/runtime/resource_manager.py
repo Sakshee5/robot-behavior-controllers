@@ -102,7 +102,9 @@ class ResourceManager:
                     if "write" in (mode, held)
                 }
                 if conflicts:
-                    if all(owner.spec.resources.policy.yield_to_optional for owner in conflicts):
+                    if all(owner.spec.resources.policy.yield_to_optional or
+                           (run.requested and owner.background and owner.started_at <= run.started_at)
+                           for owner in conflicts):
                         for owner in conflicts:
                             owner.cancel("interrupted")
                     continue
@@ -216,12 +218,15 @@ class ResourceManager:
                 elif owner in self._preparing and self._preparing[owner][0] is not run:
                     blocked.add(owner.id)
                 elif (
-                    run.requested and held == mode == "write"
+                    (run.requested or (run.background and run.name in owner.entry.resources.background_borrowers))
+                    and held == mode == "write"
                     and key in owner.entry.resources.lends_to.get(run.name, ())
                     and self._live_lender(owner)
                 ):
                     loans[owner].add(key)
-                elif owner.name in rules and (run.requested or rules[owner.name].automatic):
+                elif run.requested and owner.background:
+                    interrupts.add(owner)
+                elif not run.background and owner.name in rules and (run.requested or rules[owner.name].automatic):
                     interrupts.add(owner)
                 else:
                     blocked.add(owner.id)

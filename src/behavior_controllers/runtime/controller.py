@@ -220,6 +220,8 @@ class Runtime:
             raise ValueError(f"Unavailable explicit behavior: {name}")
         # A request made during wake must not become valid just because
         # advancing the foreground would complete the transition.
+        if self.can_trigger_actions:
+            self.sleep.last_activity = self.clock()
         yielding = self._advance_foreground() if self.can_trigger_actions else []
         if not self.ready:
             raise RuntimeError(self.fault or "Profile not running")
@@ -257,6 +259,7 @@ class Runtime:
                 if (
                     not previous.parent
                     and previous.name == name
+                    and previous.background == run.background
                     and previous.key == run.key
                     and previous.live
                 ):
@@ -278,6 +281,9 @@ class Runtime:
                 peers.append(other)
         if len(peers) < run.spec.concurrency.max_instances:
             return self.rest.admit(run)
+        if run.requested and not run.parent and peers[0].background:
+            peers[0].cancel("interrupted")
+            return False
         policy = run.spec.concurrency.policy
         if policy == "replace" and run.requested and not run.parent and not peers[0].parent:
             peers[0].cancel("replaced")

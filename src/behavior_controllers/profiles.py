@@ -48,8 +48,8 @@ def profile(path):
         for target in _names(rule["targets"])
     ]
     loans = [
-        Loan(rule["lender"], borrower)
-        for rule in _rules(data, "loans", {"lender", "borrower"})
+        Loan(rule["lender"], borrower, rule.get("background", False))
+        for rule in _rules(data, "loans", {"lender", "borrower"}, {"background"})
         for borrower in _names(rule["borrower"], single=True)
     ]
     interrupts = [

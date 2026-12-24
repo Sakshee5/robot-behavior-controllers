@@ -5,6 +5,7 @@ import {createMusicPicker} from './components/music.js';
 import {showLocation, showPlaces} from './components/places.js';
 import {showReminders} from './components/reminders.js';
 import {createViews} from './views.js';
+import {showAutonomy} from './components/autonomy.js';
 
 const paths = {
   panel: 'M3 4h18v16H3z M9 4v16',
@@ -235,6 +236,7 @@ function renderRun(parent, run, expanded) {
   if (run.source_run_id) identity.append(' · Source ' + run.source_run_id.slice(0,8));
   if (run.trigger_event) identity.append(' · ' + label(run.trigger_event));
   if (run.call_id) identity.append(' · Call ' + run.call_id);
+  if (run.background) identity.append(' · Background');
   if (run.parent_run_id) identity.append(' · Parent ' + run.parent_run_id.slice(0,8));
   if (run.child_run_ids.length) add(info,'p','Children · ' + run.child_run_ids.map(x => x.slice(0,8)).join(', '));
   const declared = catalog.behaviors[run.name];
@@ -344,6 +346,9 @@ async function refresh() {
       buildLibrary();
       views.setup(catalog.visualizations, catalog.camera_preview ? catalog.catalog_id : null);
     }
+    showAutonomy(state.autonomy);
+    // Live counters should not rebuild the trace or disturb its keyboard focus.
+    delete state.autonomy;
     const next = JSON.stringify(state);
     if (signature !== next) {
       health(label(state.health.toLowerCase()),state.ready ? (state.health === 'READY' ? 'ready' : '') : 'error',state.fault || '');
@@ -375,6 +380,7 @@ async function refresh() {
     }
   } catch (error) {
     signature = null;
+    showAutonomy(null);
     health('Offline','error',error.message + ' · Retrying connection…');
     enableActions(false);
   }

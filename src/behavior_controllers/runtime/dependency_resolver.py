@@ -176,6 +176,10 @@ def resolve_loans(entries, loans, catalog):
             raise ValueError(f"{prefix}: no shared write claim")
         validate_exit_claims(lender, entries, catalog, shared, f"{prefix}: lender")
         lender.resources.lends_to[loan.borrower] = sorted(shared)
+        if type(loan.background) is not bool:
+            raise ValueError(f"{prefix}: expected a boolean background permission")
+        if loan.background:
+            lender.resources.background_borrowers.append(loan.borrower)
         borrower.resources.borrows_from[loan.lender] = sorted(shared)
 
 

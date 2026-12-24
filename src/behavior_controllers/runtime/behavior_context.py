@@ -93,6 +93,11 @@ class BehaviorContext:
         self._require_operator()
         return [run.receipt() for run in self.runtime.active.values() if not run.spec.launch and not run.parent]
 
+    def action_state(self):
+        """Read the same telemetry used to admit foreground actions."""
+        self._require_operator()
+        return self.runtime._read_state()
+
     def get_run(self, run_id):
         self._require_operator()
         try:
@@ -140,9 +145,10 @@ class BehaviorContext:
     def commands(self):
         return self.runtime.requests.commands(self.run)
 
-    def request(self, name, arguments, call_id, *, requested=False):
-        """Automatic requests cannot exercise user-only interruption and loan privileges."""
-        return self.runtime.requests.submit(self.run, name, arguments, call_id, requested=requested)
+    def request(self, name, arguments, call_id, *, requested=False, background=False):
+        """Background tasks yield to explicit requests and cannot claim user privileges."""
+        return self.runtime.requests.submit(self.run, name, arguments, call_id,
+                                            requested=requested, background=background)
 
     def available(self, name):
         """Whether a declared operation or stream has a compatible provider."""
