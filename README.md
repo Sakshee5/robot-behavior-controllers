@@ -26,7 +26,7 @@ Start with the [behavior template](template/) and the [handler contract](docs/be
 
 [Walk a simulated Microduck](docs/microduck.md) with Pollen's pretrained policies. Watch the duck in the native MuJoCo window while you run **Cheer** and **Happy hop** from Studio. The [voice service](docs/microduck.md#talk-to-microduck) starts automatically and requires laptop audio and an OpenAI API key.
 
-[Microduck Companion](docs/microduck.md#autonomy-in-studio) can choose to seek a ball, play soccer, wander, express curiosity or rest. Open **Decision details** in Studio to inspect its drives, human stops, cooldowns and recent choices. The separate soccer demo responds directly to a ball sighting and works without voice or an API key.
+[Microduck Companion](docs/microduck.md#autonomy-in-studio) can choose to seek a ball, play soccer, wander, express curiosity or rest. Open **Decision details** in Studio to inspect its drives, human stops, cooldowns and recent choices.
 
 ## Try the SO-101 arm
 

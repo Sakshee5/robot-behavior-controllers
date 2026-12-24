@@ -38,8 +38,6 @@ Start **Companion** using the [commands below](#windows-controller-with-wsl-simu
 - Ask for a standing expression such as **Nod** during play. The game pauses for the expression and resumes after it. Voice stays connected.
 - Supervise the simulation. Soccer has no obstacle avoidance. Each approach is limited to 20 seconds and 1.25 m of displacement. Restart the simulator to reset the ball.
 
-For a voice-free camera test without a microphone or API key, substitute `soccer` for `companion` in both WSL and PowerShell commands below. On Linux use `bash ~/microduck_adapter/studio.sh soccer`.
-
 ## Run the voice companion
 
 Follow the [Microduck adapter setup](https://github.com/Sakshee5/microduck-adapter#setup) in Linux or WSL 2. Keep the [runtime](https://github.com/pollen-robotics/microduck) and [simulation assets](https://github.com/pollen-robotics/microduck_rl) beside the adapter. Set `OPENAI_API_KEY` in the controller environment or its local `.env` file. The adapter supplies microphone and speaker audio through PulseAudio. WSLg routes these devices through Windows.
@@ -90,7 +88,7 @@ Use the mouse in the MuJoCo window to orbit and zoom. The duck state stream supp
 
 Enable `autonomy` in the profile and delegate only behaviors it may initiate. Give each delegate a matching entry in `settings.autonomy.activities`. See the [Companion profile](../profiles/microduck/companion.yaml). A robot without voice can use the same service. Omit `ready_state` if no posture check is needed. A behavior must accept an empty argument object with its defaults.
 
-- Add a `reactions` rule with `source`, `event`, `target` and `policy: autonomy` for an observation-driven choice. Other activities compete at idle decision points. Use `policy: direct` for an unconditional event route as in the soccer demo.
+- Add a `reactions` rule with `source`, `event`, `target` and `policy: autonomy` for an observation-driven choice. Other activities compete at idle decision points. Use `policy: direct` to route an event directly to a behavior.
 - Define `drives` with an initial value and per-second recovery. `energy` is required. Configure `effects` on any enabled action, regardless of who initiated it. `while_running` applies signed rates per second of active time. `on_start`, `on_success`, `on_failure` and `on_cancel` apply once at the corresponding transition. Rates add across simultaneous actions. An unaffected drive recovers toward 1. Voice has no tool to set drives.
 - `idle_interval_s` schedules idle decisions. Per-activity `quiet_s` excludes that activity briefly after an interaction. `priority_at` promotes an eligible candidate when all listed drive thresholds are met. A detector-driven activity still needs a fresh event.
 - Each activity starts with `weight × energy × (1 − boredom)`. A positive drive coefficient multiplies this by the drive raised to that power. A negative coefficient uses the remaining fraction raised to the absolute power. Rest has weight `0.25 + 0.75 × (1 − energy)`.
@@ -107,7 +105,7 @@ Open **Voice session live** in the behavior trace. Speech detection, planner act
 
 MuJoCo opens above the living room. Studio shows the world through the duck's head camera. Head motion alone can change the preview. Check the **Wander** run for the `wander` operation under optional resources. It pauses when another task owns the head or legs.
 
-**Wander** and **Find ball** read `duck.depth`, the 8×8 time-of-flight grid. The controller turns toward open space and checks for clear depth and visible floor before walking. It keeps sweeping in one direction when blocked and stops after 20 seconds without forward progress. A depth failure also stops movement. The smaller soccer demo uses the color camera without the depth requirement.
+**Wander** and **Find ball** read `duck.depth`, the 8×8 time-of-flight grid. The controller turns toward open space and checks for clear depth and visible floor before walking. It keeps sweeping in one direction when blocked and stops after 20 seconds without forward progress. A depth failure also stops movement.
 
 ## When the duck moves without a run
 

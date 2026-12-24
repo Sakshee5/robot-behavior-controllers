@@ -1,24 +1,23 @@
-"""End-to-end event dispatch through the saved soccer inventory, without devices."""
+"""Test direct ball reactions without autonomy, voice or devices."""
 
-from contextlib import nullcontext
 from unittest import TestCase
-from unittest.mock import Mock
 
-from behavior_controllers.deployment import build
+from behavior_controllers.deployment import plan_for
+from behavior_controllers.profiles import Reaction
 from behavior_controllers.runtime.controller import Runtime
 
-from helpers import PROFILES
+from test_microduck import companion_fixture
 
 
 class SoccerTests(TestCase):
     def setUp(self):
-        plan, _ = build(PROFILES / "microduck/soccer.yaml", robot_port=None)
+        companion, _ = companion_fixture()
+        plan, _ = plan_for(
+            "microduck", ["detect_ball", "play_soccer", "walk"],
+            [companion.providers["duck"], companion.providers["camera"]],
+            reactions=[Reaction("detect_ball", "ball_detected", "play_soccer", "direct")],
+        )
         plan.robot = "soccer_fixture"
-        for key, manifest in plan.manifests.items():
-            device = Mock(spec_set=["describe", "open", "latest", "start"])
-            device.describe.return_value = manifest
-            device.open.return_value = nullcontext(device)
-            plan.providers[key] = device
         self.now = 0
         self.seen = False
         self.state = {"policy": "walk"}

@@ -37,7 +37,7 @@ flowchart LR
     Behavior -->|optional context| Voice
 ```
 
-- [x] Profiles choose direct or autonomy-gated reactions. Keep the direct soccer demo and Companion separate.
+- [x] Profiles choose direct or autonomy-gated reactions. Microduck ships only Companion, which routes ball sightings through autonomy. [Direct reaction tests](tests/test_soccer.py) use its inventory without voice or autonomy.
 - [x] Independent requests carry origin and authority. Children inherit the root's authority. The runtime owns acquisition, loans, suspension, interruption and cleanup.
 - [x] [Brain](src/behavior_controllers/behaviors/autonomy/brain.py) applies configured drive effects from actual behavior transitions, including human-initiated actions. Pausing stops continuous effects. The LLM has no drive-editing tool.
 - [x] [Companion](profiles/microduck/companion.yaml) supports local Wander, visible-ball soccer, and a bounded search that hands off to play under one cancellable root.

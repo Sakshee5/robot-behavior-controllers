@@ -10,11 +10,10 @@ from urllib.request import urlopen
 
 from behavior_controllers.api import Server
 from behavior_controllers.behaviors.autonomy.brain import Brain
-from behavior_controllers.deployment import build, plan_for, plan_from_profile
+from behavior_controllers.deployment import plan_for, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
 
-from helpers import PROFILES
 from test_microduck import COMPANION, companion_fixture
 
 
@@ -106,13 +105,10 @@ class PolicyTests(TestCase):
             with self.assertRaisesRegex(ValueError, "[Aa]utonomy"):
                 plan_from_profile(replace(deployment, settings=settings), list(plan.providers.values()))
 
-    def test_trigger_redirection_is_local_to_companion(self):
+    def test_companion_routes_ball_sightings_through_autonomy(self):
         companion, _ = companion_fixture()
-        demo, _ = build(PROFILES / "microduck/soccer.yaml", robot_port=None)
-        def triggers(plan):
-            return [t.kind for t in plan.entries["play_soccer"].spec.activation.triggers]
-        self.assertEqual(triggers(companion), ["explicit"])
-        self.assertEqual(triggers(demo), ["explicit", "event"])
+        triggers = companion.entries["play_soccer"].spec.activation.triggers
+        self.assertEqual([t.kind for t in triggers], ["explicit"])
         self.assertEqual(companion.entries["autonomy"].spec.communication.listens[0].event, "ball_detected")
 
 
