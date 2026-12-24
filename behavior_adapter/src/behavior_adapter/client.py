@@ -7,6 +7,7 @@ from time import monotonic
 import numpy as np
 
 from . import schemas
+from .manifest import close_timeout
 from .wire import MAX_REPLY, PROTOCOL, receive, send, supports_protocol
 
 
@@ -17,13 +18,14 @@ class Connection:
         self.robot = robot
         self.file = file
         self.lock = Lock()
+        self.close_timeout_s = 20
 
     def request(self, action, name=None, arrays=(), **fields):
         lifecycle = action in ("set_rest", "open", "close")
         with self.lock:
             try:
                 if lifecycle:
-                    self.sock.settimeout(20)
+                    self.sock.settimeout(self.close_timeout_s if action == "close" else 20)
                 send(self.file, {"protocol": PROTOCOL, "robot_id": self.robot, "config": self.config, "action": action, "name": name, **fields}, arrays)
                 reply, buffers = receive(self.file, limit=MAX_REPLY)
             except (OSError, EOFError) as exc:
@@ -34,6 +36,8 @@ class Connection:
                 if lifecycle and not self.file.closed:
                     self.sock.settimeout(3)
         if "error" in reply:
+            if action == "latest" and reply.get("retryable"):
+                raise BlockingIOError(f"{self.robot}: {reply['error']}")
             raise RuntimeError(f"{self.robot}: {reply['error']}")
         return reply, buffers
 
@@ -71,6 +75,12 @@ class RemoteOperation:
         if data.ndim != 1 or not data.size:
             raise ValueError("Expected mono samples")
         self.connection.request("append", arrays=(data,), handle=self.key)
+
+    def retarget(self, arguments):
+        """Replace the destination of an active, retargetable operation."""
+        if self.state["status"] != "running":
+            raise ValueError("Inactive operation")
+        self.connection.request("retarget", handle=self.key, arguments=arguments)
 
     def flush(self):
         self.connection.request("flush", handle=self.key)
@@ -169,6 +179,7 @@ class RemoteProvider:
         with _connection(self.robot, self.port, self.config) as connection:
             if self.manifest not in connection.discover()["providers"]:
                 raise RuntimeError("Robot inventory changed after discovery")
+            connection.close_timeout_s = close_timeout(self.manifest)
             connection.request("open", self.manifest["provider"])
             try:
                 yield RemoteSession(connection, self.manifest)

@@ -680,6 +680,14 @@ class RunTests(LaptopTestCase):
         self.assertNotIn("returned", self.rt.get(follow)["events"])
         self.assertEqual(self.rt.get(follow)["reason"], "controller_fault")
 
+    def test_fixed_camera_pointing_still_requires_a_visible_match(self):
+        self.now += .1
+        self.scene([])
+        self.assertTrue(self.objects.output.tracks)
+        run = self.rt.start("point_at_object", {"object": "bottle"})
+        self.assertEqual(run["reason"], "target_unavailable")
+        self.assertEqual(run["failure_phase"], "VALIDATING")
+
     def test_pointing_checks_pose_after_successful_cleanup(self):
         key = self.rt.start("point_at_object", {"object": "bottle", "duration_s": 0.1})["run_id"]
         session = self.rt.sessions["robot"]

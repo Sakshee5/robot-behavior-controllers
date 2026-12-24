@@ -119,6 +119,11 @@ class BehaviorContext:
             return ()
         return entry.resources.required_writes()
 
+    def stationary_period(self, name):
+        """Return the current stationary interval for a stream mounted on a moving resource."""
+        resource = self.interface(name)["motion_resource"]
+        return self.runtime.resources.free_period(resource)
+
     def free_period_for(self, behavior):
         """Return the uninterrupted interval when all required outputs were free."""
         periods = [self.runtime.resources.free_period(key) for key in self._required_outputs(behavior)]

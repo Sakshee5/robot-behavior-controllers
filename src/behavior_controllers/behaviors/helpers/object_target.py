@@ -3,11 +3,21 @@
 from ...runtime.handler import BehaviorHandler
 from ...schema.composition import Condition
 from ...schema.dependencies import ready
+from ...schema.lifecycle import BehaviorFailure
 from ...schema.objects import TRACKABLE
+from ..detect_objects.model import confidence_summary
 
 
 def visible_matches(scene, label):
     return [t for t in scene.tracks if t.seen == scene.timestamp and t.box.label == label]
+
+
+def missing_target(scene, label):
+    visible = sorted({t.box.label for t in scene.tracks if t.seen == scene.timestamp})
+    detail = f"Detected {', '.join(visible)}." if visible else "No supported objects detected."
+    if scene.candidates:
+        detail += f" {label} {confidence_summary(scene.candidates, label)}."
+    return BehaviorFailure("target_unavailable", f"No match for {label}. {detail}")
 
 
 class ObjectTarget(BehaviorHandler):
@@ -22,6 +32,11 @@ class ObjectTarget(BehaviorHandler):
     def target(self):
         return self.scene.target(self.matches[0])
 
+    def has_target(self):
+        if self.matches:
+            return True
+        raise missing_target(self.scene, self.label)
+
 
 TARGET_FAILURES = {
     "stale_detections": "The object scene is too old.",
@@ -35,7 +50,7 @@ OBJECT_PRECONDITIONS = (
         check_at=("validation", "before_execution"),
     ),
     Condition(
-        "target_unavailable", lambda h: bool(h.matches), check_at=("validation", "before_execution")
+        "target_unavailable", ObjectTarget.has_target, check_at=("validation", "before_execution")
     ),
     Condition(
         "ambiguous_target", lambda h: len(h.matches) == 1, check_at=("validation", "before_execution")

@@ -6,15 +6,27 @@ from datetime import datetime
 from importlib.util import find_spec
 from pathlib import Path
 from time import monotonic, sleep
-from unittest import skipUnless
+from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from helpers import PROFILES, OfflineTestCase, detector, laptop_devices
 
 from behavior_controllers.behaviors.voice_session_live.live import session_start
-from behavior_controllers.deployment import plan_for, plan_from_profile
+from behavior_controllers.deployment import build, plan_for, plan_from_profile
 from behavior_controllers.profiles import profile
 from behavior_controllers.runtime.controller import Runtime
+
+
+class RobotProfileTests(TestCase):
+    def test_offline_robot_inventory_is_manual_and_arm_only(self):
+        plan, factory = build(PROFILES / "so101/robot-base.yaml", robot_port=None)
+        self.assertIsNone(factory)
+        self.assertEqual(set(plan.providers), {"arm"})
+        self.assertFalse(plan.sleep.enabled)
+        self.assertFalse(plan.describe()["launch"])
+        self.assertEqual(
+            set(plan.entries), {"acknowledge", "curious", "droop", "excited", "neutral", "shy", "spin", "stand"}
+        )
 
 
 @skipUnless(find_spec("so101_sdk"), "Requires the SO-101 SDK")
@@ -28,6 +40,42 @@ class ArmTests(OfflineTestCase):
         self.wall = datetime(2026, 1, 1, 12).timestamp()
         self.arm = Arm(lambda: self.now)
         self.provider = ArmProvider(self.arm)
+
+    def test_hardware_manifests_match_sdk_parking_timeout(self):
+        from so101_sdk.adapter import ArmProvider
+        from so101_sdk.motions import WristAim
+
+        self.assertNotIn("close_timeout_s", self.provider.describe())
+        for config, wrist in (("robot-base", None), ("robot-with-camera", WristAim())):
+            with self.subTest(config=config):
+                provider = ArmProvider(Mock(), wrist=wrist)
+                plan, _ = build(PROFILES / f"so101/{config}.yaml", robot_port=None, model=Path(__file__))
+                self.assertEqual(plan.manifests["arm"], provider.describe())
+
+    def test_robot_waits_for_explicit_request_and_snaps_once(self):
+        deployment = profile(PROFILES / "so101/robot-base.yaml")
+        plan, factory = plan_from_profile(deployment, [self.provider])
+        with Runtime(plan, factory, clock=lambda: self.now) as rt:
+            self.now += 900
+            rt.tick()
+            self.assertFalse(rt.active)
+            self.assertFalse(rt.history)
+            self.assertIsNone(self.arm.active)
+            run = rt.start("acknowledge")
+            state = self.arm.latest_state()[1]
+            self.assertEqual(state["motion"], "nod")
+            before = state["joints_deg"]
+            for opening in (31, 5):
+                self.now += .2
+                rt.tick()
+                joints = self.arm.latest_state()[1]["joints_deg"]
+                self.assertAlmostEqual(joints["gripper"], opening)
+                self.assertEqual({**joints, "gripper": before["gripper"]}, before)
+            self.now += 1
+            rt.tick()
+            self.assertEqual(rt.get(run["run_id"])["result"], {"cycles": 1})
+            self.assertEqual(self.arm.latest_state()[1]["joints_deg"], before)
+            self.assertFalse(rt.active)
 
     def test_laptop_discovery_without_devices(self):
         from so101_sdk.adapter import load_profile

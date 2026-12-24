@@ -147,12 +147,23 @@ class Handler(StreamRequestHandler):
             command(*arrays)
             return {}, ()
         if action == "latest":
-            stamp, payload = self.session.latest(name)
+            try:
+                stamp, payload = self.session.latest(name)
+            except BlockingIOError as exc:
+                return {"error": str(exc), "retryable": True}, ()
             timing = {"timestamp": stamp, "server_time": monotonic()}
             schemas.validate_stream(self.manifest["streams"][name]["output"], payload)
             if isinstance(payload, dict):
                 return {**timing, "state": payload}, ()
             return {**timing, "tuple": isinstance(payload, tuple)}, payload if isinstance(payload, tuple) else (payload,)
+        if action == "retarget":
+            handle, operation = self.running.get(request["handle"], (None, {}))
+            if arrays or operation.get("retargetable") is not True:
+                raise ValueError("Expected an active retargetable operation")
+            arguments = request["arguments"]
+            schemas.validate_arguments(operation["input"], arguments)
+            handle.retarget(arguments)
+            return {}, ()
         if action == "start":
             arguments = request["arguments"]
             keys = request.get("array_keys", [])

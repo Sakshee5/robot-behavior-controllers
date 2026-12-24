@@ -28,7 +28,7 @@ Start with the [behavior template](template/) and the [handler contract](docs/be
 
 ## Try the SO-101 arm
 
-[Run the SO-101 simulator in Behavior Studio](docs/so101.md). Its [laptop profile](profiles/so101/laptop.yaml) uses the same face detection, greetings, object tracking and voice behaviors as Noodle.
+[Run manual gestures on a physical SO-101 follower](docs/so101.md#physical-follower) from Studio or the HTTP API. The [wrist camera profile](docs/so101.md#wrist-camera-on-the-physical-follower) adds automatic face greetings, object following and on-demand pointing. The [simulator](docs/so101.md) uses the same face detection, greetings, object tracking and voice behaviors as Noodle.
 
 ## Meet Noodle
 
@@ -71,11 +71,11 @@ flowchart LR
 
 The controller and each SDK service run in separate Python environments. The [behavior_adapter package](behavior_adapter/) in this repository supplies the loopback client, server and manifest format. An SDK can use its own dependencies, including ROS or LeRobot, without installing them in the controller.
 
-For example, the SO-101 nods with its wrist and Noodle nods with its shade. Both adapters expose `nod` and reuse **Acknowledge** unchanged. The behavior decides how many times to nod. Each SDK decides how to move its own hardware.
+For example, the SO-101 snaps its gripper and Noodle nods with its shade. Both adapters expose `nod` and reuse **Acknowledge** unchanged. The behavior decides how many times to repeat the gesture. Each SDK decides how to move its own hardware.
 
 ## Run coordinated behaviors
 
-Follow the one-time setup for [Noodle](docs/getting-started.md) or [SO-101](docs/so101.md). Keep the controller and SDK checkouts side by side. Each SDK and its adapter share one `.venv` at the SDK root. The controller runs separately in `behavior_controllers/.venv`. `uv run` sets up the selected environment automatically.
+Follow the one-time setup for [Noodle](docs/getting-started.md) or [SO-101](docs/so101.md). Keep the controller and SDK checkouts side by side. Each SDK and its adapter share one `.venv` at the SDK root. The controller uses its own `.venv` at the controller checkout root. `uv run` sets up the selected environment automatically.
 
 > Both laptop profiles stream microphone audio to OpenAI while awake. Camera frames stay local. Noodle can also [run without voice](docs/getting-started.md#run-without-voice).
 

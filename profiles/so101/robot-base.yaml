@@ -1,0 +1,14 @@
+# Studio buttons and explicit API requests only.
+behaviors:
+  - acknowledge
+  - curious
+  - droop
+  - excited
+  - neutral
+  - shy
+  - spin
+  - stand
+
+settings:
+  acknowledge:
+    cycles: 1

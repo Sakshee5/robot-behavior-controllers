@@ -1,0 +1,158 @@
+{
+  "protocol": 1,
+  "robot_id": "so101",
+  "config": "robot-with-camera",
+  "providers": [
+    {
+      "version": 1,
+      "robot_id": "so101",
+      "provider": "arm",
+      "rest_control": true,
+      "close_timeout_s": 90,
+      "resources": [
+        "arm.motion",
+        "arm.state"
+      ],
+      "visualizations": [],
+      "streams": {
+        "arm.state": {
+          "output": "so101-state.v1",
+          "role": "state",
+          "claims": {
+            "arm.state": "read"
+          }
+        },
+        "body.posture": {
+          "output": "posture.v1",
+          "claims": {
+            "arm.state": "read"
+          }
+        }
+      },
+      "operations": {
+        "neutral": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "stand": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "droop": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "nod": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "curious": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "shy": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "excited": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "spin": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "sway": {
+          "input": "empty.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        },
+        "look_at": {
+          "input": "image-point.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          },
+          "retargetable": true,
+          "poll_hz": 56,
+          "eye_in_hand": {
+            "x": 0.5,
+            "y": 0.5,
+            "tolerance": 0.04
+          }
+        },
+        "greet_image": {
+          "input": "image-point.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          },
+          "eye_in_hand": {
+            "x": 0.5,
+            "y": 0.5,
+            "tolerance": 0.1
+          }
+        },
+        "idle_shift": {
+          "input": "idle-shift.v1",
+          "output": "playback.v1",
+          "claims": {
+            "arm.motion": "write"
+          }
+        }
+      }
+    },
+    {
+      "version": 1,
+      "robot_id": "so101",
+      "provider": "wrist",
+      "resources": [
+        "camera.rgb"
+      ],
+      "streams": {
+        "camera.rgb": {
+          "output": "bgr8.v1",
+          "claims": {
+            "camera.rgb": "read"
+          },
+          "motion_resource": "arm.motion"
+        }
+      },
+      "operations": {
+        "capture_frame": {
+          "input": "empty.v1",
+          "output": "timestamped-png.v1",
+          "claims": {
+            "camera.rgb": "read"
+          }
+        }
+      }
+    }
+  ]
+}
